@@ -94,7 +94,7 @@ MENU_ORDER = {
     ),
     "video": ("ltx_2_5", "ltx_2_3", "minimax_h3", "minimax_h3_flash"),
     "voice": ("auk_base", "auk_flash", "drama_3"),
-    "music": ("yue_2", "yue_2_nvfp4"),
+    "music": ("yue_2", "ace_music_v1_flash"),
 }
 
 
@@ -104,6 +104,14 @@ def test_each_model_menu_groups_a_family_with_its_full_model_first(kind, engine)
     listed = [p.backend_id for p in BUILTIN_PROVIDERS if p.kind == kind and p.engine == engine]
 
     assert listed == [backend_id for backend_id in MENU_ORDER[kind] if backend_id in listed]
+
+
+@pytest.mark.parametrize("name", ["studio.toml", "studio.cuda.toml"])
+def test_both_shipped_files_enable_yue2_and_ace_as_the_two_music_models(name):
+    config = load_config(ROOT / name)
+
+    assert config.default_music_backend == "yue_2"
+    assert config.visible_music_backends == ("yue_2", "ace_music_v1_flash")
 
 
 @pytest.mark.parametrize("name", ["studio.toml", "studio.cuda.toml"])

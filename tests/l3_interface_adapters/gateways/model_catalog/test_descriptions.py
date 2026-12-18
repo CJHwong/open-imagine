@@ -20,7 +20,11 @@ from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities
 from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.capabilities import qwen21_turbo_capabilities
 from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.capabilities import viggle_turbo_capabilities
 from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS as ALL_PROVIDERS
+from studio.l3_interface_adapters.gateways.music.cuda.ace_music_v1_flash.capabilities import (
+    ace_music_capabilities as ace_music_cuda_capabilities,
+)
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.capabilities import yue2_cuda_capabilities
+from studio.l3_interface_adapters.gateways.music.mlx.ace_music_v1_flash.capabilities import ace_music_capabilities
 from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.capabilities import ltx25_cuda_capabilities
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
@@ -82,6 +86,8 @@ def all_capabilities():
         auk_cuda_capabilities(),
         auk_cuda_capabilities("base"),
         yue2_capabilities(),
+        ace_music_capabilities(),
+        ace_music_cuda_capabilities(),
         qwen21_cuda_capabilities("bf16"),
         minimax_h3_image_cuda_capabilities(),
         ltx25_cuda_capabilities(),
@@ -89,7 +95,6 @@ def all_capabilities():
         minimax_h3_flash_cuda_capabilities(),
         drama_cuda_capabilities(),
         yue2_cuda_capabilities(),
-        yue2_cuda_capabilities("yue_2_nvfp4", "YuE2 NVFP4", "nvfp4"),
     )
 
 

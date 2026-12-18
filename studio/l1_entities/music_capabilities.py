@@ -56,6 +56,25 @@ class MusicCapabilities:
     channels: int = 2
     max_style_characters: int = 4000
     max_lyrics_characters: int = 20000
+    max_text_characters: int | None = None
+    """The caption and lyrics together. A model that counts them as one prompt sets this."""
+    sampling_fields: tuple[str, ...] = (
+        "temperature",
+        "top_p",
+        "top_k",
+        "repetition_penalty",
+        "penalty_window",
+        "max_tokens",
+    )
+    """The per-stage sampling overrides this engine accepts, by their Studio field names."""
+    cfg_scale_range: tuple[float, float] = (0.0, 5.0)
+    """The guidance values this engine accepts, low and high inclusive."""
+    sampling_bounds: tuple[tuple[str, float, float], ...] = ()
+    """Per-field sampling bounds for an engine that differs from the shared Music bounds."""
+    plan_controls: bool = False
+    """Whether the form offers plan overrides: tempo, key, metre, language and a plan caption."""
+    duration_range: tuple[float, float] | None = None
+    """Target and maximum length bounds in seconds, or None when the engine chooses the length."""
     max_score_characters: int = 100000
     max_batch: int = 16
     description: str = "Songs from style and sectioned lyrics, with optional ABC composition."
@@ -69,3 +88,14 @@ class MusicCapabilities:
     """The engine this build runs on. The same model id can be offered on MLX and CUDA."""
     templates: tuple[()] = ()
     """Music uses style, lyrics and scores in place of named templates."""
+    streaming: bool = False
+    """Whether the engine emits audio chunks during a run."""
+    retake: bool = False
+    """Whether the engine keeps completed sessions for time or score-prefix retakes."""
+    loop_depths: tuple[int, ...] = ()
+    """Layer loop depths the engine can load, or empty when it has no loop-depth control."""
+    default_loop_depth: int | None = None
+    score_tools: bool = False
+    """Whether Studio offers transpose, vocal octave shift, remix and mashup score actions."""
+    prompt_examples: bool = False
+    """Whether the ACE 200-prompt example library is offered for this model."""

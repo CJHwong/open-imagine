@@ -48,6 +48,162 @@ def test_bad_composition_never_reaches_model(patch):
         music_job({**PAYLOAD, **patch}, CAPS)
 
 
+def test_a_model_that_counts_caption_and_lyrics_together_refuses_the_total():
+    caps = replace(CAPS, max_text_characters=20)
+    assert music_job({**PAYLOAD, "style": "short", "lyrics": "words"}, caps).style == "short"
+    with pytest.raises(InvalidJob, match="total at most 20 characters") as refused:
+        music_job({**PAYLOAD, "style": "short", "lyrics": "too many words to fit"}, caps)
+    assert refused.value.code == "setting.length"
+    assert refused.value.values == {"setting": "style", "low": "0", "high": "20", "workspace": "music"}
+
+
+def test_a_model_can_refuse_a_sampling_field_it_does_not_have():
+    caps = replace(CAPS, sampling_fields=("temperature", "top_p", "top_k", "repetition_penalty", "penalty_window"))
+    assert music_job({**PAYLOAD, "sampling": {"temperature": 0.8}}, caps).sampling == {"temperature": 0.8}
+    with pytest.raises(InvalidJob, match="no field named max_tokens") as refused:
+        music_job({**PAYLOAD, "sampling": {"max_tokens": 4096}}, caps)
+    assert refused.value.code == "setting.field"
+    assert refused.value.values["field"] == "max_tokens"
+
+
+def test_a_model_can_set_its_own_guidance_and_sampling_ranges():
+    caps = replace(
+        CAPS,
+        cfg_scale_range=(1.0, 20.0),
+        sampling_bounds=(
+            ("temperature", 0.05, 2.0),
+            ("top_p", 0.01, 1.0),
+            ("top_k", 1, 1000),
+            ("repetition_penalty", 1.0, 2.0),
+            ("penalty_window", 0, 100),
+        ),
+    )
+    assert music_job({**PAYLOAD, "cfg_scale": 20}, caps).cfg_scale == 20
+    assert music_job({**PAYLOAD, "sampling": {"temperature": 0.05, "penalty_window": 0}}, caps).sampling == {
+        "temperature": 0.05,
+        "penalty_window": 0,
+    }
+    with pytest.raises(InvalidJob, match="between 1 and 20") as refused:
+        music_job({**PAYLOAD, "cfg_scale": 0.5}, caps)
+    assert (refused.value.code, refused.value.values) == (
+        "setting.range",
+        {"setting": "cfg_scale", "low": "1", "high": "20", "workspace": "music"},
+    )
+    with pytest.raises(InvalidJob, match=r"between 0\.05 and 2") as refused:
+        music_job({**PAYLOAD, "sampling": {"temperature": 0.01}}, caps)
+    assert refused.value.values["low"] == "0.05"
+    with pytest.raises(InvalidJob, match="between 1 and 2") as refused:
+        music_job({**PAYLOAD, "sampling": {"repetition_penalty": 0.5}}, caps)
+    assert refused.value.values["low"] == "1"
+    with pytest.raises(InvalidJob, match="no field named max_tokens"):
+        music_job({**PAYLOAD, "sampling": {"max_tokens": 4096}}, caps)
+
+
+def test_ace_plan_controls_are_validated_and_carried():
+    caps = replace(CAPS, plan_controls=True, duration_range=(0.08, 600.0))
+    payload = {
+        **PAYLOAD,
+        "duration": 60,
+        "max_duration": 600,
+        "bpm": 120.5,
+        "keyscale": "  A minor  ",
+        "timesignature": " 4 ",
+        "language": " EN ",
+        "plan_caption": "  Warm song  ",
+    }
+    job = music_job(payload, caps)
+    assert (job.duration, job.max_duration, job.bpm) == (60.0, 600.0, 120.5)
+    assert (job.keyscale, job.timesignature, job.language, job.plan_caption) == (
+        "A minor",
+        "4",
+        "en",
+        "Warm song",
+    )
+    blank = music_job({**PAYLOAD, "duration": "", "max_duration": None, "bpm": "", "language": ""}, caps)
+    assert (blank.duration, blank.max_duration, blank.bpm, blank.language) == (None, None, None, "")
+
+
+@pytest.mark.parametrize(
+    "patch, code, low, high",
+    [
+        ({"duration": 0.01}, "setting.range", "0.08", "600"),
+        ({"max_duration": 601}, "setting.range", "0.08", "600"),
+        ({"bpm": 0.01}, "setting.range", "0.08", "300"),
+        ({"bpm": 301}, "setting.range", "0.08", "300"),
+    ],
+)
+def test_ace_plan_numbers_check_their_bounds(patch, code, low, high):
+    caps = replace(CAPS, plan_controls=True, duration_range=(0.08, 600.0))
+    with pytest.raises(InvalidJob, match="between") as refused:
+        music_job({**PAYLOAD, **patch}, caps)
+    assert refused.value.code == code
+    assert refused.value.values["low"] == low and refused.value.values["high"] == high
+
+
+@pytest.mark.parametrize("value", ["x", True])
+@pytest.mark.parametrize("name", ["duration", "max_duration", "bpm"])
+def test_ace_plan_numbers_must_be_numbers(name, value):
+    caps = replace(CAPS, plan_controls=True, duration_range=(0.08, 600.0))
+    with pytest.raises(InvalidJob, match="must be a number") as refused:
+        music_job({**PAYLOAD, name: value}, caps)
+    assert refused.value.code == "setting.number"
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"keyscale": 4},
+        {"keyscale": "x" * 65},
+        {"timesignature": 4},
+        {"timesignature": "x" * 33},
+        {"plan_caption": 4},
+        {"plan_caption": "x" * 2049},
+    ],
+)
+def test_ace_plan_text_checks_type_and_length(patch):
+    caps = replace(CAPS, plan_controls=True, duration_range=(0.08, 600.0))
+    with pytest.raises(InvalidJob, match="at most") as refused:
+        music_job({**PAYLOAD, **patch}, caps)
+    assert refused.value.code == "setting.length"
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"keyscale": "A\nB"},
+        {"timesignature": "a\rb"},
+        {"timesignature": "</think>"},
+        {"plan_caption": "<|x|>"},
+        {"language": 4},
+        {"language": "english"},
+        {"language": "e1"},
+    ],
+)
+def test_ace_plan_text_rejects_markers_and_bad_language(patch):
+    caps = replace(CAPS, plan_controls=True, duration_range=(0.08, 600.0))
+    with pytest.raises(InvalidJob) as refused:
+        music_job({**PAYLOAD, **patch}, caps)
+    assert refused.value.code == "setting.invalid"
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"duration": 60},
+        {"max_duration": 60},
+        {"bpm": 120},
+        {"keyscale": "C major"},
+        {"timesignature": "4"},
+        {"language": "en"},
+        {"plan_caption": "plan"},
+    ],
+)
+def test_plan_controls_refuse_a_model_without_them(patch):
+    with pytest.raises(InvalidJob, match="not supported") as refused:
+        music_job({**PAYLOAD, **patch}, CAPS)
+    assert refused.value.code == "setting.unsupported"
+
+
 def test_sampling_overrides_are_carried_and_default_to_the_engine():
     assert music_job(PAYLOAD, CAPS).sampling == {}
     values = {
@@ -110,6 +266,26 @@ def test_controller_catalog_and_batch_validation():
     catalog.get.return_value.capabilities.return_value = replace(CAPS, max_batch=1)
     with pytest.raises(InvalidJob, match="at most 1"):
         controller.run_batch([PAYLOAD, PAYLOAD], Mock(), Mock(), Mock())
+
+
+@pytest.mark.parametrize("mode", ["cover", "transcribe"])
+def test_ace_reference_modes_accept_melody_only_transcription(mode):
+    caps = replace(CAPS, modes=("generate", "plan", "transcribe", "cover"), default_planning="full")
+    caps = replace(caps, planning_modes=("full", "off"), max_text_characters=4096)
+    payload = {
+        **PAYLOAD,
+        "mode": mode,
+        "cot": "melody",
+        "reference_audio": base64.b64encode(b"audio").decode(),
+        "reference_name": "source.wav",
+    }
+    if mode == "transcribe":
+        payload.update(style="", lyrics="")
+    job = music_job(payload, caps)
+    assert job.mode == mode and job.cot == "melody" and job.reference_audio == b"audio"
+    with pytest.raises(InvalidJob, match="cot must be full or melody") as refused:
+        music_job({**payload, "cot": "off"}, caps)
+    assert refused.value.code == "setting.choice"
 
 
 @pytest.mark.parametrize("mode", ["generate", "plan", "transcribe", "cover"])

@@ -16,7 +16,7 @@ visible_video_backends = ["ltx_2_5", "minimax_h3", "minimax_h3_flash"]
 default_voice_backend = "auk_flash"
 visible_voice_backends = ["auk_flash", "drama_3"]
 default_music_backend = "yue_2"
-visible_music_backends = ["yue_2"]
+visible_music_backends = ["yue_2", "ace_music_v1_flash"]
 # The Prompt Assistant is off by default. Add a language model id to enable it; the
 # built-ins are MLX only. `uv run studio --prepare` fetches the models a list names.
 visible_language_models = []
@@ -236,6 +236,15 @@ rewrite_quantize = 8                      # as [qwen_image_2_1]
 # Eight-bit Drama-3 in its separate pinned MLX Audio script environment.
 # Optional: an existing environment with the exact versions declared by the child.
 # python_path = "~/ltx-experiments/drama3-env/bin/python"
+
+# ACE Music v1 Flash is offered by default beside YuE2 on both platforms. Override the
+# defaults here when needed.
+# [ace_music_v1_flash]
+# model_dir = "~/.cache/open-imagine/ace-music-v1-flash"
+# bits = 4
+# lm_backend = "vllm"
+# gpu_memory_utilization = 0.35
+# sheetsage2_dir = "~/.cache/open-imagine/ace-music-sheetsage2"
 
 [yue_2]
 # Native MLX Q8 only. Q8 score/token generation, BF16 acoustic synthesis, FP32 decoder.

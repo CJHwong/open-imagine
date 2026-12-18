@@ -11,9 +11,9 @@ repeat a request; results can still differ across engine versions and hardware.
 
 ## Install weights
 
-Music uses native MLX Q8 on Apple Silicon. The score/token model uses 8-bit weights;
-acoustic synthesis uses BF16 conditioning and acoustic weights, with an FP32 decoder.
-There is no PyTorch Music engine or precision fallback.
+Music uses native MLX Q8 on Apple Silicon and CUDA bf16 on NVIDIA. On MLX, the
+score/token model uses 8-bit weights; acoustic synthesis uses BF16 conditioning and
+acoustic weights, with an FP32 decoder.
 
 The worker pins [mlx-Yue](https://github.com/vanch007/mlx-Yue) at
 `c5b5a8190f78c74aa671a4caa19dae8b8e04b3d8`, including MLX 0.32.2 and mlx-lm 0.31.3.
@@ -45,6 +45,111 @@ uses local checkpoints only and never downloads them. Cancellation stops the own
 
 Token counts indicate activity during planning and semantic generation, then
 acoustic synthesis reports solver steps. Neither is a whole-song percentage or ETA.
+
+## ACE Music v1 Flash (MLX and CUDA)
+
+ACE Music v1 Flash is a second Music model on MLX and CUDA. It offers **Generate** and
+**Compose**. With a SheetSage2 folder it also offers **Cover** and **Transcribe**, which
+transcribe a reference recording to an ABC score first. It takes Style, Lyrics, the seed,
+an optional ABC score, steps, guidance, target and maximum length, BPM, key, time
+signature, language and a plan description. Its Style and Lyrics share one limit of 4,096
+characters.
+
+Download the pinned weights into the default `model_dir` on MLX:
+
+```sh
+uv run --script studio/l3_interface_adapters/gateways/music/mlx/ace_music_v1_flash/ace_music_mlx_child.py \
+  --models "$HOME/.cache/open-imagine/ace-music-v1-flash" \
+  --bits 4 --backend mlx --lm-backend mlx --download
+```
+
+On CUDA, download the INT8 set for vLLM:
+
+```sh
+uv run --python 3.12 --script studio/l3_interface_adapters/gateways/music/cuda/ace_music_v1_flash/ace_music_cuda_child.py \
+  --models "$HOME/.cache/open-imagine/ace-music-v1-flash" \
+  --bits 8 --backend pytorch --lm-backend vllm --download
+```
+
+The download uses `ACE-Music/ACE-Music-V1-Flash` at revision
+`24af681c6be59f85cca8213a898de2e0b854ea04`. It fetches `config.json`, the license files,
+`dit/`, `decoder/` and the language model folder: `lm-mlx-4bit/` or `lm-mlx-8bit/` on MLX,
+and `lm-int8/`, `lm-int4/` or `lm/` on CUDA. The MLX 4-bit set is about 10 GB. The CUDA INT8
+set is about 9 GB. On CUDA, the INT8 vLLM build was run on the DGX Spark. `bits = 4` and
+`lm_backend = "transformers"` with `bits = 16` are selectable but not measured. The model
+runs in its own pinned uv script environment. DSpark drafting runs on both engines: MLX
+downloads `drafter/` and loads it directly; the CUDA download also fetches `drafter/` and
+prepares the reduced vLLM music drafter in `<language model>/.acemusic/drafter`, which the
+child attaches automatically when present.
+
+`[ace_music_v1_flash]` takes `model_dir`, `bits`, `lm_backend`,
+`gpu_memory_utilization` and `sheetsage2_dir`. MLX takes `bits` 4 or 8. CUDA takes 4, 8 or
+16, defaults to 8 and vLLM, and defaults `gpu_memory_utilization` to 0.35 so vLLM leaves
+room for the audio models and other work on the card. The shipped Mac and CUDA pickers
+include `ace_music_v1_flash`; remove it from `visible_music_backends` to hide it. The default
+is midpoint with 16 steps and guidance 1. Guidance accepts 1 to 20, and the Advanced sampling
+fields show the engine's ranges. Target and maximum length accept up to 600 seconds; blank
+lets the model choose. BPM, key, time signature, language and plan description are optional.
+The worker keeps the language-model-only pipeline for Compose and does not load the audio
+models for a plan. A mode change closes the old pipeline, so the first request of a new mode
+loads its pipeline again: on the DGX Spark this took 37 to 41 s for generate, cover and plan.
+
+ACE Music also supports:
+
+- **Live stream preview.** Generate, Cover and Retake emit 48 kHz stereo PCM chunks while the
+  song renders. When the page's autoplay setting is on, this tab plays them through WebAudio as
+  they arrive. When the song finishes, playback continues from the preview position in the
+  finished song's player without a restart. Turning autoplay off stops the live stream. The
+  final WAV, MP3 and FLAC bytes are unaffected by preview volume. Private operations hide their
+  stream from any caller without the key.
+- **Retake.** A finished audio song keeps its session in worker memory, up to the two most
+  recent songs. Retake from a time point regenerates the rest with a new seed. Retake from a
+  complete ABC score prefix regenerates from that score boundary. Release or restart drops
+  the source session and asks for a new generation.
+- **FLAC export.** The details sheet downloads a 24-bit FLAC beside WAV and MP3.
+- **Score tools.** The ABC editor moves the whole score by semitones or the vocal voice by
+  octaves. Two scores can be combined into a two-voice mashup preview. Same-melody remix
+  loads a song's score and settings back into Generate.
+- **Example prompts.** The Examples button opens the pinned 200-prompt ACE library, with
+  language, family and text filters. Choosing one changes Style and Lyrics only.
+- **Plan JSON.** Save the current form, download a finished song's plan, and load a saved
+  plan into the form. Compose results also load their plan fields and score into Generate.
+- **Loop depth.** Advanced selects 1, 2 or 3 core-layer passes. The default is 2; changing
+  depth reloads the language-model pipeline. Only depth 2 has calibrated time and memory
+  estimates.
+
+Reference audio needs a SheetSage2 folder, set by `sheetsage2_dir` and defaulting to
+`~/.cache/open-imagine/ace-music-sheetsage2`. The folder holds `SheetSage2/`,
+`MERT-v2-FullSong/` and `.venv/` with Python 3.11 and SheetSage2's `requirements.txt`;
+FFmpeg must be on `PATH`. The reference modes appear only when that folder is ready.
+Reference audio is transcribed to ABC, kept in worker memory per recording and task, and
+then Compose returns the score and Generate follows it as a cover. SheetSage2 and MERT-v2
+weights use CC BY-NC 4.0; see [model licenses](../reference/model-licenses.md#ace-music-v1-flash).
+The upstream [COVER guide](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/COVER.md)
+has the full setup steps.
+
+The engine writes per-window tensor files to a temporary run folder and keeps the plan,
+score and event log in memory. Worker logs live in the child scratch folder. Studio removes
+both when the run or child ends. The pinned child uses native weights and no Rust service
+or library.
+
+Lyrics use section tags such as `[Intro]`, `[Verse 1]`, `[Pre-Chorus]`, `[Chorus]`,
+`[Bridge]` and `[Outro]`. Add an arrangement note after a dash, as in
+`[Chorus - Full Band, Stacked Harmonies]`. A tag with no lines creates an instrumental
+passage. Write each repeated chorus out; the model does not repeat one automatically. Put
+backing vocals in parentheses. Leave Lyrics blank for an instrumental. The
+[ACE prompting guide](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/PROMPTING.md)
+has the full patterns. The Music form's section-tag buttons insert the same tags. The
+model picker shows the required "ACE Music" link to `https://acemusic.ai` in its model
+description. The weights use the [ACE Music v1 Flash Community License](../reference/model-licenses.md#ace-music-v1-flash).
+The engine code is Apache-2.0. Style and Lyrics together are limited to 4,096 characters in
+the form and the API. Time estimates use the M5 Pro measurements for MLX 4-bit and the
+DGX Spark measurements for CUDA INT8 vLLM; the MLX 8-bit, CUDA INT4 and CUDA BF16 builds
+show no estimate. The memory check covers the measured MLX 4-bit and CUDA INT8 vLLM builds.
+Other builds, a supplied ABC score, guidance other than 1, a reference above 63 s, an
+explicit target above the measured audio length, or text above 4,096 characters run
+unmeasured. The full tables are in
+[measured memory and time](../reference/measured-memory-and-time.md#ace-music-v1-flash-on-m5-pro-primary).
 
 ## Make a song
 
@@ -207,7 +312,6 @@ The runner polls once per second, so the second figure is its measurement floor.
 All four response bodies matched exactly, including the 210-character composition score.
 Cold requests took 46.1 and 31.1 seconds. The cache cannot explain that difference because both requests missed it.
 The BF16 engine already loads generator weights lazily. Its constructor performs setup before transcription.
-The NVFP4 path loads packed generator weights earlier; this change preserves that lifecycle.
 
 A cache miss on CUDA used to start a new process that loaded the transcriber, MERT and
 SheetSage2, for every recording, which took about 21 seconds of each request. The child now

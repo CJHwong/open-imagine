@@ -155,7 +155,7 @@ def test_the_mac_catalog_answers_only_on_the_measured_machine(monkeypatch):
     assert estimate_peak_gib(payload, 64) is None
 
 
-def test_the_mac_catalog_does_not_answer_for_a_cuda_backend():
+def test_the_mac_catalog_does_not_answer_for_an_unregistered_backend():
     payload = {"kind": "music", "backend": "yue_2_nvfp4", "mode": "generate"}
 
     assert estimate_peak_gib(payload, 64) is None

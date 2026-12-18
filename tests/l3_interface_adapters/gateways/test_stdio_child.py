@@ -8,6 +8,7 @@ import time
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
@@ -1028,3 +1029,90 @@ def test_a_pipe_at_a_descriptor_past_1024_is_still_read():
         os.close(read_end)
         os.close(write_end)
         resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def test_request_events_are_delivered_before_the_final_answer(child):
+    """A request-scoped event line reaches its handler but is not the answer."""
+    seen = []
+    child._reply_start = 0
+    cursor = cast(
+        Any,
+        _ReplyCursor(
+            [
+                b'{"request_id":"rid","event":{"type":"audio","start":0}}\n',
+                b'{"request_id":"rid","ok":true}\n',
+            ]
+        ),
+    )
+    replies = stdio_child._Lines(cursor)
+    result = child._read_reply(replies, "rid", lambda event: seen.append(event))
+    assert result == b'{"request_id":"rid","ok":true}' and seen == [{"type": "audio", "start": 0}]
+
+
+class _ReplyCursor:
+    def __init__(self, lines):
+        self._lines = list(lines)
+        self._taken = 0
+
+    def take(self):
+        if not self._lines:
+            return self._taken, b""
+        line = self._lines.pop(0)
+        start = self._taken
+        self._taken += len(line)
+        return start, line
+
+    def position(self):
+        return self._taken + sum(len(line) for line in self._lines)
+
+
+def test_event_callback_failure_raises_and_stops_child(child, monkeypatch):
+    def exchange(payload):
+        child._on_event({"type": "audio"})
+        return b'{"ok": true}'
+
+    monkeypatch.setattr(child, "_exchange", exchange)
+    monkeypatch.setattr(child, "stop", lambda: None)
+    monkeypatch.setattr(child, "_drain", lambda: None)
+
+    def broken(event):
+        raise RuntimeError("handler broke")
+
+    with pytest.raises(RuntimeError, match="handler broke"):
+        child.request({"say": "x"}, lambda *_: None, lambda: False, broken)
+
+
+def test_event_line_is_skipped_when_no_handler_is_given(child):
+    child._reply_start = 0
+    cursor = cast(
+        Any,
+        _ReplyCursor([b'{"request_id":"rid","event":{"type":"audio"}}\n', b'{"request_id":"rid","ok":true}\n']),
+    )
+    replies = stdio_child._Lines(cursor)
+    assert child._read_reply(replies, "rid") == b'{"request_id":"rid","ok":true}'
+
+
+def test_request_with_no_event_handler_ignores_child_events(child, monkeypatch):
+    def exchange(payload):
+        child._on_event({"type": "audio"})
+        return b'{"ok": true}'
+
+    monkeypatch.setattr(child, "_exchange", exchange)
+    assert child.request({"say": "x"}, lambda *_: None, lambda: False) == {"ok": True}
+
+
+def test_second_event_callback_failure_keeps_the_first_error(child, monkeypatch):
+    def exchange(payload):
+        child._on_event({"type": "one"})
+        child._on_event({"type": "two"})
+        return b'{"ok": true}'
+
+    monkeypatch.setattr(child, "_exchange", exchange)
+    monkeypatch.setattr(child, "stop", lambda: None)
+    monkeypatch.setattr(child, "_drain", lambda: None)
+
+    def broken(event):
+        raise RuntimeError("handler broke")
+
+    with pytest.raises(RuntimeError, match="handler broke"):
+        child.request({"say": "x"}, lambda *_: None, lambda: False, broken)

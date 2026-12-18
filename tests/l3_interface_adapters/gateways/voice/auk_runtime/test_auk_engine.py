@@ -42,7 +42,7 @@ class FakeChild(StdioChild):
     def stop(self):
         self.events.append("stop")
 
-    def request(self, payload, on_step, should_stop):
+    def request(self, payload, on_step, should_stop, on_event=None):
         self.payloads.append(payload)
         for step in range(1, self.steps + 1):
             on_step(step, self.steps)

@@ -35,6 +35,29 @@ Its applicable territory excludes the EU, UK, South Korea and US. The built-in i
 license and the runner's Apache-2.0 license do not replace the model terms.
 HyperFlow H3 Flash weights are a derivative of H3 and carry the same model terms.
 
+## ACE Music v1 Flash
+
+The ACE Music engine code is Apache-2.0. Its weights use the
+[ACE Music v1 Flash Community License Agreement](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE).
+Commercial use is permitted with conditions. Annual revenue above USD 500,000 must be
+reported within 30 days, and a separate written license is needed after 90 days. Offering
+the model as a service whose main purpose is generating music or audio needs a separate
+written license at any revenue level.
+
+Any product made available to others must show "ACE Music" linked to `https://acemusic.ai`
+in the interface where users create or play music, or in a persistent header, footer or
+sidebar, and on the main project page. Redistribution of the weights or a containing product
+needs the license text, a NOTICE file and notices for modified files. Outputs may not train
+or improve other AI models. The Acceptable Use Policy applies. The language model base
+derives from Qwen3.5-2B-Base under Apache-2.0. TimeDomain claims no rights in outputs.
+The optional SheetSage2 and MERT-v2-FullSong transcription weights use CC BY-NC 4.0, the
+same terms noted for YuE2 transcription below.
+
+Studio bundles `studio/l1_entities/ace_examples.json` from the
+pinned `acemusic` 0.3.2 package at commit `9ceb015365da1b90dbeaab9e64f8e75ca6db1e83`.
+That library and the transpose and vocal-octave score tools ported from
+`acemusic.cover.transpose` are Apache-2.0. The mashup combiner is a Studio addition.
+
 ## Prompt Assistant language models
 
 Qwen3-4B-Instruct-2507 weights carry the [Apache-2.0 license](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE).

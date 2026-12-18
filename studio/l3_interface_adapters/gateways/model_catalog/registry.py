@@ -43,10 +43,13 @@ from studio.l3_interface_adapters.gateways.language.mlx.qwen3_4b_instruct.constr
     PROVIDER as qwen3_language_provider,
 )
 from studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway import CatalogMemoryEstimateGateway
-from studio.l3_interface_adapters.gateways.music.cuda.yue_2.construction import (
-    NVFP4_PROVIDER as yue2_cuda_nvfp4_provider,
+from studio.l3_interface_adapters.gateways.music.cuda.ace_music_v1_flash.construction import (
+    PROVIDER as ace_music_cuda_provider,
 )
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.construction import PROVIDER as yue2_cuda_provider
+from studio.l3_interface_adapters.gateways.music.mlx.ace_music_v1_flash.construction import (
+    PROVIDER as ace_music_provider,
+)
 from studio.l3_interface_adapters.gateways.music.mlx.yue_2.construction import PROVIDER as yue2_provider
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.construction import PROVIDER as ltx25_cuda_provider
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.construction import (
@@ -97,7 +100,8 @@ BUILTIN_PROVIDERS = (
     drama3_cuda_provider,
     yue2_provider,
     yue2_cuda_provider,
-    yue2_cuda_nvfp4_provider,
+    ace_music_provider,
+    ace_music_cuda_provider,
     qwen3_language_provider,
     gemma3_language_provider,
     qwen3_cuda_language_provider,

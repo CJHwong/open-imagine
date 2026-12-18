@@ -20,7 +20,7 @@ visible_video_backends = ["ltx_2_5", "minimax_h3", "minimax_h3_flash"]
 default_voice_backend = "auk_flash"
 visible_voice_backends = ["auk_flash", "drama_3"]
 default_music_backend = "yue_2"
-visible_music_backends = ["yue_2", "yue_2_nvfp4"]
+visible_music_backends = ["yue_2", "ace_music_v1_flash"]
 # The Prompt Assistant is off by default. Three built-in language models run here in their
 # own CUDA child: name qwen3_4b_instruct (text), gemma_3_12b (text and pictures) or
 # gemma_4_e4b (text and up to 9 pictures, official bf16 weights) to offer one. --prepare
@@ -67,16 +67,19 @@ checkpoint = "fishaudio/drama-3"
 # [ltx_2_5]
 # revision = "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3"
 
-# Two entries, because the build changes the song and the picker is the backend list. bf16
-# is the default: the song is the product, and the quantized builds rewrite it. NVFP4 is
-# about 2.5 times faster per second of audio and holds 9.1 GiB instead of 18.1, so it is
-# the entry for a machine that is short of time or memory. Measured in
-# docs/reference/platform-comparison.md#music.
+# bf16 is the default: the song is the product, and the quantized build rewrites it.
+# Measured in docs/reference/platform-comparison.md#music.
 [yue_2]
 quantize = "bf16"
 
-[yue_2_nvfp4]
-quantize = "nvfp4"
+# ACE Music v1 Flash is offered by default beside YuE2 on both platforms. Override the
+# defaults here when needed.
+# [ace_music_v1_flash]
+# model_dir = "~/.cache/open-imagine/ace-music-v1-flash"
+# bits = 8
+# lm_backend = "vllm"
+# gpu_memory_utilization = 0.35
+# sheetsage2_dir = "~/.cache/open-imagine/ace-music-sheetsage2"
 
 # MiniMax H3: a 3 to 14.4 s clip with sound from text, keyframes, pictures, reference clips and
 # sounds, or a drive track, and edit, extend or add sound to a clip. The encoder and both

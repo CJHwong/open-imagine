@@ -2951,3 +2951,183 @@ the sun disk at 1.0 s but loses it by 2.5 s. Neither frame shows a person, becau
 prompt names none. An earlier pair from the same feature, with the assisted video cold,
 took 92.4 s against 15.0 s and showed the same sun disk only in the assisted clip. The
 MP4s are kept in the validation folder, not in the repository.
+
+## ACE Music v1 Flash on M1 Pro (historical)
+
+Machine: M1 Pro, 32 GiB unified memory, macOS arm64 (Darwin 27.2.0), Python 3.12, MLX 4-bit language model,
+MLX 0.32.5, mlx-lm 0.32.2, mlx-dspark 0.21.3, ACE Music commit
+`9ceb015365da1b90dbeaab9e64f8e75ca6db1e83`, weights revision
+`24af681c6be59f85cca8213a898de2e0b854ea04`, through the studio child on 2026-12-18.
+
+| Case | Audio s | Wall s | Notes |
+|---|---:|---:|---|
+| Generate, instrumental, seed 42, 8 steps | 144.88 | 249.0 | Cold load, no score; finite 48 kHz stereo, RMS 0.111 |
+| Plan, seed 42, full planning | 0 | 33.9 | Cold load with audio workers; 3,420 ABC characters |
+| Plan, seed 42, full planning | 0 | 31.6 | Cold load on the LM-only pipeline |
+
+These are optional-platform figures. They do not set a default, a memory budget or a time
+estimate. The MLX time and memory estimates come from the M5 Pro rows below; the CUDA time
+and memory estimates come from the DGX Spark rows below. Worker logs held no prompt text.
+
+## ACE Music v1 Flash on M5 Pro (primary)
+
+Machine: Apple M5 Pro, 64 GiB unified memory, macOS arm64 (Darwin 27.2.0), Python 3.12,
+ACE Music commit `9ceb015365da1b90dbeaab9e64f8e75ca6db1e83`, weights revision
+`24af681c6be59f85cca8213a898de2e0b854ea04`, MLX 0.32.5, mlx-lm 0.32.2, mlx-dspark 0.21.3.
+Through the Studio operation path on 2026-12-18 on the isolated measurement studio on port
+18765, seed 7, default steps 16, full planning, while the office studio server on 8765
+stayed idle. The prompts were synthetic. The reference fixtures were synthetic 10, 10.5, 30 and
+63 second melodies at 48 kHz stereo. The run began with 0.79 GiB of swap in use and ended
+with the same figure; compressed memory peaked at 1.10 GiB. Available is `vm_stat` free plus
+inactive pages. RSS peak sums process-tree RSS sampled every 0.2 s. Footprint peak is the
+`footprint -j` sum sampled every 5 samples. Ledger peak is the sum of each live process's
+own kernel lifetime peak. It bounds the sampled sum from above, and counts shared pages per
+process. Available drop is the fall from submit to lowest available; lowest available is the
+minimum during the request.
+
+| Step | Wall s | Audio s | Score chars | RSS peak GiB | Footprint peak GiB | Ledger peak GiB | Available drop GiB | Lowest available GiB | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| generate, first, 33 lyric chars | 17.26 | 29.84 | 603 | 7.66 | 8.91 | 12.63 | 8.45 | 30.96 | Decoded |
+| generate, long, 250 lyric chars | 32.33 | 71.00 | 1,155 | 5.63 | 10.64 | 11.18 | 4.84 | 29.16 | Decoded |
+| plan, warm | 5.07 | 0 | 744 | 4.91 | 3.48 | 6.20 | 0.00 | 34.21 | Structured result |
+| transcribe, 10 s, first | 9.13 | 0 | 207 | 2.60 | 17.33 | 17.36 | 14.63 | 22.41 | Score, cache miss |
+| transcribe, repeat | 1.05 | 0 | 207 | 1.88 | n/a | 2.72 | 0.01 | 37.03 | Score, cache hit |
+| cover, cached 10 s reference | 9.13 | 10.00 | 208 | 7.91 | 8.07 | 12.90 | 6.04 | 30.99 | Decoded, cache hit |
+| cover, new 10.5 s reference | 21.24 | 11.00 | 203 | 5.60 | 20.60 | 24.09 | 11.33 | 22.45 | Decoded, cache miss |
+| generate, instrumental | 60.53 | 123.08 | 2,014 | 6.87 | 10.81 | 13.04 | 6.91 | 28.99 | Decoded |
+| generate, short, warm | 16.18 | 29.84 | 603 | 6.07 | 8.47 | 10.91 | 3.39 | 31.05 | Decoded |
+| cancel during generate | 2.30 | 0 | 0 | 5.09 | 0.19 | 6.94 | 0.67 | 33.75 | Cancelled |
+| release | 2.01 | 0 | 0 | 0.22 | 0.19 | 0.19 | 0.22 | 39.55 | Released, resident list empty |
+
+All outputs were finite 48 kHz stereo. The model chose the song length: the planned
+durations were 30, 71, 41, 10, 11 and 124 s. The sampler's five-sample footprint read missed
+the short-lived cancel child, so its ledger peak is the useful figure. The first transcribe
+ran after the plan left the LM-only pipeline resident; the new-reference cover ran after the
+cached cover left the audio pipeline resident. Together those two overlaps set the high
+ledger rows of 17.36 and 24.09 GiB.
+
+The warm lyric runs fit 13.7 s plus 0.0745 s per lyric character; the instrumental row
+costs 46.8 s more at zero characters. Plan is 5.1 s, transcribe is 10.2 s, and cover is
+21.2 s. These constants fill the MLX `MusicEstimate`. The song length follows the planner,
+so the line is a fit, not a prediction of the chosen duration. The reference rows show the
+spread: transcribe took 9.1 s on a 10.5 s reference and 11.2 s on a 63 s reference, while a
+new-reference cover took 21.2 s on 10.5 s and 39.5 s on 63 s. Model load is excluded; a cold
+first generate took 17.26 s against 16.18 s warm.
+
+#### MLX transcription matrix, 2026-12-18
+
+A fresh child ran five transcription rows across two tasks and three lengths.
+Each row was a cache miss. The first task is the default. A 63 s cover then ran on the same
+child immediately after the transcription rows.
+
+| Reference s | Task | Wall s | Audio s | Score chars | RSS peak GiB | Footprint peak GiB | Ledger peak GiB | Available drop GiB |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10.5 | full | 9.13 | 0 | 228 | 0.99 | 14.83 | 14.83 | 15.05 |
+| 31.5 | melody-full | 9.16 | 0 | 309 | 1.04 | 14.88 | 14.91 | 14.74 |
+| 63.0 | melody-full | 11.21 | 0 | 657 | 1.21 | 15.06 | 15.08 | 14.86 |
+| 31.5 | full | 9.16 | 0 | 415 | 1.16 | 15.00 | 15.07 | 14.76 |
+| 63.0 | full | 11.22 | 0 | 911 | 1.16 | 15.00 | 15.07 | 14.68 |
+| 63.0 | cover, melody-full | 39.47 | 62.36 | 0 | 7.44 | 14.96 | 15.13 | 14.69 |
+
+The transcriber's footprint did not grow with reference length from 10.5 to 63 s, and the
+two tasks read within 0.1 GiB of each other. The 63 s fresh cover stayed at 15.13 GiB ledger
+because the audio pipeline was not resident before its transcription.
+
+The MLX memory estimator returns 14.0 GiB for generate and instrumental, 7.0 GiB for plan,
+18.0 GiB for transcribe, and 25.0 GiB for cover. Each constant sits above the highest
+measured ledger peak for that mode: 13.04, 6.20, 17.36 and 24.09 GiB. The residence budget
+is 14.0 GiB with no resident credit, because a released or plan-only child can hold no
+audio pipeline. The estimate returns no figure for a reference above 63 s, an explicit
+target or maximum above 124 s, a supplied ABC score, guidance other than 1, loop depth
+other than 2, a retake, or text above the 4,096-character limit. The auto path measured
+outputs up to 123.08 s. Admission reports a covered MLX run as measured. Live stream
+preview and the later retake, FLAC, score-tool, example and plan-JSON features do not
+change the measured generate rows.
+
+## ACE Music v1 Flash on DGX Spark
+
+Machine: DGX Spark GB10, 121.7 GiB unified memory, ACE Music commit
+`9ceb015365da1b90dbeaab9e64f8e75ca6db1e83`, weights revision
+`24af681c6be59f85cca8213a898de2e0b854ea04`, CUDA INT8 language model with vLLM 0.34.0,
+PyTorch 2.14.0, torch 2.14.0+cu130, flash-linear-attention 0.6.0, compressed-tensors 0.17.0.
+The child attached the reduced DSpark music drafter in `lm-int8/.acemusic/drafter`; the
+language-model process command line showed `--drafter` with that path. Through the Studio
+operation path on 2026-12-18 on the isolated measurement studio on port 18766, seed 7,
+default steps 16, full planning, with the user studio on 8766 stopped and no other GPU job
+running. The runs used `gpu_memory_utilization = 0.35`. The clean baseline available memory
+was 118.21 GiB. Peak RSS sums the process-tree RSS sampled every 0.2 s. Available drop is
+the fall from the request's start to the lowest `MemAvailable`; the lowest available
+column carries the baseline context.
+
+| Step | Wall s | Audio s | Score chars | Peak RSS GiB | Available drop GiB | Lowest available GiB | Notes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| generate, first, 33 lyric chars | 62.18 | 29.84 | 649 | 21.92 | 26.12 | 92.10 | 746 tokens; 37.1 s load |
+| generate, long, 250 lyric chars | 61.18 | 79.16 | 1,420 | 21.94 | 0.01 | 92.08 | 1,979 tokens; warm |
+| plan | 51.12 | 0 | 531 | 21.62 | 0.00 | 92.89 | 40.1 s plan pipeline load |
+| transcribe, 10 s, first | 21.07 | 0 | 206 | 9.16 | 6.14 | 99.60 | 16.6 s SheetSage2 load |
+| transcribe, repeat | 1.02 | 0 | 206 | 5.71 | 0.00 | 105.15 | Cache hit |
+| cover, cached 10 s reference | 50.13 | 10.00 | 208 | 22.08 | 13.69 | 91.46 | 39.1 s audio pipeline load |
+| cover, new 10.5 s reference | 29.10 | 11.00 | 203 | 25.52 | 6.06 | 85.41 | Cache miss; 20.1 s prepare |
+| generate, instrumental | 168.48 | 174.96 | 3,056 | 21.82 | 0.00 | 91.68 | 4,374 tokens; 41.1 s pipeline switch |
+| generate, short, warm | 25.08 | 29.84 | 649 | 21.74 | 0.00 | 92.47 | 746 tokens; warm |
+| cancel during generate | 3.65 | 0 | 0 | 13.94 | 0.00 | 93.00 | Cancelled |
+| release | 2.00 | 0 | 0 | 0.25 | 0.00 | 118.58 | Released; available returns to baseline |
+
+The CUDA child rebuilds a pipeline when the mode changes, so generate, cover and plan each
+load their own pipeline. That cost 37.1 s on the first generate, 39.1 s on the first cover
+and 40.1 s on the first plan. The instrumental row followed a cover and paid another 41.1 s
+to switch back to the generate pipeline. The same-mode short warm row paid none. The
+instrumental's generation without that switch took 127.4 s. Warm lyric runs fit 19.6 s plus
+0.1664 s per lyric character; the instrumental costs 107.8 s more at zero characters. Plan
+is 11.0 s, transcribe is 21.1 s, and cover is 29.1 s. These constants fill the CUDA INT8
+`MusicEstimate`; model load is excluded. The time estimate is declared only for the measured
+INT8 vLLM build with the default GPU share. The INT4 and BF16 builds stay without one.
+
+The largest cumulative fall from the 118.21 GiB clean baseline was 32.80 GiB at the
+new-reference cover, where the audio pipeline stayed resident while SheetSage2 ran. The cold
+first generate moved it by 26.11 GiB, and a fresh 63 s cover moved it by 25.46 GiB. The
+highest RSS peak was 25.52 GiB. After a generate the child idled at 21.92 GiB RSS, and its
+highest idle reading after a cached cover was 22.08 GiB.
+
+#### Spark transcription matrix, 2026-12-18
+
+A fresh child ran the same rows as the M5 Pro matrix. A 63 s cover followed on that child.
+Every row was a cache miss. Each transcription paid a new SheetSage2 process load.
+
+| Reference s | Task | Wall s | Audio s | Score chars | Peak RSS GiB | Available drop GiB | Lowest available GiB |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10.5 | full | 21.07 | 0 | 228 | 3.84 | 6.37 | 112.20 |
+| 31.5 | melody-full | 20.11 | 0 | 309 | 3.88 | 6.27 | 111.68 |
+| 63.0 | melody-full | 21.13 | 0 | 503 | 3.93 | 6.18 | 111.25 |
+| 31.5 | full | 20.11 | 0 | 420 | 3.89 | 5.75 | 111.14 |
+| 63.0 | full | 21.16 | 0 | 781 | 3.95 | 5.78 | 111.13 |
+| 63.0 | cover, melody-full | 86.35 | 57.36 | 0 | 21.79 | 25.46 | 91.33 |
+
+The CUDA memory estimator returns 28.0 GiB for generate and plan, above the 26.53 GiB
+highest measured peak for those modes, and 34.0 GiB for transcribe and cover, above the
+32.80 GiB worst overlap. The residence budget is 23.0 GiB, above the 22.08 GiB idle, with
+no resident credit because a release or plan switch can leave no audio pipeline. It returns
+no figure for a reference above 63 s, an explicit target or maximum above 175 s, a supplied
+ABC score, guidance other than 1, text above 4,096 characters, loop depth other than 2, a
+retake, or a build other than INT8 vLLM at `gpu_memory_utilization = 0.35`. Admission
+reports a covered Spark run as measured.
+
+The later feature set adds live PCM streaming, time and score-prefix retakes, FLAC export,
+score transform and mashup tools, the 200-prompt example library, plan JSON, and loop depth
+1 and 3 on both platforms. Those paths do not change the measured generate rows; loop depth
+1 and 3 and retake remain outside the calibrated time and memory figures until measured.
+
+#### ACE feature checks, 2026-12-19
+
+Real runs through the Studio operation API on fresh cold servers confirmed the new paths on
+both primary platforms. On the M5 Pro and DGX Spark respectively:
+
+- The stream endpoint delivered 119 and 149 PCM chunks for songs of 29.64 and 37.16 seconds.
+  The first chunk arrived at 16.40 s and 64.40 s from submit, including cold model load.
+- FLAC export returned 5,677,245 and 6,891,298 bytes with a valid `fLaC` header.
+- A time retake from 1.0 s with a new seed succeeded; the first 40,000 frames of the new WAV
+  matched the source WAV byte for byte.
+- The plan endpoint returned a versioned plan with score and length.
+- A plan request at loop depth 1 succeeded and reported loop depth 1 in metadata.
+- The examples endpoint returned 200 prompts, and score transform and mashup returned
+  transformed and two-voice ABC scores.

@@ -1,0 +1,45 @@
+import pytest
+
+from studio.l3_interface_adapters.gateways.music.mlx.ace_music_v1_flash.capabilities import (
+    MAX_TEXT_CHARACTERS,
+    ace_music_capabilities,
+)
+
+
+def test_ace_music_offers_generate_and_score_planning_within_its_prompt_limit():
+    caps = ace_music_capabilities()
+
+    assert caps.backend_id == "ace_music_v1_flash"
+    assert caps.name == "ACE Music v1 Flash"
+    assert caps.badge == "MLX 4-bit" and caps.engine == "mlx"
+    assert caps.modes == ("generate", "plan")
+    assert caps.planning_modes == ("full", "off") and caps.default_planning == "full"
+    assert caps.synthesis_steps == (8, 16, 32) and caps.default_steps == 16
+    assert caps.max_text_characters == MAX_TEXT_CHARACTERS == 4096
+    assert caps.max_style_characters == 4096 and caps.max_lyrics_characters == 4096
+    assert caps.sampling_fields == ("temperature", "top_p", "top_k", "repetition_penalty", "penalty_window")
+    assert caps.cfg_scale_range == (1.0, 20.0)
+    assert caps.sampling_bounds == (
+        ("temperature", 0.05, 2.0),
+        ("top_p", 0.01, 1.0),
+        ("top_k", 1, 1000),
+        ("repetition_penalty", 1.0, 2.0),
+        ("penalty_window", 0, 100),
+    )
+    assert caps.plan_controls is True and caps.duration_range == (0.08, 600.0)
+    assert caps.transcription_tasks == ("full", "melody-full", "melody-vocal")
+    assert caps.sample_rate == 48000 and caps.channels == 2
+    assert caps.estimate is not None
+    assert caps.streaming is True and caps.retake is True and caps.score_tools is True
+    assert caps.prompt_examples is True and caps.loop_depths == (1, 2, 3) and caps.default_loop_depth == 2
+    assert caps.estimate.seconds("generate", 33) == pytest.approx(16.2, abs=0.1)
+    assert caps.estimate.seconds("generate", 250) == pytest.approx(32.3, abs=0.1)
+    assert caps.estimate.seconds("generate", 0, instrumental=True) == pytest.approx(60.5, abs=0.1)
+    assert caps.estimate.seconds("plan") == pytest.approx(5.1)
+    assert caps.estimate.seconds("cover") == pytest.approx(21.2)
+    assert caps.estimate.seconds("transcribe") == pytest.approx(10.2)
+
+
+def test_the_badge_names_the_precision_that_runs():
+    assert ace_music_capabilities("MLX 8-bit").badge == "MLX 8-bit"
+    assert ace_music_capabilities("MLX 8-bit").estimate is None

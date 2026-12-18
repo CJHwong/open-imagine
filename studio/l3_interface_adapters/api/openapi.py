@@ -2090,6 +2090,114 @@ def music_paths() -> dict[str, Any]:
                 },
             }
         },
+        "/api/v1/music/examples": {
+            "get": {
+                "operationId": "listMusicExamples",
+                "tags": ["music"],
+                "parameters": [
+                    {"name": "language", "in": "query", "schema": {"type": "string"}},
+                    {"name": "family", "in": "query", "schema": {"type": "string"}},
+                    {"name": "style", "in": "query", "schema": {"type": "string"}},
+                    {"name": "query", "in": "query", "schema": {"type": "string"}},
+                    {"name": "source", "in": "query", "schema": {"type": "string"}},
+                ],
+                "responses": {
+                    "200": {"description": "The pinned 200-prompt ACE example library"},
+                    "400": _error("Unknown or invalid filter"),
+                },
+            }
+        },
+        "/api/v1/music/score/transform": {
+            "post": {
+                "operationId": "transformMusicScore",
+                "tags": ["music"],
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["abc"],
+                                "properties": {
+                                    "abc": {"type": "string", "maxLength": 100000},
+                                    "score_semitones": {"type": "integer", "minimum": -12, "maximum": 12},
+                                    "score_octaves": {"type": "integer", "minimum": -2, "maximum": 2},
+                                },
+                            }
+                        }
+                    },
+                },
+                "responses": {"200": {"description": "Transformed ABC score"}, "400": _error("Invalid score or shift")},
+            }
+        },
+        "/api/v1/music/score/mashup": {
+            "post": {
+                "operationId": "mashupMusicScores",
+                "tags": ["music"],
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["melody_abc", "accompaniment_abc"],
+                                "properties": {
+                                    "melody_abc": {"type": "string", "maxLength": 100000},
+                                    "accompaniment_abc": {"type": "string", "maxLength": 100000},
+                                },
+                            }
+                        }
+                    },
+                },
+                "responses": {"200": {"description": "Two-voice ABC mashup"}, "400": _error("Incompatible scores")},
+            }
+        },
+        "/api/v1/operations/{id}/stream": {
+            "get": {
+                "operationId": "streamMusicAudio",
+                "tags": ["music"],
+                "parameters": [
+                    {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},
+                    {"name": "after", "in": "query", "schema": {"type": "integer", "minimum": 0}},
+                    PRIVATE_KEY,
+                ],
+                "responses": {
+                    "200": {"description": "NDJSON audio chunks and an end line"},
+                    "400": _error("Invalid after value"),
+                    "404": _error("Missing or not visible operation"),
+                },
+            }
+        },
+        "/api/v1/operations/{id}/flac": {
+            "get": {
+                "operationId": "exportMusicFlac",
+                "tags": ["music"],
+                "parameters": [
+                    {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},
+                    PRIVATE_KEY,
+                ],
+                "responses": {
+                    "200": {"description": "24-bit FLAC export"},
+                    "400": _error("No Music audio"),
+                    "404": _error("Missing or not visible operation"),
+                },
+            }
+        },
+        "/api/v1/operations/{id}/plan": {
+            "get": {
+                "operationId": "readMusicPlan",
+                "tags": ["music"],
+                "parameters": [
+                    {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},
+                    PRIVATE_KEY,
+                ],
+                "responses": {
+                    "200": {"description": "Versioned Music plan JSON"},
+                    "400": _error("Not Music"),
+                    "404": _error("Missing or not visible operation"),
+                },
+            }
+        },
     }
 
 
@@ -2159,9 +2267,9 @@ def music_schemas() -> dict[str, Any]:
                     "description": "An offered Music backend ID. Omit to use the active Music backend.",
                 },
                 "mode": {
-                    "enum": ["generate", "plan", "transcribe", "cover"],
+                    "enum": ["generate", "plan", "transcribe", "cover", "retake"],
                     "default": "generate",
-                    "description": "generate makes a song, plan returns a score only, transcribe reads a score from reference audio, cover makes a new performance from reference audio.",
+                    "description": "generate makes a song, plan returns a score only, transcribe reads a score from reference audio, cover makes a new performance from reference audio, retake keeps a cut point or score prefix and regenerates the rest.",
                 },
                 "instrumental": {
                     "type": "boolean",
@@ -2202,6 +2310,40 @@ def music_schemas() -> dict[str, Any]:
                     "enum": ["full", "melody-full", "melody-vocal"],
                     "default": "melody-full",
                     "description": "What to keep from the reference: full is melody and chords, melody-full is vocal and instrumental melody, melody-vocal is the vocal line alone.",
+                },
+                "loop_depth": {
+                    "type": "integer",
+                    "enum": [1, 2, 3],
+                    "description": "ACE Music core-layer loop depth. Default 2. Changing depth reloads the language model.",
+                },
+                "score_semitones": {
+                    "type": "integer",
+                    "minimum": -12,
+                    "maximum": 12,
+                    "description": "Transpose a supplied ABC score by semitones. Requires abc.",
+                },
+                "score_octaves": {
+                    "type": "integer",
+                    "minimum": -2,
+                    "maximum": 2,
+                    "description": "Move the vocal voice of a supplied ABC score by octaves. Requires abc.",
+                },
+                "retake_of": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "pattern": r"^[A-Za-z0-9_-]{1,128}$",
+                    "description": "ACE Music retake: session_id from a completed warm song.",
+                },
+                "retake_seconds": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 600,
+                    "description": "ACE Music retake: keep audio before this time and regenerate the rest.",
+                },
+                "retake_abc_prefix": {
+                    "type": "string",
+                    "maxLength": 100000,
+                    "description": "ACE Music retake: a complete bar prefix of the original score.",
                 },
                 "reference_audio": {
                     "type": "string",
@@ -2340,6 +2482,15 @@ def music_schemas() -> dict[str, Any]:
                     "description": "The seconds a cold load of the model takes, or null when unmeasured",
                 },
                 "may_add": {"type": "array", "items": {"$ref": "#/components/schemas/Stage"}},
+                "streaming": {"type": "boolean", "description": "Whether the engine emits live PCM chunks."},
+                "retake": {"type": "boolean", "description": "Whether time and score-prefix retake are supported."},
+                "loop_depths": {"type": "array", "items": {"type": "integer"}},
+                "default_loop_depth": {"type": ["integer", "null"]},
+                "score_tools": {"type": "boolean", "description": "Whether score transforms and mashup are offered."},
+                "prompt_examples": {
+                    "type": "boolean",
+                    "description": "Whether the pinned example prompt library is offered.",
+                },
             },
         },
     }

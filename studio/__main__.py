@@ -35,6 +35,7 @@ from studio.l4_frameworks_and_drivers.http_server import StudioHTTPServer
 from studio.l4_frameworks_and_drivers.main import (
     IMAGE_BACKEND_FACTORIES,
     LANGUAGE_MODEL_FACTORIES,
+    MUSIC_BACKEND_FACTORIES,
     VIDEO_BACKEND_FACTORIES,
     VOICE_BACKEND_FACTORIES,
     create_studio,
@@ -233,6 +234,7 @@ def main():
             visible=(*IMAGE_BACKEND_FACTORIES, *plugins.ids("image")) if args.all_backends else None,
             visible_video=(*VIDEO_BACKEND_FACTORIES, *plugins.ids("video")) if args.all_backends else None,
             visible_voice=(*VOICE_BACKEND_FACTORIES, *plugins.ids("voice")) if args.all_backends else None,
+            visible_music=tuple(MUSIC_BACKEND_FACTORIES) if args.all_backends else None,
             visible_language=(*LANGUAGE_MODEL_FACTORIES, *plugins.ids("language")) if args.all_backends else None,
             memory_policy=args.memory_policy,
             memory_boundary_percent=args.memory_boundary_percent,

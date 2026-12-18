@@ -10,7 +10,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `--memory-policy` | `[memory].policy` | `immediate` or `boundary`. Overrides the file for this start. |
 | `--memory-boundary-percent` | `[memory].boundary_percent` | The share of physical memory loaded models may hold under the boundary policy. Overrides the file. |
 | `--queue-max-size` | `[queue].max_size` | How many asynchronous operations may wait behind the running one. `0` refuses instead of queuing. Overrides the file. |
-| `--all-backends` | Off | Enable model selectors across Image, Video, and Voice. |
+| `--all-backends` | Off | Enable model selectors across Image, Video, Voice and Music. |
 | `-q`, `--quantize` | Model configuration | Opening Image model quantization: 0, 3, 4, 5, 6, or 8 bits; 0 means full precision. |
 | `--config` | `studio.toml` | Configuration file. |
 | `--allow-origin` | None | Let a page at this origin post, such as a Tailscale serve URL. Repeat it for each origin. See [Open from another device](../how-to/open-from-another-device.md). |
@@ -169,13 +169,31 @@ The page is read at startup; restart the stub after page changes and between sui
 
 ## Music
 
-`default_music_backend = "yue_2"` and `visible_music_backends = ["yue_2"]` select the
-independent Music catalog. YuE2 uses native Apple Silicon MLX Q8 exclusively.
+`default_music_backend = "yue_2"` and `visible_music_backends` select the independent Music
+catalog. Both shipped files offer `yue_2` and `ace_music_v1_flash` in that order.
+`--all-backends` offers every built-in Music model this host can run. YuE2 uses native MLX
+Q8 on Apple Silicon and CUDA bf16 on NVIDIA. YuE2 NVFP4 is no longer offered.
 `[yue_2]` takes `model_dir`, a separate `vae_dir`, and `transcription_cache_dir` for the
 pinned transcription weights and the instrumental helpers. The worker always runs as a
 uv script with its own pinned environment, so `python_path` is rejected. `engine` may be
 omitted or set to `mlx-q8`; legacy engine values are rejected. The default runtime environment and weight setup are in
 [Music setup](../how-to/music.md).
+
+`[ace_music_v1_flash]` takes `model_dir` (default
+`~/.cache/open-imagine/ace-music-v1-flash`), `bits`, `lm_backend`,
+`gpu_memory_utilization` and `sheetsage2_dir` (default
+`~/.cache/open-imagine/ace-music-sheetsage2`). MLX takes `bits` 4 (default) or 8. CUDA takes
+`bits` 4, 8 (default) or 16, `lm_backend` `vllm` (default) or `transformers` with
+`bits = 16`, and `gpu_memory_utilization` between 0.05 and 0.95 (default 0.35). It is shown
+in the shipped Music pickers; remove `ace_music_v1_flash` from `visible_music_backends` to
+hide it. Its child runs a pinned uv script environment and uses the native ACE Music folder
+layout under `model_dir`. Cover and Transcribe appear when `sheetsage2_dir` holds a ready
+SheetSage2 folder. The ACE request also accepts `loop_depth` 1, 2 or 3 (default 2) and
+`score_semitones` or `score_octaves` when `abc` is supplied. Time estimates use the M5 Pro
+measurements for MLX 4-bit and the DGX Spark measurements for CUDA INT8 vLLM; the MLX
+8-bit, CUDA INT4 and CUDA BF16 builds show no estimate. Loop depth 1, 3 and retakes also
+run unmeasured. The memory check covers the measured MLX 4-bit and CUDA INT8 vLLM builds. See
+[Music setup](../how-to/music.md#ace-music-v1-flash-mlx-and-cuda).
 Startup loads no Music weights; generation uses installed local checkpoints only.
 See [Music setup](../how-to/music.md) for the default download recipe and input controls.
 
@@ -186,8 +204,7 @@ frees the loaded model. `boundary` keeps loaded models and frees the oldest firs
 when the next one would take the total past `boundary_percent` of physical memory. It needs
 a declared `resident_gib` per backend, and a model without one is never kept. The NVIDIA
 backends declare theirs, measured on the DGX Spark: Qwen Turbo 34, MiniMax H3-Image 55,
-LTX-2.5 78.6, base MiniMax H3 62.3, H3 Flash 43.8, Drama-3 45.2, AuK base 29.4, AuK Flash 30.3, YuE2 12.8 and
-6.0 at nvfp4. Qwen Turbo is measured at its shipped
+LTX-2.5 78.6, base MiniMax H3 62.3, H3 Flash 43.8, Drama-3 45.2, AuK base 29.4, AuK Flash 30.3, YuE2 12.8. Qwen Turbo is measured at its shipped
 bf16 build and needs 36 at nvfp4. H3-Image's figure is for its fp8 default; its nvfp4 path
 peaks near 105 GiB and should not share the pool.
 

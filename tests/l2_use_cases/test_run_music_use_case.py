@@ -177,3 +177,24 @@ def test_only_a_rejected_input_keeps_the_music_model_loaded(stage, failure, kept
 
     assert residency.resident_ids() == (("yue_2",) if kept else ())
     assert backend.release.call_count == (0 if kept else 1)
+
+
+def test_a_backend_without_streaming_uses_its_normal_run():
+    from studio.l1_entities.music_job import MusicResult
+    from studio.l2_use_cases.boundaries.music_backend_gateway import MusicBackendGateway
+
+    class Plain(MusicBackendGateway):
+        def capabilities(self):
+            return None
+
+        def load(self):
+            pass
+
+        def release(self):
+            pass
+
+        def run(self, job, on_step, should_stop):
+            return MusicResult(b"wav", 1, 48000, job.seed)
+
+    result = Plain().run_streaming(job(), lambda *_: None, lambda: False, lambda *_: None)
+    assert result.wav == b"wav"

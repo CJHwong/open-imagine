@@ -206,6 +206,7 @@ class StdioChild:
         # error waits for it. One tuple, so the reader never pairs one job's start with
         # another job's handler or slot.
         self._job: tuple[int, Callable[[int, int], None] | None, list[BaseException]] = (0, None, [])
+        self._on_event: Callable[[dict], None] | None = None
         self._last_step = 0
         self._said: deque[str] = deque(maxlen=SAID_LINES)
         self._cursor: _PipeCursor | None = None
@@ -315,6 +316,7 @@ class StdioChild:
         payload: dict,
         on_step: Callable[[int, int], None],
         should_stop: Callable[[], bool],
+        on_event: Callable[[dict], None] | None = None,
     ) -> dict:
         """Send one job and wait for its answer.
 
@@ -337,6 +339,7 @@ class StdioChild:
             generation = self._generation
             self._job = (start, on_step, slot)
             self._reply_start = reply_start
+            self._on_event = on_event
         self._last_step = 0
         killed = threading.Event()
         answered = threading.Event()
@@ -348,6 +351,17 @@ class StdioChild:
             daemon=True,
         )
         watcher.start()
+
+        def deliver(event: dict) -> None:
+            if on_event is None:
+                return
+            try:
+                on_event(event)
+            except BaseException as error:
+                slot.append(error)
+                raise
+
+        self._on_event = deliver
         try:
             answer = self._exchange(payload)
         except BaseException:
@@ -356,6 +370,7 @@ class StdioChild:
             raise
         finally:
             answered.set()
+            self._on_event = None
             watcher.join(timeout=1)
         if watcher_errors:
             self.stop()
@@ -418,18 +433,19 @@ class StdioChild:
         try:
             proc.stdin.write(json.dumps({**payload, "request_id": request_id}).encode() + b"\n")
             proc.stdin.flush()
-            return self._read_reply(replies, request_id)
+            return self._read_reply(replies, request_id, self._on_event)
         except (BrokenPipeError, OSError):
             return b""
 
-    def _read_reply(self, replies: _Lines, request_id: str) -> bytes:
+    def _read_reply(self, replies: _Lines, request_id: str, on_event: Callable[[dict], None] | None = None) -> bytes:
         """The line that answers this request, or b"" when the child is gone.
 
         A child echoes the id it was sent, and only that line is an answer. An engine
         library may print on stdout: mlx-audio prints its load notes there, and a log
         line that happened to be JSON was taken as the reply, which failed the job and
         put every later reply one job out of step. Anything else is kept for a failure
-        message instead, if it was written after this job began.
+        message instead, if it was written after this job began. A request-scoped event
+        line carries the id and an `event` key; it is delivered before the final answer.
         """
         while True:
             read = replies.next()
@@ -437,6 +453,11 @@ class StdioChild:
                 return b""
             line, end = read
             if _answers(line, request_id):
+                reply = json.loads(line)
+                if isinstance(reply.get("event"), dict):
+                    if on_event is not None:
+                        on_event(reply["event"])
+                    continue
                 return line
             if end > self._reply_start:
                 self._said.append(line.decode("utf-8", "replace").strip())
