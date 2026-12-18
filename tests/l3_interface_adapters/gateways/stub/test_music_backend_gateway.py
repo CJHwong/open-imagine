@@ -41,3 +41,22 @@ def test_stub_score_workflows_return_composition_without_audio(mode, monkeypatch
     )
     assert result.wav == b"" and result.seconds == 0 and "V:Ins" in result.score
     assert result.metadata["mode"] == mode and result.stub
+
+
+def test_stub_streaming_and_retake_emit_chunks_and_metadata(monkeypatch):
+    monkeypatch.setattr("studio.l3_interface_adapters.gateways.stub.music_backend_gateway.time.sleep", lambda _: None)
+    from studio.l1_entities.music_job import MusicJob
+
+    gateway = StubMusicBackendGateway(yue2_capabilities())
+    chunks = []
+    job = MusicJob("pop", "a", 8, mode="retake", retake_of="stub-session-7", retake_seconds=0.1)
+    result = gateway.run_streaming(
+        job, Mock(), lambda: False, lambda pcm, start, end: chunks.append((len(pcm), start, end))
+    )
+    assert chunks == [(9600, 0, 2400), (9600, 2400, 4800)]
+    assert result.metadata["mode"] == "retake" and result.metadata["session_id"] == "stub-session-8"
+    assert result.metadata["retake"] == {"kind": "time"}
+    score_job = MusicJob("pop", "a", 8, mode="retake", retake_of="stub-session-7", retake_abc_prefix="X:1\nK:C\nC|")
+    assert gateway.run(score_job, Mock(), lambda: False).metadata["retake"] == {"kind": "score"}
+    depth_job = MusicJob("pop", "a", 8, loop_depth=1)
+    assert gateway.run(depth_job, Mock(), lambda: False).metadata["loop_depth"] == 1

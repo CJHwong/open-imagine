@@ -16,12 +16,15 @@ API.md lists the copies that a run makes.
 """
 
 import hashlib
+import io
 import json
 import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, replace
 from typing import Any
+
+import soundfile
 
 from studio.l1_entities.errors import (
     BackendBusy,
@@ -33,7 +36,9 @@ from studio.l1_entities.errors import (
     UnknownBackend,
 )
 from studio.l1_entities.model_readiness import PREPARING, READY
+from studio.l1_entities.music_examples import examples as examples_library
 from studio.l1_entities.music_job import MusicResult
+from studio.l1_entities.music_score_tools import mashup_scores, transform_score
 from studio.l1_entities.operation import OperationOutput
 from studio.l1_entities.rewrite_progress import RewriteProgress
 from studio.l1_entities.run_progress import RunProgress
@@ -48,6 +53,7 @@ from studio.l2_use_cases.prepare_batch_use_case import BATCH_LIMIT, PrepareBatch
 from studio.l2_use_cases.prepare_model_use_case import PrepareModelUseCase
 from studio.l2_use_cases.run_image_use_case import RunImageResponse
 from studio.l3_interface_adapters.api.audio_trim import trim_audio
+from studio.l3_interface_adapters.api.music_stream import MusicStreamBuffer
 from studio.l3_interface_adapters.api.openapi import openapi_document
 from studio.l3_interface_adapters.api.prompt_builder import prepare_prompt
 from studio.l3_interface_adapters.api.request_mapper import image_form, next_form, rewrite_form
@@ -111,6 +117,7 @@ class JsonApi:
         self._readiness = readiness
         # The stage of each running prepare, for its operation's progress.
         self._prepare_stages: dict[str, str] = {}
+        self._music_streams: dict[str, MusicStreamBuffer] = {}
 
     def model_storage(self):
         if self._inspect_storage is None:
@@ -270,7 +277,10 @@ class JsonApi:
             # configured, no record declares one.
             allowed_modes = (*COMMON_VIDEO_MODES, mode) if self._video is not None else COMMON_VIDEO_MODES
         if kind == "music":
-            allowed_modes = self._music_backend().model_capabilities(payload.get("backend", "")).modes
+            music_capabilities = self._music_backend().model_capabilities(payload.get("backend", ""))
+            allowed_modes = (
+                (*music_capabilities.modes, "retake") if music_capabilities.retake else music_capabilities.modes
+            )
         if mode not in allowed_modes:
             raise InvalidJob("This mode is not offered for the selected workspace")
         if (
@@ -380,6 +390,8 @@ class JsonApi:
         position = self._operations.queue_position(document["id"])
         if position is not None:
             document["queue_position"] = position
+        if kind == "music" and "items" not in payload:
+            self._music_streams[document["id"]] = MusicStreamBuffer()
         return document
 
     def _admit(self, operation: Mapping[str, Any], payload: Mapping[str, object]) -> None:
@@ -549,14 +561,25 @@ class JsonApi:
         mode = operation["mode"]
         kind = operation["kind"]
         body = self._reserved_body(operation, payload)
-        self._operations.wait_for_turn(operation["id"])
-        if self._operations.get(operation["id"]).get("pending_admission"):
-            try:
-                self._admit(operation, payload)
-            except Exception as error:
-                self._operations.fail(operation["id"], error)
-                raise
+        stream = self._music_streams.get(operation["id"]) if kind == "music" else None
+        try:
+            self._operations.wait_for_turn(operation["id"])
+            if self._operations.get(operation["id"]).get("pending_admission"):
+                try:
+                    self._admit(operation, payload)
+                except Exception as error:
+                    self._operations.fail(operation["id"], error)
+                    raise
+            result = self._execute_reserved(operation, payload, body, mode, kind)
+        except BaseException as error:
+            if stream is not None:
+                stream.finish("cancelled" if isinstance(error, Cancelled) else "failed", str(error))
+            raise
+        if stream is not None:
+            stream.finish("succeeded")
+        return result
 
+    def _execute_reserved(self, operation, payload, body, mode, kind):
         def action():
             if self._operations.get(operation["id"])["status"] == "stopping":
                 raise Cancelled("The operation was cancelled before it started.")
@@ -565,8 +588,9 @@ class JsonApi:
             if kind == "music":
                 music = self._music_backend()
                 selected = body.get("backend", music.active_id())
+                stream = self._music_streams.setdefault(operation["id"], MusicStreamBuffer())
                 music.switch({"backend": selected})
-                return music.run({**body, "backend": selected})
+                return music.run({**body, "backend": selected}, on_audio=stream.audio)
             if kind == "voice":
                 voice = self._voice_backend()
                 selected = body.get("backend", voice.active_id())
@@ -771,10 +795,95 @@ class JsonApi:
         self._readable(operation_id, viewer)
         return self._operations.result(operation_id, private_key=viewer)
 
+    def operation_plan(self, operation_id: str, viewer: str = "") -> dict[str, Any]:
+        result = self.operation_result(operation_id, viewer)
+        if not isinstance(result, MusicResult):
+            raise InvalidJob("This operation has no Music plan.")
+        plan = (result.metadata or {}).get("plan")
+        if isinstance(plan, Mapping):
+            return json.loads(json.dumps(plan))
+        return {
+            "plan_version": 1,
+            "kind": "music",
+            "mode": (result.metadata or {}).get("mode", "generate"),
+            "seed": result.seed,
+            "score": result.score,
+            "seconds": result.seconds,
+        }
+
+    def music_flac(self, operation_id: str, viewer: str = "") -> bytes:
+        result = self.operation_result(operation_id, viewer)
+        if not isinstance(result, MusicResult) or not result.wav:
+            raise InvalidJob("This operation has no Music audio to export.")
+        try:
+            samples, rate = soundfile.read(io.BytesIO(result.wav), dtype="float32", always_2d=True)
+            output = io.BytesIO()
+            soundfile.write(output, samples, rate, format="FLAC", subtype="PCM_24")
+        except (RuntimeError, soundfile.LibsndfileError) as error:
+            raise InvalidJob("The Music audio could not be encoded as FLAC.", "music.flac") from error
+        return output.getvalue()
+
+    def music_stream(self, operation_id: str, viewer: str = "", after: int = 0):
+        record = self._readable(operation_id, viewer)
+        stream = self._music_streams.get(operation_id)
+        if stream is not None:
+            return stream.lines(after)
+
+        def immediate():
+            yield {"type": "end", "status": record.get("status", ""), "error": ""}
+
+        return immediate()
+
+    def music_examples(self, query: Mapping[str, object]) -> dict[str, Any]:
+        allowed = {"language", "family", "style", "query", "source"}
+        unknown = sorted(set(query) - allowed)
+        if unknown:
+            raise InvalidJob(f"Unknown example filter: {unknown[0]}", "music.examples.filter")
+        filters = {}
+        for key, value in query.items():
+            if isinstance(value, list):
+                value = value[0] if value else ""
+            if not isinstance(value, str) or len(value) > 200:
+                raise InvalidJob(f"{key} must be text up to 200 characters", "music.examples.filter")
+            filters[key] = value
+        return examples_library(**filters)
+
+    def score_transform(self, payload: Mapping[str, object]) -> dict[str, str]:
+        allowed = {"abc", "score_semitones", "score_octaves"}
+        if set(payload) - allowed:
+            raise InvalidJob("Provide abc, score_semitones and score_octaves only.", "music.score_fields")
+        abc = payload.get("abc")
+        if not isinstance(abc, str) or not abc.strip() or len(abc) > 100000:
+            raise InvalidJob("abc must contain 1 to 100000 characters", "music.score_length")
+        semitones = payload.get("score_semitones", 0)
+        octaves = payload.get("score_octaves", 0)
+        if isinstance(semitones, bool) or not isinstance(semitones, int) or not -12 <= semitones <= 12:
+            raise InvalidJob(
+                "score_semitones must be a whole number from -12 to 12", "music.score_shift", field="score_semitones"
+            )
+        if isinstance(octaves, bool) or not isinstance(octaves, int) or not -2 <= octaves <= 2:
+            raise InvalidJob(
+                "score_octaves must be a whole number from -2 to 2", "music.score_shift", field="score_octaves"
+            )
+        return {"abc": transform_score(abc, semitones, octaves)}
+
+    def score_mashup(self, payload: Mapping[str, object]) -> dict[str, str]:
+        if set(payload) != {"melody_abc", "accompaniment_abc"}:
+            raise InvalidJob("Provide melody_abc and accompaniment_abc.", "music.mashup_fields")
+        melody, accompaniment = payload.get("melody_abc"), payload.get("accompaniment_abc")
+        if not isinstance(melody, str) or not isinstance(accompaniment, str):
+            raise InvalidJob("melody_abc and accompaniment_abc must be text.", "music.mashup_fields")
+        try:
+            result = mashup_scores(melody, accompaniment)
+        except ValueError as error:
+            raise InvalidJob(str(error), "music.mashup") from error
+        return {"abc": result}
+
     def delete_operation(self, operation_id: str, viewer: str = "") -> None:
         if not self._readable(operation_id, viewer).get("owner"):
             raise InvalidJob("Only private operations support deletion.")
         self._operations.delete(operation_id)
+        self._music_streams.pop(operation_id, None)
 
     def state(self, viewer: str = "") -> dict[str, Any]:
         """`busy` stays true while a private operation that this viewer cannot see runs."""

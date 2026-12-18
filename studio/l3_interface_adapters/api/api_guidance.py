@@ -271,6 +271,12 @@ GUIDANCE.update(
         "generateMusic": "Choose generate, plan, transcribe or cover from Music capabilities. Prefer startOperation with kind=music for long requests. Plan/transcribe return score-only JSON; generate/cover return 48 kHz stereo WAV. Reference modes require base64 reference_audio (32 MiB maximum) and reject supplied ABC; reference bytes stay out of public metadata. Supply lyrics for vocal generation/covers. Set instrumental=true explicitly for instrumental output; blank lyrics alone are invalid. Instrumental output transfers vocal melody into the instrumental score. Steps 8/16/32 and cfg_scale from 0 to 5 control synthesis. Fetch metadata for ABC, model identities and MIDI/LAB transcription artifacts. Truncated outputs fail the job.",
         "readMusicMetadata": "Fetch a completed Music operation's score, effective settings, timings and weight identities before retention expires. The result URL returns WAV for recordings or JSON for score-only plan/transcribe results.",
         "readMusicItemMetadata": "Fetch one completed Music batch item's score, settings and model identities. Indices start at one; fetch completed items even if a later item failed or was cancelled.",
+        "listMusicExamples": "Return the pinned 200-prompt ACE example library. Filter by language, family, style, query text or source. Selecting an example fills Style and Lyrics only.",
+        "transformMusicScore": "Transpose an ABC score by semitones or move its vocal voice by octaves without loading a model. Ranges are -12 to 12 semitones and -2 to 2 octaves.",
+        "mashupMusicScores": "Combine two ABC scores into a two-voice preview score. Both need matching K:, M:, L: and Q: headers. This combines scores and does not separate audio stems.",
+        "streamMusicAudio": "Follow a single running Music operation as NDJSON. Audio lines carry 48 kHz stereo signed 16-bit little-endian PCM as base64; the final line carries status. Private operations require their key and answer 404 otherwise.",
+        "exportMusicFlac": "Convert a retained Music WAV result to 24-bit FLAC in memory. Private operations require their key and answer 404 otherwise.",
+        "readMusicPlan": "Read a Music operation's versioned plan JSON with its request inputs and returned score and length. Private operations require their key and answer 404 otherwise.",
     }
 )
 

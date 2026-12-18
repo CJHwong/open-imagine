@@ -28,13 +28,14 @@ FLUX.3, H3-Image MLX, and LTX MLX use per-call processes. Base Qwen can rebuild 
 | MiniMax H3 | `minimax_h3`, q8 | `minimax_h3`, NVFP4 weights and activations |
 | HyperFlow H3 Flash | `minimax_h3_flash`, q8 | `minimax_h3_flash`, NVFP4 weights and activations, low-rank layers in bf16 |
 | Drama-3 | `drama_3`, 8-bit | `drama_3`, FP8 W8A8 |
-| YuE2 | `yue_2`, Q8 lyrics stages and BF16 decoder | `yue_2`, bf16; `yue_2_nvfp4`, NVFP4 lyrics stages; both keep the BF16 decoder |
+| YuE2 | `yue_2`, Q8 lyrics stages and BF16 decoder | `yue_2`, bf16, with the BF16 decoder |
+| ACE Music v1 Flash | `ace_music_v1_flash`, MLX 4-bit | `ace_music_v1_flash`, CUDA INT8 vLLM |
 | Auk | `auk_flash`, `auk_base` | `auk_flash`, `auk_base` |
 | FLUX.2 klein, FLUX.3 klein, Krea 2, Viggle Turbo | MLX backends | none |
 
-YuE2 has two measured builds and two entries in the picker, one per build: `yue_2` and
-`yue_2_nvfp4`. The shipped default is named in `studio.cuda.toml` and is the build whose
-quality the model was chosen for.
+Both shipped files offer YuE2 and ACE Music v1 Flash in that order. YuE2's CUDA entry uses
+bf16. The separate YuE2 NVFP4 entry was dropped, and its historical rows remain in
+[Measured memory and time](measured-memory-and-time.md).
 
 Qwen-Image-2.1 Turbo had a third entry for a day. Its NVFP4 pack was measured on 2026-11-15
 and dropped: 11.0 s at 1024 against 12.0, and 18.1 at 1328 against 19.1, for visible grain
@@ -150,11 +151,30 @@ The earlier 9.1 s row carried a load.
 | YuE2 transcribe, 10 s reference | 7.1 | 42.2 | 0.2x |
 | YuE2 transcribe, 15 s reference | 5.1 | 24.1 | 0.2x |
 | YuE2 cover, 10 s reference | 77.6 | 277.7 | 0.3x |
+| ACE Music generate, 33 lyric chars | 16.2 | 25.1 | 0.6x |
+| ACE Music generate, 250 lyric chars | 32.3 | 61.2 | 0.5x |
+| ACE Music generate, instrumental | 60.5 | 127.4 | 0.5x |
+| ACE Music plan | 5.1 | 11.0 | 0.5x |
+| ACE Music transcribe, 10.5 s reference | 9.1 | 21.1 | 0.4x |
+| ACE Music cover, new 10.5 s reference | 21.2 | 29.1 | 0.7x |
 
 Music is close on the song itself: the Spark wins the short lyric and the Mac wins the long one
 and the instrumental by about 10%. Transcribe and cover are the Mac's by a wide margin, because
 the CUDA child runs the pinned SheetSage2 script as its own process with its own model, and that
 model is what costs the time.
+
+ACE Music favors the Mac on every warm case: 1.4 to 2.3 times faster on generate, plan and
+transcribe, and 1.4 times faster on a new-reference cover. The Spark figures exclude model
+load; each mode change on the Spark also reloads a pipeline and took 37 to 41 s. The two
+platforms chose different song lengths from the same seed and prompt, so the ACE rows compare
+the warm per-mode figures from the 2026-12-18 campaign, not matched audio durations.
+
+Both platforms offer the same ACE feature surface: Generate, Compose, Cover and Transcribe
+(with SheetSage2), live PCM stream preview, time and score-prefix Retake from warm sessions,
+FLAC export, ABC transpose and vocal octave tools, score-level mashup, the 200-prompt example
+library, plan JSON, loop depth 1, 2, and 3, and the same sampling and plan controls. The
+differences are precision choices and speed. Streaming preview, Retake, loop depth 1 and 3
+are not yet part of the timing or memory measurement tables.
 
 ## The estimate each backend declares
 
@@ -172,8 +192,9 @@ table.
 | `ltx_2_5` generate | 0.530 of the shared fit, 14.2 s fixed | 50, 80, 120 s against 48.3, 76.3, 121.5 s |
 | `drama_3` generate | 1.383 per second of audio, 0.28 s fixed, 0.077 s of audio per character | 5.2, 8.8, 48.1 s against 5.0, 9.0, 48.1 s |
 | `drama_3` clone | 1.383 per second of audio, 1.64 s fixed, 0.104 s of audio per character | 9.1 s |
-| `yue_2_nvfp4` | 52.4 s plus 0.175 s per lyric character, 73.2 s for an instrumental, and one figure per stage | 58.2, 100.0, 124.6, 136.9 s against 67.2, 89.2, 98.2, 164.5 s |
 | `yue_2` | 108.8 s plus 0.272 s per lyric character, 140.1 s for an instrumental, and one figure per stage | 117.8, 182.7, 221.1, 254.2 s against 117.2, 137.3, 318.8, 202.6 s |
+| `ace_music_v1_flash` MLX 4-bit | 13.7 s plus 0.0745 s per lyric character, 46.8 s for an instrumental, and one figure per stage | 16.2, 32.3, 60.5 s against 16.2, 32.3, 60.5 s |
+| `ace_music_v1_flash` CUDA INT8 | 19.6 s plus 0.1664 s per lyric character, 107.8 s for an instrumental, and one figure per stage | 25.1, 61.2, 127.4 s against 25.1, 61.2, 127.4 s |
 
 During that campaign, every CUDA row above was new. The image, voice and music backends declared no estimate at
 all before this pass, and `ltx_2_5` inherited the MLX record, which reads 270 s for the
@@ -196,9 +217,7 @@ the records as of 2026-12-12. A cell is the control the form draws.
 | `minimax_h3_image` | generate | 0 | no | 7 | 7 | 4 | yes |
 | `minimax_h3_image` | edit | 1 to 4 | no | 6 | 5 | 4 | yes |
 | `minimax_h3_image` | edit | 1 to 4 | no | 5 | 5 | 4 | yes |
-| `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes |
 | `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
-| `yue_2_nvfp4` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
 
 During the campaign, `ltx_2_5` inherited unsupported MLX controls.
 The current backend advertises Generate only. It refuses Edit, source audio, Fast mode, and LoRAs.

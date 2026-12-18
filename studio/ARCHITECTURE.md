@@ -79,6 +79,15 @@ Music's shared model boundary, and result metadata records the engine and
 precision. Q8 applies to autoregressive generation; acoustic synthesis remains BF16.
 The former PyTorch Music worker and engine fallback are removed.
 
+ACE Music v1 Flash is a second Music backend on MLX and CUDA. Its pinned children run the
+ACE Python pipeline directly, with no Rust service or library. A Session subclass keeps
+committed audio and events in memory, and per-window tensor files live in the child scratch
+folder until the run ends. Compose builds an LM-only pipeline; Generate starts the language
+model, DiT and decoder. On CUDA the child uses PyTorch audio with vLLM or BF16 Transformers
+for the language model, with a configurable GPU share. Result metadata records the engine
+and precision. Its weight license carries attribution and service terms; see
+[model licenses](../docs/reference/model-licenses.md).
+
 Every generation model has one concrete gateway in its own media/model package:
 
 ```text
@@ -92,7 +101,9 @@ gateways/
   voice/mlx/{auk_base,auk_flash,drama_3}/
   voice/cuda/{auk_base,auk_flash,drama_3}/
   music/mlx/yue_2/
+  music/mlx/ace_music_v1_flash/
   music/cuda/yue_2/
+  music/cuda/ace_music_v1_flash/
 ```
 
 Each package implements its media boundary. AuK and AuK Flash have separate gateways;
@@ -468,6 +479,16 @@ Ordered batches run sequentially and retain each completed result. Browser stora
 record per song, so tabs do not replace each other's whole galleries. No speech script splitting
 or mono-reference normalization is applied. The Music workspace and its controls are separate
 from Voice; keyboard submission uses the active workspace.
+
+ACE Music v1 Flash adds live PCM stream events between its child and the server, an in-memory
+NDJSON stream buffer for active Music operations, FLAC export in memory, a versioned plan
+document, the pinned example prompt library, ABC score transforms and score-level mashup, and
+bounded in-memory completed-session retention for time and score-prefix retakes. The child
+accepts request-scoped event lines before its terminal reply; `StdioChild` delivers those events
+to the caller and keeps them out of failure text. Stream chunks, retained retake sessions and
+stream buffers stay in memory. A private stream and every new Music export route use the same
+viewer check as the result route. Loop depth is set per request and reloads the language-model
+pipeline when it changes.
 
 A song downloads as a tagged MP3 in the tab. `web/lib/mp3.js` decodes the WAV through Web Audio,
 resamples to 48 kHz stereo, encodes with lamejs from the CDN, and writes ID3v2.3 frames for the

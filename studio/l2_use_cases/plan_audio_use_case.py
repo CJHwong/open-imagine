@@ -47,4 +47,28 @@ def plan_song(backend_id: str, capabilities: MusicCapabilities, job: MusicJob) -
         "transcription_task": job.transcription_task,
         "sampling": dict(job.sampling),
     }
+    if capabilities.loop_depths:
+        options["loop_depth"] = job.loop_depth
+    if capabilities.score_tools:
+        options.update({"score_semitones": job.score_semitones, "score_octaves": job.score_octaves})
+    if job.mode == "retake":
+        options.update(
+            {
+                "retake_of": job.retake_of,
+                "retake_seconds": job.retake_seconds,
+                "retake_abc_prefix": job.retake_abc_prefix,
+            }
+        )
+    if capabilities.plan_controls or capabilities.duration_range is not None:
+        options.update(
+            {
+                "duration": job.duration,
+                "max_duration": job.max_duration,
+                "bpm": job.bpm,
+                "keyscale": job.keyscale,
+                "timesignature": job.timesignature,
+                "language": job.language,
+                "plan_caption": job.plan_caption,
+            }
+        )
     return PlanAudioResponse(backend_id, job.mode, 1, options, estimate)

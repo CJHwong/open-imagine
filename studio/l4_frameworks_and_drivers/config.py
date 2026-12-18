@@ -124,6 +124,7 @@ def load_config(
     visible: tuple[str, ...] | None = None,
     visible_video: tuple[str, ...] | None = None,
     visible_voice: tuple[str, ...] | None = None,
+    visible_music: tuple[str, ...] | None = None,
     visible_language: tuple[str, ...] | None = None,
     memory_policy: str | None = None,
     memory_boundary_percent: int | None = None,
@@ -144,7 +145,7 @@ def load_config(
     default_voice = raw.get("default_voice_backend", "drama_3")
     visible_voice = _offered(visible_voice, raw, "visible_voice_backends", default_voice)
     default_music = raw.get("default_music_backend", "yue_2")
-    visible_music = _offered(None, raw, "visible_music_backends", default_music)
+    visible_music = _offered(visible_music, raw, "visible_music_backends", default_music)
     default_language = raw.get("default_language_model", Config.default_language_model)
     if not isinstance(default_language, str) or not default_language.strip():
         raise ConfigError("default_language_model in studio.toml must be a model id")

@@ -43,3 +43,29 @@ def test_a_music_plan_holds_the_settings_but_not_the_words_or_the_media():
     assert response.estimate.basis == "constants"
     assert response.estimate.load_seconds == 90.0
     assert [stage.name for stage in response.estimate.stages] == ["fixed", "generation"]
+
+
+def test_a_music_plan_carries_engine_plan_controls_only_when_the_model_takes_them():
+    capabilities = replace(yue2_capabilities(), plan_controls=True, duration_range=(0.08, 600.0))
+    job = MusicJob(
+        "pop",
+        "la la",
+        7,
+        duration=60.0,
+        max_duration=120.0,
+        bpm=90.0,
+        keyscale="A minor",
+        timesignature="4",
+        language="en",
+        plan_caption="Warm",
+    )
+
+    response = plan_song("ace_music_v1_flash", capabilities, job)
+
+    assert response.effective_options["duration"] == 60.0
+    assert response.effective_options["max_duration"] == 120.0
+    assert response.effective_options["bpm"] == 90.0
+    assert response.effective_options["keyscale"] == "A minor"
+    assert response.effective_options["timesignature"] == "4"
+    assert response.effective_options["language"] == "en"
+    assert response.effective_options["plan_caption"] == "Warm"

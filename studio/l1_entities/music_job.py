@@ -24,6 +24,19 @@ class MusicJob:
     A field that is absent keeps that field's default for each stage. The engine has
     one sampling recipe for score planning and one for synthesis, so the same values
     reach both and each keeps its own default for whatever the map does not name."""
+    duration: float | None = None
+    max_duration: float | None = None
+    bpm: float | None = None
+    keyscale: str = ""
+    timesignature: str = ""
+    language: str = ""
+    plan_caption: str = ""
+    loop_depth: int | None = None
+    score_semitones: int = 0
+    score_octaves: int = 0
+    retake_of: str = ""
+    retake_seconds: float | None = None
+    retake_abc_prefix: str = ""
 
 
 @dataclass(frozen=True)

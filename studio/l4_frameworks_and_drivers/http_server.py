@@ -300,7 +300,10 @@ def make_handler(
                 self._connect_devices()
                 return
             if path.startswith("/api/v1/"):
-                self._api_get(path)
+                if path == "/api/v1/music/examples":
+                    self._music_examples(parse_qs(urlsplit(self.path).query))
+                else:
+                    self._api_get(path)
                 return
             if self._refused_private_key():
                 return
@@ -625,6 +628,7 @@ def make_handler(
                 "/api/v1/models": api.models,
                 "/api/v1/voice/capabilities": api.voice_capabilities,
                 "/api/v1/music/capabilities": api.music_capabilities,
+                "/api/v1/music/examples": lambda: api.music_examples({}),
                 "/api/v1/progress": lambda: api.progress(viewer),
                 "/api/v1/state": lambda: self._state_document(viewer),
                 "/api/v1/rewrite/state": lambda: api.rewrite_state(viewer),
@@ -737,6 +741,10 @@ def make_handler(
                 body, status = self._api_result(lambda: api.voice_plan(self._read_json()))
             elif path == "/api/v1/music/plan":
                 body, status = self._api_result(lambda: api.music_plan(self._read_json()))
+            elif path == "/api/v1/music/score/transform":
+                body, status = self._api_result(lambda: api.score_transform(self._read_json(include_identity=False)))
+            elif path == "/api/v1/music/score/mashup":
+                body, status = self._api_result(lambda: api.score_mashup(self._read_json(include_identity=False)))
             elif path == "/api/v1/images/rewrite":
                 body, status = self._api_result(lambda: api.image_rewrite(self._read_json()))
             elif path == "/api/v1/videos/rewrite":
@@ -796,9 +804,72 @@ def make_handler(
                 # complete() records the failure for polling clients.
                 return
 
+        def _music_examples(self, query: dict[str, list[str]]) -> None:
+            if api is None:
+                self._send_json({"error": "The JSON API is not configured."}, status=503)
+                return
+            body, status = self._api_result(lambda: api.music_examples(query))
+            self._send_json(body, status=status)
+
+        def _send_music_stream(self, stream) -> None:
+            self.connection.settimeout(None)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            try:
+                for item in stream:
+                    data = (json.dumps(item, ensure_ascii=False) + "\n").encode("utf-8")
+                    self.wfile.write(f"{len(data):X}\r\n".encode("ascii") + data + b"\r\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return
+            try:
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except OSError:
+                return
+
         def _operation_get(self, path: str, viewer: str) -> None:
             assert api is not None
             suffix = path.removeprefix("/api/v1/operations/")
+            if suffix.endswith("/stream"):
+                operation_id = suffix.removesuffix("/stream")
+                query = parse_qs(urlsplit(self.path).query)
+                try:
+                    after = int((query.get("after") or ["0"])[0])
+                except ValueError:
+                    self._send_json({"error": "after must be a whole number"}, status=400)
+                    return
+                if after < 0:
+                    self._send_json({"error": "after must be zero or more"}, status=400)
+                    return
+                stream, status = self._api_result(lambda: api.music_stream(operation_id, viewer, after))
+                if status != 200:
+                    self._send_json(stream, status=status)
+                    return
+                self._send_music_stream(stream)
+                return
+            if suffix.endswith("/flac"):
+                operation_id = suffix.removesuffix("/flac")
+                body, status = self._api_result(lambda: api.music_flac(operation_id, viewer))
+                if status == 200:
+                    self._send_bytes(
+                        body,
+                        content_type="audio/flac",
+                        headers={"Content-Disposition": f'attachment; filename="music-{operation_id}.flac"'},
+                    )
+                else:
+                    self._send_json(body, status=status)
+                return
+            if suffix.endswith("/plan"):
+                operation_id = suffix.removesuffix("/plan")
+                body, status = self._api_result(lambda: api.operation_plan(operation_id, viewer))
+                self._send_json(body, status=status)
+                return
             if suffix.endswith("/metadata"):
                 owner = suffix.removesuffix("/metadata")
 

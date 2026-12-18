@@ -165,7 +165,7 @@ def test_the_shipping_cuda_config_opens_voice_on_auk_flash_with_a_picker():
     assert config.visible_voice_backends == ("auk_flash", "drama_3")
 
 
-@pytest.mark.parametrize("family", ["video", "voice"])
+@pytest.mark.parametrize("family", ["video", "voice", "music"])
 @pytest.mark.parametrize("offered", [("other",), ("other", "selected")])
 def test_model_lists_accept_startup_overrides_and_include_the_default(tmp_path, family, offered):
     path = write(

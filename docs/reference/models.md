@@ -1,7 +1,7 @@
 # Models
 
 Both shipped configurations open on Qwen Turbo, H3 Flash, AuK Flash and YuE2.
-LTX-2.5 and Drama-3 are also visible. CUDA also offers YuE2 NVFP4.
+LTX-2.5, Drama-3 and ACE Music v1 Flash are also visible.
 Use `--all-backends` to inspect optional models, or set the visible lists in
 [configuration](configuration.md). Visibility does not install weights.
 
@@ -21,6 +21,7 @@ The model picker describes each model's main use in one sentence. Its descriptio
 | Drama-3 | [Fish Audio model card](https://huggingface.co/fishaudio/drama-3) |
 | AuK and AuK Flash | [Tencent model documentation](https://github.com/Tencent-Hunyuan/AuK) |
 | YuE2 | [YuE2 model documentation](https://github.com/multimodal-art-projection/YuE) |
+| ACE Music v1 Flash | [ACE Music model documentation](https://github.com/ACE-Music/ACE-Music-V1-Flash) |
 | Qwen3 4B Instruct 2507 | [Qwen3 model card](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) |
 | Gemma 3 12B IT | [Gemma 3 model card](https://huggingface.co/google/gemma-3-12b-it) |
 | Gemma 4 E4B IT | [Gemma 4 E4B model card](https://huggingface.co/google/gemma-4-E4B-it) |
@@ -133,11 +134,22 @@ The engines reuse supported models and conditioning; this does not imply paralle
 
 | Model | Workspace | Inputs | Output |
 |---|---|---|---|
-| YuE2 (`yue_2`, `yue_2_nvfp4`) | Music | Style, lyrics, ABC score or reference audio | 48 kHz stereo WAV, ABC, transcription MIDI/LAB |
+| YuE2 (`yue_2`) | Music | Style, lyrics, ABC score or reference audio | 48 kHz stereo WAV, ABC, transcription MIDI/LAB |
+| ACE Music v1 Flash (`ace_music_v1_flash`) | Music | Style, lyrics, optional ABC score, optional reference audio | 48 kHz stereo WAV, ABC, plan metadata, transcription artifacts |
 
 [Music setup and API](../how-to/music.md). The separate worker uses native MLX Q8 on Apple Silicon;
-CUDA offers bf16 and NVFP4. Lyrics allow 20,000 characters on MLX and 600 on CUDA.
+CUDA offers bf16. Lyrics allow 20,000 characters on MLX and 600 on CUDA.
 Both allow 4,000 style characters and 100,000 ABC characters. Song duration follows the composition.
+
+ACE Music v1 Flash runs on MLX and CUDA and appears beside YuE2 in both shipped pickers. It offers Generate and Compose;
+Cover and Transcribe also appear when SheetSage2 is configured. Style and lyrics together
+allow 4,096 characters. The default is midpoint with 16
+steps. MLX uses 4-bit or 8-bit language weights; CUDA uses vLLM with INT8 weights, with
+INT4 and BF16 Transformers selectable. Both platforms add live PCM streaming, time and
+score-prefix Retake from warm sessions, FLAC export, ABC transpose and vocal octave tools,
+score-level mashup, the 200-prompt ACE example library, plan JSON save and load, and loop
+depth 1, 2 or 3 with default 2. Weights use the ACE Music v1 Flash Community
+License; see [model licenses](model-licenses.md).
 
 ## Prompt
 

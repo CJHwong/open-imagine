@@ -3813,6 +3813,7 @@
 
   function setAutoplay(on) {
     autoplay = on;
+    if (!on) musicStudio.stopLivePreview?.();
     try {
       localStorage.setItem(AUTOPLAY_KEY, on ? 'on' : 'off');
     } catch (error) {
@@ -5511,6 +5512,16 @@
         note.className = 'item-note';
         note.setAttribute('aria-hidden', 'true');
         note.textContent = description;
+        if (workspace === 'music' && id === 'ace_music_v1_flash') {
+          const credit = document.createElement('a');
+          credit.className = 'model-credit';
+          credit.href = 'https://acemusic.ai';
+          credit.target = '_blank';
+          credit.rel = 'noopener noreferrer';
+          credit.textContent = 'ACE Music';
+          credit.addEventListener('click', event => event.stopPropagation());
+          note.append(' ', credit);
+        }
         item.querySelector('.item-text').append(note);
       }
       menu.append(item);

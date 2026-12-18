@@ -100,13 +100,10 @@ def test_a_pack_a_prepare_builds_is_listed_and_removable_with_its_model():
     }
     roots = {os.path.expanduser(root) for provider in BUILTIN_PROVIDERS for root in provider.storage_roots}
 
-    assert rows["yue_2"][0] == "YuE2" and rows["yue_2_nvfp4"][0] == "YuE2 NVFP4"
+    assert rows["yue_2"][0] == "YuE2" and "yue_2_nvfp4" not in rows
     # A row reads as the picker does.
     assert rows["minimax_h3_image"][0] == "MiniMax H3-Image"
-    for model_id, folder in (
-        ("yue_2_nvfp4", "~/.cache/open-imagine/yue2-nvfp4"),
-        ("minimax_h3_image", "~/.cache/open-imagine/h3-pack"),
-    ):
+    for model_id, folder in (("minimax_h3_image", "~/.cache/open-imagine/h3-pack"),):
         packs = [asset for asset in rows[model_id][1] if asset.kind == "pack"]
         assert [asset.location for asset in packs] == [
             os.path.join(os.path.expanduser(folder), asset.location.rsplit("/", 1)[-1]) for asset in packs

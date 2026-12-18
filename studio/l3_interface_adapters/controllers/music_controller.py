@@ -3,6 +3,7 @@
 import base64
 import binascii
 import math
+import re
 import secrets
 from collections.abc import Mapping
 from dataclasses import asdict
@@ -75,8 +76,11 @@ class MusicController:
         capabilities = self.model_capabilities(backend_id)
         return plan_song(backend_id, capabilities, music_job(payload, capabilities))
 
-    def run(self, payload):
-        return self._run.execute(self.validate(payload), self._backend_id(payload))
+    def run(self, payload, on_audio=None):
+        job, backend = self.validate(payload), self._backend_id(payload)
+        if on_audio is not None:
+            return self._run.execute(job, backend, on_audio=on_audio)
+        return self._run.execute(job, backend)
 
     def run_batch(self, payloads, completed, started, cancelled):
         backend_id = self._backend_id(payloads[0])
@@ -97,15 +101,17 @@ def music_job(payload: Mapping, capabilities) -> MusicJob:
             f"backend must be {capabilities.backend_id}", "music.backend_match", backend=capabilities.backend_id
         )
     mode = payload.get("mode", "generate")
-    if mode not in capabilities.modes:
+    if mode == "retake" and not capabilities.retake:
+        raise InvalidJob("retake is not supported by this model", "setting.unsupported", **_field("mode"))
+    if mode not in capabilities.modes and mode != "retake":
         raise InvalidJob("Music mode must be generate, plan, transcribe or cover.", "music.mode")
     instrumental = payload.get("instrumental", False)
     if type(instrumental) is not bool:
         raise InvalidJob("instrumental must be true or false", "setting.boolean", **_field("instrumental"))
     values = {}
     for name, limit, required in (
-        ("style", capabilities.max_style_characters, mode != "transcribe"),
-        ("lyrics", capabilities.max_lyrics_characters, mode != "transcribe" and not instrumental),
+        ("style", capabilities.max_style_characters, mode not in ("transcribe", "retake")),
+        ("lyrics", capabilities.max_lyrics_characters, mode not in ("transcribe", "retake") and not instrumental),
         ("abc", capabilities.max_score_characters, False),
     ):
         value = payload.get(name, "")
@@ -117,13 +123,27 @@ def music_job(payload: Mapping, capabilities) -> MusicJob:
                 **_field(name, low=low, high=str(limit)),
             )
         values[name] = value if name == "abc" and value.strip() else value.strip()
+    combined_limit = capabilities.max_text_characters
+    if (
+        combined_limit is not None
+        and mode not in ("transcribe", "retake")
+        and len(values["style"]) + len(values["lyrics"]) > combined_limit
+    ):
+        raise InvalidJob(
+            f"style and lyrics must total at most {combined_limit} characters",
+            "setting.length",
+            **_field("style", low="0", high=str(combined_limit)),
+        )
     if mode in ("cover", "transcribe") and values["abc"]:
         raise InvalidJob(
             "Reference audio and a supplied ABC score cannot be used together. Render the reviewed score in Create song instead.",
             "music.reference_score",
         )
     cot = payload.get("cot", capabilities.default_planning)
-    if cot not in capabilities.planning_modes:
+    if mode in ("cover", "transcribe"):
+        if cot not in ("full", "melody"):
+            raise InvalidJob("cot must be full or melody", "setting.choice", **_field("cot"))
+    elif cot not in capabilities.planning_modes:
         raise InvalidJob("cot must be full, melody or off", "setting.choice", **_field("cot"))
     if values["abc"].strip() and cot == "off":
         raise InvalidJob("A supplied score needs full or melody planning.", "music.score_planning")
@@ -134,13 +154,25 @@ def music_job(payload: Mapping, capabilities) -> MusicJob:
     steps = payload.get("steps", capabilities.default_steps)
     if type(steps) is not int or steps not in capabilities.synthesis_steps:
         raise InvalidJob("steps must be 8, 16 or 32", "setting.choice", **_field("steps"))
+    cfg_low, cfg_high = capabilities.cfg_scale_range
     cfg_scale = payload.get("cfg_scale", 1.0)
+    cfg_message = f"cfg_scale must be a number between {cfg_low:g} and {cfg_high:g}"
     if type(cfg_scale) not in (int, float) or not math.isfinite(cfg_scale):
-        raise InvalidJob("cfg_scale must be a number between 0 and 5", "setting.number", **_field("cfg_scale"))
-    if not 0 <= cfg_scale <= 5:
+        raise InvalidJob(cfg_message, "setting.number", **_field("cfg_scale"))
+    if not cfg_low <= cfg_scale <= cfg_high:
         raise InvalidJob(
-            "cfg_scale must be a number between 0 and 5", "setting.range", **_field("cfg_scale", low="0", high="5")
+            cfg_message,
+            "setting.range",
+            **_field("cfg_scale", low=f"{cfg_low:g}", high=f"{cfg_high:g}"),
         )
+    duration = _plan_number(payload, "duration", capabilities.duration_range)
+    max_duration = _plan_number(payload, "max_duration", capabilities.duration_range)
+    bpm_range = BPM_RANGE if capabilities.plan_controls else None
+    bpm = _plan_number(payload, "bpm", bpm_range)
+    keyscale = _plan_text(payload, "keyscale", capabilities.plan_controls, 64)
+    timesignature = _plan_text(payload, "timesignature", capabilities.plan_controls, 32)
+    language = _plan_language(payload, capabilities.plan_controls)
+    plan_caption = _plan_text(payload, "plan_caption", capabilities.plan_controls, 2048)
     task = payload.get("transcription_task", "melody-full")
     if task not in capabilities.transcription_tasks:
         raise InvalidJob(
@@ -148,6 +180,10 @@ def music_job(payload: Mapping, capabilities) -> MusicJob:
             "setting.choice",
             **_field("transcription_task"),
         )
+    loop_depth = _loop_depth(payload, capabilities)
+    score_semitones = _score_shift(payload, "score_semitones", -12, 12, capabilities, values["abc"])
+    score_octaves = _score_shift(payload, "score_octaves", -2, 2, capabilities, values["abc"])
+    retake_of, retake_seconds, retake_abc_prefix = _retake(payload, mode, capabilities)
     reference, reference_name = _reference(payload, mode, capabilities.max_reference_bytes)
     seed = payload.get("seed")
     if seed is None or seed == "":
@@ -170,19 +206,157 @@ def music_job(payload: Mapping, capabilities) -> MusicJob:
         transcription_task=task,
         reference_audio=reference,
         reference_name=reference_name,
-        sampling=_sampling(payload),
+        sampling=_sampling(payload, capabilities),
+        duration=duration,
+        max_duration=max_duration,
+        bpm=bpm,
+        keyscale=keyscale,
+        timesignature=timesignature,
+        language=language,
+        plan_caption=plan_caption,
+        loop_depth=loop_depth,
+        score_semitones=score_semitones,
+        score_octaves=score_octaves,
+        retake_of=retake_of,
+        retake_seconds=retake_seconds,
+        retake_abc_prefix=retake_abc_prefix,
         **values,
     )
 
 
-def _sampling(payload):
+BPM_RANGE = (0.08, 300.0)
+
+
+def _loop_depth(payload, capabilities):
+    raw = payload.get("loop_depth")
+    if raw in (None, ""):
+        if capabilities.loop_depths:
+            return capabilities.default_loop_depth
+        return None
+    if not capabilities.loop_depths:
+        raise InvalidJob("loop_depth is not supported by this model", "setting.unsupported", **_field("loop_depth"))
+    if type(raw) is not int or raw not in capabilities.loop_depths:
+        choices = ", ".join(str(value) for value in capabilities.loop_depths)
+        raise InvalidJob(f"loop_depth must be one of {choices}", "setting.choice", **_field("loop_depth"))
+    return raw
+
+
+def _score_shift(payload, name, low, high, capabilities, score):
+    raw = payload.get(name)
+    if raw in (None, ""):
+        return 0
+    if not capabilities.score_tools:
+        raise InvalidJob(f"{name} is not supported by this model", "setting.unsupported", **_field(name))
+    if type(raw) is not int or not low <= raw <= high:
+        raise InvalidJob(
+            f"{name} must be a whole number from {low} to {high}",
+            "setting.range",
+            **_field(name, low=str(low), high=str(high)),
+        )
+    if raw and not score.strip():
+        raise InvalidJob(f"{name} needs a supplied ABC score", "music.shift_score", **_field(name))
+    return raw
+
+
+def _retake(payload, mode, capabilities):
+    if mode != "retake":
+        for name in ("retake_of", "retake_seconds", "retake_abc_prefix"):
+            if payload.get(name) not in (None, ""):
+                raise InvalidJob(f"{name} is only valid for a retake", "setting.unsupported", **_field(name))
+        return "", None, ""
+    token = payload.get("retake_of", "")
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", token):
+        raise InvalidJob("retake_of must name a source session", "music.retake_source", **_field("retake_of"))
+    prefix = payload.get("retake_abc_prefix", "")
+    if not isinstance(prefix, str) or len(prefix) > capabilities.max_score_characters:
+        raise InvalidJob(
+            f"retake_abc_prefix must contain 0 to {capabilities.max_score_characters} characters",
+            "setting.length",
+            **_field("retake_abc_prefix", low="0", high=str(capabilities.max_score_characters)),
+        )
+    seconds = payload.get("retake_seconds")
+    has_seconds = seconds not in (None, "")
+    has_prefix = bool(prefix.strip())
+    if has_seconds == has_prefix:
+        raise InvalidJob("A retake needs retake_seconds or retake_abc_prefix, but not both", "music.retake_kind")
+    if has_seconds:
+        high = capabilities.duration_range[1] if capabilities.duration_range else 600.0
+        if type(seconds) is bool or type(seconds) not in (int, float) or not math.isfinite(seconds):
+            raise InvalidJob("retake_seconds must be a number", "setting.number", **_field("retake_seconds"))
+        if not 0 <= seconds <= high:
+            raise InvalidJob(
+                f"retake_seconds must be between 0 and {high:g}",
+                "setting.range",
+                **_field("retake_seconds", low="0", high=f"{high:g}"),
+            )
+        return token, float(seconds), ""
+    return token, None, prefix
+
+
+def _plan_number(payload, name, bounds):
+    value = payload.get(name)
+    if value in (None, ""):
+        return None
+    if bounds is None:
+        raise InvalidJob(f"{name} is not supported by this model", "setting.unsupported", **_field(name))
+    if type(value) is bool or type(value) not in (int, float) or not math.isfinite(value):
+        raise InvalidJob(f"{name} must be a number", "setting.number", **_field(name))
+    low, high = bounds
+    if not low <= value <= high:
+        raise InvalidJob(
+            f"{name} must be between {low:g} and {high:g}",
+            "setting.range",
+            **_field(name, low=f"{low:g}", high=f"{high:g}"),
+        )
+    return float(value)
+
+
+def _plan_text(payload, name, enabled, limit):
+    raw = payload.get(name, "")
+    if raw in (None, ""):
+        return ""
+    if not enabled:
+        raise InvalidJob(f"{name} is not supported by this model", "setting.unsupported", **_field(name))
+    if not isinstance(raw, str) or len(raw) > limit:
+        raise InvalidJob(
+            f"{name} must contain at most {limit} characters",
+            "setting.length",
+            **_field(name, low="0", high=str(limit)),
+        )
+    value = raw.strip()
+    if re.search(r"[\r\n]|</?think>|<\|[^|]*\|>", value):
+        raise InvalidJob(f"{name} must be a single value without model markers", "setting.invalid", **_field(name))
+    return value
+
+
+def _plan_language(payload, enabled):
+    raw = payload.get("language", "")
+    if raw in (None, ""):
+        return ""
+    if not enabled:
+        raise InvalidJob("language is not supported by this model", "setting.unsupported", **_field("language"))
+    if not isinstance(raw, str):
+        raise InvalidJob("language must be a short code such as en", "setting.invalid", **_field("language"))
+    language = raw.strip().lower()
+    if not re.fullmatch(r"[a-z]{2,3}", language):
+        raise InvalidJob("language must be a short code such as en", "setting.invalid", **_field("language"))
+    return language
+
+
+def _sampling(payload, capabilities):
     """The engine's sampling overrides, checked before any model memory is taken."""
     value = payload.get("sampling")
     if value in (None, ""):
         return {}
     if not isinstance(value, Mapping):
         raise InvalidJob("sampling must be an object", "setting.object", **_field("sampling"))
-    unknown = sorted(set(value) - set(SAMPLING_BOUNDS))
+    bounds = (
+        {name: (low, high) for name, low, high in capabilities.sampling_bounds}
+        if capabilities.sampling_bounds
+        else SAMPLING_BOUNDS
+    )
+    known = set(bounds) & set(capabilities.sampling_fields)
+    unknown = sorted(set(value) - known)
     if unknown:
         raise InvalidJob(
             f"sampling has no field named {unknown[0]}", "setting.field", **_field("sampling", field=unknown[0])
@@ -193,7 +367,7 @@ def _sampling(payload):
             raise InvalidJob(f"sampling.{name} must be a number", "setting.number", **_field(f"sampling.{name}"))
         if name in SAMPLING_INTEGERS and type(raw) is not int:
             raise InvalidJob(f"sampling.{name} must be a whole number", "setting.whole", **_field(f"sampling.{name}"))
-        low, high = SAMPLING_BOUNDS[name]
+        low, high = bounds[name]
         if not low <= raw <= high:
             raise InvalidJob(
                 f"sampling.{name} must be between {low:g} and {high:g}",

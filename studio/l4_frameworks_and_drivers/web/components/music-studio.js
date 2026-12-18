@@ -36,6 +36,11 @@ const RECORD_SECONDS = 120;
 // The engine's sampling controls, in the order the form draws them. A blank field keeps
 // the engine's own value for that stage; the request carries only the fields it sets.
 const SAMPLING_FIELDS = ['temperature', 'top_p', 'top_k', 'repetition_penalty', 'penalty_window', 'max_tokens'];
+const DEFAULT_SAMPLING_BOUNDS = {
+  temperature: [0.1, 2], top_p: [0.1, 1], top_k: [1, 200],
+  repetition_penalty: [1, 2], penalty_window: [1, 100], max_tokens: [512, 16000],
+};
+const DEFAULT_CFG_RANGE = [0, 5];
 
 // The run button says Generate in every workflow, as every other workspace's does, and
 // the sub line names what this one makes. The mode picker is the four workflows the
@@ -45,6 +50,7 @@ const MODE_CAPTIONS = {
   plan: 'music.mode_caption.plan',
   transcribe: 'music.mode_caption.transcribe',
   cover: 'music.mode_caption.cover',
+  retake: 'music.generation.retaking',
 };
 // The empty pane says what the chosen output needs. Generate and Compose are the two
 // choices; a reference recording turns them into a cover and a transcription, so the copy
@@ -387,6 +393,8 @@ class MusicStudio extends HTMLElement {
     this.recordingPending = false;
     this.recordingText = '';
     this.recordingActive = 0;
+    this.livePreview = null;
+    this.retakeSource = null;
   }
   connectedCallback() {
     if (this.ready) return;
@@ -447,7 +455,7 @@ class MusicStudio extends HTMLElement {
       </div>
       <input type="hidden" id="music-mode" value="generate">
       <section class="music-generation-fields field prompt-field">
-        <div class="field-head"><label for="music-style">${t('music.field.style')}</label></div>
+        <div class="field-head"><label for="music-style">${t('music.field.style')}</label><button type="button" class="text-btn" id="music-examples-open" hidden>${t('music.examples.open')}</button></div>
         <textarea id="music-style" rows="4" placeholder="${t('music.style.placeholder')}" required aria-describedby="music-style-warning"></textarea>
         <p class="caption music-note" id="music-style-warning" aria-live="polite"></p>
       </section>
@@ -538,12 +546,48 @@ class MusicStudio extends HTMLElement {
           <div class="field music-synthesis-fields"><div class="field-head"><label for="music-count">${t('music.field.count')}</label></div>
               <select id="music-count"><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="16">16</option></select>
               <span class="caption">${t('music.count.hint')}</span></div>
+          <div class="field music-duration-fields"><div class="field-head"><label for="music-duration">${t('music.field.duration')}</label></div>
+              <input id="music-duration" type="number" min="0.08" max="600" step="any" placeholder="${t('music.duration.auto')}">
+              <span class="caption">${t('music.duration.hint')}</span></div>
+          <div class="field music-duration-fields"><div class="field-head"><label for="music-max-duration">${t('music.field.max_duration')}</label></div>
+              <input id="music-max-duration" type="number" min="0.08" max="600" step="any" placeholder="${t('music.duration.auto')}">
+              <span class="caption">${t('music.max_duration.hint')}</span></div>
+          <div class="field music-plan-fields"><div class="field-head"><label for="music-bpm">${t('music.field.bpm')}</label></div>
+              <input id="music-bpm" type="number" min="0.08" max="300" step="any" placeholder="${t('music.duration.auto')}">
+              <span class="caption">${t('music.bpm.hint')}</span></div>
+          <div class="field music-plan-fields"><div class="field-head"><label for="music-keyscale">${t('music.field.keyscale')}</label></div>
+              <input id="music-keyscale" type="text" maxlength="64" placeholder="A minor">
+              <span class="caption">${t('music.keyscale.hint')}</span></div>
+          <div class="field music-plan-fields"><div class="field-head"><label for="music-timesignature">${t('music.field.timesignature')}</label></div>
+              <input id="music-timesignature" type="text" maxlength="32" placeholder="4">
+              <span class="caption">${t('music.timesignature.hint')}</span></div>
+          <div class="field music-plan-fields"><div class="field-head"><label for="music-language">${t('music.field.language')}</label></div>
+              <input id="music-language" type="text" maxlength="8" pattern="[A-Za-z]{2,3}" placeholder="en">
+              <span class="caption">${t('music.language.hint')}</span></div>
+          <div class="field music-plan-fields"><div class="field-head"><label for="music-plan-caption">${t('music.field.plan_caption')}</label></div>
+              <textarea id="music-plan-caption" rows="2" maxlength="2048"></textarea>
+              <span class="caption">${t('music.plan_caption.hint')}</span></div>
+          <div class="field music-loop-fields"><div class="field-head"><label for="music-loop-depth">${t('music.field.loop_depth')}</label></div>
+              <select id="music-loop-depth"></select>
+              <span class="caption">${t('music.loop_depth.hint')}</span></div>
+          <div class="field music-plan-file"><div class="field-head"><span class="label">${t('music.plan_json.title')}</span>
+              <span><button type="button" class="text-btn" id="music-plan-load">${t('music.plan_json.load')}</button>
+              <button type="button" class="text-btn" id="music-plan-save">${t('music.plan_json.save')}</button></span></div>
+              <input id="music-plan-file" type="file" hidden accept="application/json,.json">
+              <span class="caption">${t('music.plan_json.hint')}</span></div>
         </div>
       </details>
       <dialog class="music-abc-dialog" id="music-abc-dialog" aria-labelledby="music-abc-dialog-title">
         <div class="music-abc-dialog-head"><h2 id="music-abc-dialog-title">${t('music.score.label')}</h2>
           <button type="button" class="icon-btn close labeled-action icon-only" id="music-abc-close" aria-label="${t('music.score.close_label')}">
             <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
+        <div class="music-abc-tools music-score-tools" hidden>
+          <button type="button" class="text-btn" id="music-score-down">${t('music.score_tools.transpose_down')}</button>
+          <button type="button" class="text-btn" id="music-score-up">${t('music.score_tools.transpose_up')}</button>
+          <button type="button" class="text-btn" id="music-octave-down">${t('music.score_tools.octave_down')}</button>
+          <button type="button" class="text-btn" id="music-octave-up">${t('music.score_tools.octave_up')}</button>
+          <button type="button" class="text-btn" id="music-mashup-open">${t('music.score_tools.mashup')}</button>
+        </div>
         <div class="music-abc-editor">
           <textarea id="music-abc" rows="14" spellcheck="false" aria-labelledby="music-abc-dialog-title"></textarea>
           <div class="music-abc-sheet">
@@ -551,6 +595,51 @@ class MusicStudio extends HTMLElement {
             <p class="music-abc-facts" id="music-abc-facts" hidden></p>
             <p class="music-note" id="music-abc-status" aria-live="polite"></p>
           </div>
+        </div>
+      </dialog>
+      <dialog class="music-abc-dialog" id="music-examples-dialog" aria-labelledby="music-examples-title">
+        <div class="music-abc-dialog-head"><h2 id="music-examples-title">${t('music.examples.title')}</h2>
+          <button type="button" class="icon-btn close labeled-action icon-only" id="music-examples-close" aria-label="${t('music.examples.close')}">
+            <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
+        <div class="music-examples-dialog">
+          <div class="music-examples-filters">
+            <select id="music-examples-language" aria-label="${t('music.examples.language')}"></select>
+            <select id="music-examples-family" aria-label="${t('music.examples.family')}"></select>
+            <input id="music-examples-search" type="search" placeholder="${t('music.examples.search')}" aria-label="${t('music.examples.search')}">
+          </div>
+          <p class="caption music-examples-status" id="music-examples-status" aria-live="polite"></p>
+          <div class="music-examples-list" id="music-examples-list"></div>
+        </div>
+      </dialog>
+      <dialog class="music-abc-dialog" id="music-mashup-dialog" aria-labelledby="music-mashup-title">
+        <div class="music-abc-dialog-head"><h2 id="music-mashup-title">${t('music.mashup.title')}</h2>
+          <button type="button" class="icon-btn close labeled-action icon-only" id="music-mashup-close" aria-label="${t('music.mashup.close')}">
+            <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
+        <div class="music-mashup-dialog">
+          <label for="music-mashup-melody">${t('music.mashup.melody')}</label>
+          <textarea id="music-mashup-melody" rows="6" spellcheck="false"></textarea>
+          <label for="music-mashup-accompaniment">${t('music.mashup.accompaniment')}</label>
+          <textarea id="music-mashup-accompaniment" rows="6" spellcheck="false"></textarea>
+          <p class="caption" id="music-mashup-hint">${t('music.mashup.hint')}</p>
+          <p class="music-note" id="music-mashup-status" aria-live="polite"></p>
+          <div class="music-mashup-actions"><button type="button" class="btn" id="music-mashup-combine">${t('music.mashup.combine')}</button></div>
+        </div>
+      </dialog>
+      <dialog class="music-abc-dialog" id="music-retake-dialog" aria-labelledby="music-retake-title">
+        <div class="music-abc-dialog-head"><h2 id="music-retake-title">${t('music.retake.title')}</h2>
+          <button type="button" class="icon-btn close labeled-action icon-only" id="music-retake-close" aria-label="${t('music.retake.close')}">
+            <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
+        <div class="music-retake-dialog">
+          <div class="field"><div class="field-head"><label for="music-retake-kind">${t('music.retake.kind')}</label></div>
+            <select id="music-retake-kind"><option value="time">${t('music.retake.time')}</option><option value="score">${t('music.retake.score')}</option></select></div>
+          <div class="field" id="music-retake-time-field"><div class="field-head"><label for="music-retake-seconds">${t('music.retake.seconds')}</label></div>
+            <input id="music-retake-seconds" type="number" min="0" step="0.1"></div>
+          <div class="field" id="music-retake-score-field" hidden><div class="field-head"><label for="music-retake-prefix">${t('music.retake.prefix')}</label></div>
+            <textarea id="music-retake-prefix" rows="6" spellcheck="false"></textarea></div>
+          <div class="field"><div class="field-head"><label for="music-retake-seed">${t('music.retake.seed')}</label></div>
+            <input id="music-retake-seed" type="number" min="0" max="4294967295" step="1" placeholder="${t('music.seed.random')}"></div>
+          <p class="music-note" id="music-retake-status" aria-live="polite"></p>
+          <div class="music-mashup-actions"><button type="button" class="btn" id="music-retake-start">${t('music.retake.start')}</button></div>
         </div>
       </dialog>
       <dialog class="sheet record-sheet" id="music-record-sheet" aria-labelledby="music-record-title">
@@ -615,6 +704,30 @@ class MusicStudio extends HTMLElement {
       const rect = abcDialog.getBoundingClientRect();
       if (event.clientX < rect.left || event.clientX > rect.right
         || event.clientY < rect.top || event.clientY > rect.bottom) this.closeAbcEditor();
+    });
+    this.controls.querySelector('#music-examples-open').addEventListener('click', () => this.openExamples());
+    this.controls.querySelector('#music-examples-close').addEventListener('click', () => this.controls.querySelector('#music-examples-dialog').close());
+    for (const id of ['music-examples-language', 'music-examples-family', 'music-examples-search']) {
+      this.controls.querySelector('#' + id).addEventListener(id.endsWith('search') ? 'input' : 'change', () => this.loadExamples());
+    }
+    for (const [id, options] of [['music-score-down', {score_semitones: -1}], ['music-score-up', {score_semitones: 1}],
+      ['music-octave-down', {score_octaves: -1}], ['music-octave-up', {score_octaves: 1}]]) {
+      this.controls.querySelector('#' + id).addEventListener('click', () => this.transformScore(options));
+    }
+    this.controls.querySelector('#music-mashup-open').addEventListener('click', () => this.openMashup());
+    this.controls.querySelector('#music-mashup-close').addEventListener('click', () => this.controls.querySelector('#music-mashup-dialog').close());
+    this.controls.querySelector('#music-mashup-combine').addEventListener('click', () => this.combineMashup());
+    this.controls.querySelector('#music-retake-close').addEventListener('click', () => this.controls.querySelector('#music-retake-dialog').close());
+    this.controls.querySelector('#music-retake-kind').addEventListener('change', event => {
+      this.syncRetakeDialog();
+    });
+    this.controls.querySelector('#music-retake-start').addEventListener('click', () => this.startRetake());
+    this.controls.querySelector('#music-plan-load').addEventListener('click', () => this.controls.querySelector('#music-plan-file').click());
+    this.controls.querySelector('#music-plan-save').addEventListener('click', () => this.savePlanFile());
+    this.controls.querySelector('#music-plan-file').addEventListener('change', event => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (file) this.loadPlanFile(file);
     });
     this.controls.querySelector('#music-genre-toggle').addEventListener('click', () => {
       toggleMenu(document.getElementById('music-genre-menu'));
@@ -685,7 +798,7 @@ class MusicStudio extends HTMLElement {
     this.querySelector('#music-download-all').addEventListener('click', event =>
       this.downloadSongs(this.songs.map(song => song.id), event.currentTarget));
     this.querySelector('#music-clear-all').addEventListener('click', () => this.clearAllSongs());
-    window.addEventListener('pagehide', () => this.pausePlayback());
+    window.addEventListener('pagehide', () => { this.pausePlayback(); this.stopLivePreview(); });
     window.addEventListener('keydown', event => {
       if (this.hidden || !event.altKey || event.code !== 'KeyC' || event.target.closest?.('input, textarea, select, [contenteditable]')) return;
       const song = this.songs.find(item => item.id === this.selectedId);
@@ -744,15 +857,55 @@ class MusicStudio extends HTMLElement {
   // The two choices are Generate and Compose. A reference recording is the source, so it
   // turns them into a cover and a transcription, the engine's other two modes.
   syncEngineMode() {
+    const modes = this.capabilities?.modes || ['generate', 'plan', 'transcribe', 'cover'];
     const visible = this.controls.querySelector('input[name="music-workflow"]:checked')?.value || 'generate';
     const withReference = visible === 'plan' ? 'transcribe' : 'cover';
-    this.controls.querySelector('#music-mode').value = this.reference ? withReference : visible;
+    let mode = this.reference && modes.includes(withReference) ? withReference : visible;
+    if (!modes.includes(mode)) mode = modes.find(entry => entry === 'generate' || entry === 'plan') || 'generate';
+    this.controls.querySelector('#music-mode').value = mode;
   }
   get takesCount() { return this.songs.length; }
   configure(options) {
     this.options = options;
     this.capabilities = options.capabilities;
     const caps = this.capabilities;
+    if (caps.backend_id && this.configuredBackend !== caps.backend_id) {
+      this.configuredBackend = caps.backend_id;
+      const steps = this.controls.querySelector('#music-steps');
+      if (steps && Array.from(steps.options).some(option => option.value === String(caps.default_steps))) {
+        steps.value = String(caps.default_steps);
+      }
+      const planning = this.controls.querySelector('#music-cot');
+      if (planning && (caps.planning_modes || []).includes(caps.default_planning)) planning.value = caps.default_planning;
+      const loop = this.controls.querySelector('#music-loop-depth');
+      if (loop) {
+        loop.replaceChildren(...(caps.loop_depths || []).map(depth => {
+          const option = document.createElement('option'); option.value = String(depth); option.textContent = String(depth);
+          return option;
+        }));
+        if (caps.default_loop_depth !== null && caps.default_loop_depth !== undefined) {
+          loop.value = String(caps.default_loop_depth);
+        }
+      }
+    }
+    const cfgRange = caps.cfg_scale_range || DEFAULT_CFG_RANGE;
+    const cfgInput = this.controls.querySelector('#music-cfg-scale');
+    cfgInput.min = String(cfgRange[0]);
+    cfgInput.max = String(cfgRange[1]);
+    const bounds = Object.fromEntries((caps.sampling_bounds || []).map(([name, low, high]) => [name, [low, high]]));
+    for (const name of SAMPLING_FIELDS) {
+      const input = this.controls.querySelector('#music-' + name.replaceAll('_', '-'));
+      const [low, high] = bounds[name] || DEFAULT_SAMPLING_BOUNDS[name];
+      input.min = String(low);
+      input.max = String(high);
+    }
+    if (caps.duration_range) {
+      for (const id of ['music-duration', 'music-max-duration']) {
+        this.controls.querySelector('#' + id).min = String(caps.duration_range[0]);
+        this.controls.querySelector('#' + id).max = String(caps.duration_range[1]);
+      }
+    }
+    this.syncEngineMode();
     // Native maxlength counts UTF-16 units and silently truncates pasted text.
     // Lyrics over the limit stay whole, so nothing is cut without a word: the count beside
     // the field turns red and the run waits. A paste from a model with a longer limit, such
@@ -828,7 +981,8 @@ class MusicStudio extends HTMLElement {
   }
   draft() {
     const values = Object.fromEntries(['mode', 'style', 'lyrics', 'seed', 'cot', 'abc', 'steps', 'cfg-scale', 'count', 'transcription-task',
-      'temperature', 'top-p', 'top-k', 'repetition-penalty', 'penalty-window', 'max-tokens']
+      'temperature', 'top-p', 'top-k', 'repetition-penalty', 'penalty-window', 'max-tokens',
+      'duration', 'max-duration', 'bpm', 'keyscale', 'timesignature', 'language', 'plan-caption', 'loop-depth']
       .map(key => [key.replaceAll('-', '_'), this.controls.querySelector('#music-' + key).value]));
     return {...values, instrumental: !values.lyrics.trim()};
   }
@@ -848,6 +1002,9 @@ class MusicStudio extends HTMLElement {
       abc: '',
       'transcription-task': 'melody-full',
       temperature: '', 'top-p': '', 'top-k': '', 'repetition-penalty': '', 'penalty-window': '', 'max-tokens': '',
+      duration: '', 'max-duration': '', bpm: '', keyscale: '', timesignature: '', language: '', 'plan-caption': '',
+      'loop-depth': this.capabilities?.default_loop_depth !== null && this.capabilities?.default_loop_depth !== undefined
+        ? String(this.capabilities.default_loop_depth) : '',
     };
     for (const [id, value] of Object.entries(defaults)) field(id).value = value;
     this.syncEngineMode();
@@ -872,7 +1029,8 @@ class MusicStudio extends HTMLElement {
   clearInputs() {
     const field = id => this.controls.querySelector('#music-' + id);
     const advanced = ['seed', 'count', 'steps', 'cfg-scale', 'cot', 'abc', 'transcription-task',
-      'temperature', 'top-p', 'top-k', 'repetition-penalty', 'penalty-window', 'max-tokens'];
+      'temperature', 'top-p', 'top-k', 'repetition-penalty', 'penalty-window', 'max-tokens',
+      'duration', 'max-duration', 'bpm', 'keyscale', 'timesignature', 'language', 'plan-caption', 'loop-depth'];
     this.clearedInputs = {
       style: field('style').value,
       lyrics: field('lyrics').value,
@@ -945,6 +1103,7 @@ class MusicStudio extends HTMLElement {
     const mine = operation?.client_id === this.options?.clientId
       || Boolean(stored?.operationId && stored.operationId === operation?.id);
     if (!mine) return;
+    if (this.livePreview?.id === operation?.id) this.stopLivePreview();
     this.restoreInputs();
     // A failed or cancelled run never imports a song, so its link would outlive it.
     if (operation.id) {
@@ -1217,6 +1376,366 @@ class MusicStudio extends HTMLElement {
     field?.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
     if (this.keeping) this.store(() => saveMusicDraft(this.savedDraft())).catch(() => {});
   }
+  applyPlanFields(plan, score = '') {
+    if (!plan || typeof plan !== 'object') return false;
+    const field = id => this.controls.querySelector('#music-' + id);
+    const put = (id, value) => {
+      const input = field(id);
+      if (input && value !== undefined && value !== null) input.value = String(value);
+    };
+    put('style', plan.style);
+    put('lyrics', plan.instrumental ? '' : plan.lyrics);
+    put('seed', plan.seed ?? '');
+    if (plan.cot) put('cot', plan.cot);
+    if (plan.abc || score) put('abc', score || plan.abc);
+    put('steps', plan.steps);
+    put('cfg-scale', plan.cfg_scale);
+    for (const [name, value] of Object.entries(plan.sampling || {})) {
+      put(name.replaceAll('_', '-'), value);
+    }
+    put('duration', plan.duration ?? '');
+    put('max-duration', plan.max_duration ?? '');
+    put('bpm', plan.bpm ?? '');
+    put('keyscale', plan.keyscale ?? '');
+    put('timesignature', plan.timesignature ?? '');
+    put('language', plan.language ?? '');
+    put('plan-caption', plan.plan_caption ?? '');
+    if (plan.loop_depth !== undefined && plan.loop_depth !== null && field('loop-depth')?.querySelector(`option[value="${plan.loop_depth}"]`)) {
+      field('loop-depth').value = String(plan.loop_depth);
+    }
+    this.epoch++;
+    this.sync();
+    this.setAbcFacts(field('abc')?.value || '');
+    return true;
+  }
+  planFromDraft() {
+    const draft = this.draft();
+    const number = value => value === '' || value === null || value === undefined ? null : Number(value);
+    const sampling = {};
+    for (const name of SAMPLING_FIELDS) {
+      if (draft[name] !== '' && draft[name] !== undefined) sampling[name] = Number(draft[name]);
+    }
+    const plan = {
+      plan_version: 1, kind: 'music', style: draft.style, lyrics: draft.lyrics, mode: this.capabilities?.modes?.includes(draft.mode) ? draft.mode : 'generate',
+      seed: number(draft.seed), cot: draft.cot, abc: draft.abc, instrumental: Boolean(draft.instrumental), steps: Number(draft.steps),
+      cfg_scale: Number(draft.cfg_scale), transcription_task: draft.transcription_task, sampling,
+      duration: number(draft.duration), max_duration: number(draft.max_duration), bpm: number(draft.bpm), keyscale: draft.keyscale,
+      timesignature: draft.timesignature, language: draft.language, plan_caption: draft.plan_caption,
+      loop_depth: (this.capabilities?.loop_depths || []).length ? number(draft.loop_depth) : null,
+      score_semitones: 0, score_octaves: 0,
+    };
+    return plan;
+  }
+  savePlanFile() {
+    const plan = this.planFromDraft();
+    saveBlob(new Blob([JSON.stringify(plan, null, 2)], {type: 'application/json'}), 'music-plan.json');
+  }
+  async loadPlanFile(file) {
+    try {
+      const plan = JSON.parse(await file.text());
+      if (!plan || typeof plan !== 'object' || plan.kind !== 'music') throw new Error(t('music.plan_json.invalid'));
+      this.applyPlanFields(plan, plan.abc || plan.score || '');
+      this.selectWorkflow(plan.mode === 'plan' ? 'plan' : 'generate');
+      this.options.notify('info', t('music.plan_json.loaded'));
+    } catch (error) {
+      this.options.notify('error', error?.message || t('music.plan_json.invalid'));
+    }
+  }
+  async downloadPlan(song) {
+    const plan = song.metadata?.plan || {...this.planFromDraft(), score: song.score, seconds: song.seconds, seed: song.seed};
+    saveBlob(new Blob([JSON.stringify(plan, null, 2)], {type: 'application/json'}), `music-${song.seed}-plan.json`);
+  }
+  remixSong(song) {
+    if (this.busy || !song?.score) return;
+    closeMenus();
+    const plan = song.metadata?.plan || {...(song.settings || {}), mode: 'generate'};
+    this.applyPlanFields({...plan, mode: 'generate'}, song.score);
+    this.selectWorkflow('generate');
+    this.controls.querySelector('.music-advanced-fields').open = true;
+    navigate('controls');
+    this.controls.querySelector('#music-style').focus();
+  }
+  renderPlan(song) {
+    if (this.busy || !song?.score) return;
+    closeMenus();
+    const plan = song.metadata?.plan || {...(song.settings || {}), mode: 'generate'};
+    this.applyPlanFields({...plan, mode: 'generate'}, song.score);
+    this.selectWorkflow('generate');
+    this.controls.querySelector('.music-advanced-fields').open = true;
+    navigate('controls');
+    this.controls.querySelector('#music-generate').focus();
+  }
+  async openExamples() {
+    if (this.busy || this.hidden) return;
+    const dialog = this.controls.querySelector('#music-examples-dialog');
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    await this.loadExamples(true);
+  }
+  async loadExamples(first = false) {
+    const language = this.controls.querySelector('#music-examples-language');
+    const family = this.controls.querySelector('#music-examples-family');
+    const search = this.controls.querySelector('#music-examples-search');
+    const list = this.controls.querySelector('#music-examples-list');
+    const status = this.controls.querySelector('#music-examples-status');
+    const query = new URLSearchParams();
+    if (language.value) query.set('language', language.value);
+    if (family.value) query.set('family', family.value);
+    if (search.value.trim()) query.set('query', search.value.trim());
+    try {
+      const response = await fetch('/api/v1/music/examples' + (query.toString() ? '?' + query : ''), {cache: 'no-store'});
+      const data = await response.json();
+      if (!response.ok) throw new Error(refusal(data.error_code, data.error_values, data.error) || data.error || t('music.examples.error'));
+      if (first) {
+        const fill = (select, values, firstLabel) => {
+          const current = select.value;
+          select.replaceChildren(new Option(firstLabel, ''), ...values.map(value => new Option(value, value)));
+          if (values.includes(current)) select.value = current;
+        };
+        fill(language, data.languages || [], t('music.examples.all_languages'));
+        fill(family, data.families || [], t('music.examples.all_families'));
+      }
+      status.textContent = t('music.examples.count', {count: number(data.count), total: number(data.total)});
+      list.replaceChildren(...(data.examples || []).map(item => {
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'music-example-item';
+        const title = document.createElement('strong'); title.textContent = `${item.id} — ${item.style} (${item.language})`;
+        const caption = document.createElement('span'); caption.className = 'caption'; caption.textContent = item.caption;
+        button.append(title, caption);
+        button.addEventListener('click', () => {
+          this.controls.querySelector('#music-style').value = item.caption;
+          this.controls.querySelector('#music-lyrics').value = item.lyrics || '';
+          this.controls.querySelector('#music-examples-dialog').close();
+          this.controls.dispatchEvent(new Event('input', {bubbles: true}));
+          this.options.notify('info', t('music.examples.loaded', {id: item.id}));
+        });
+        return button;
+      }));
+    } catch (error) {
+      status.textContent = error?.message || t('music.examples.error');
+    }
+  }
+  openMashup() {
+    if (this.busy || this.hidden) return;
+    const dialog = this.controls.querySelector('#music-mashup-dialog');
+    if (!dialog || dialog.open) return;
+    this.controls.querySelector('#music-mashup-melody').value = this.controls.querySelector('#music-abc').value;
+    this.controls.querySelector('#music-mashup-accompaniment').value = '';
+    this.controls.querySelector('#music-mashup-status').textContent = '';
+    dialog.showModal();
+    this.controls.querySelector('#music-mashup-accompaniment').focus();
+  }
+  async combineMashup() {
+    const dialog = this.controls.querySelector('#music-mashup-dialog');
+    const status = this.controls.querySelector('#music-mashup-status');
+    const melody = this.controls.querySelector('#music-mashup-melody').value;
+    const accompaniment = this.controls.querySelector('#music-mashup-accompaniment').value;
+    status.textContent = '';
+    try {
+      const response = await fetch('/api/v1/music/score/mashup', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({melody_abc: melody, accompaniment_abc: accompaniment}),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(refusal(data.error_code, data.error_values, data.error) || data.error || t('music.mashup.error'));
+      const abc = this.controls.querySelector('#music-abc');
+      abc.value = data.abc;
+      abc.dispatchEvent(new Event('input', {bubbles: true}));
+      this.setAbcFacts(data.abc);
+      this.scheduleEngraving();
+      dialog.close();
+    } catch (error) {
+      status.textContent = error?.message || t('music.mashup.error');
+    }
+  }
+  async transformScore(shift) {
+    if (this.busy || this.hidden) return;
+    const abc = this.controls.querySelector('#music-abc');
+    if (!abc.value.trim()) {
+      this.options.notify('error', t('music.score_tools.empty'));
+      return;
+    }
+    try {
+      const response = await fetch('/api/v1/music/score/transform', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({abc: abc.value, ...shift}),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || t('music.score_tools.error'));
+      abc.value = data.abc;
+      abc.dispatchEvent(new Event('input', {bubbles: true}));
+      this.setAbcFacts(data.abc);
+      this.scheduleEngraving();
+    } catch (error) {
+      this.options.notify('error', error?.message || t('music.score_tools.error'));
+    }
+  }
+  openRetake(song) {
+    if (this.busy || !song?.metadata?.session_id || !this.capabilities?.retake) return;
+    closeMenus();
+    this.retakeSource = song;
+    const dialog = this.controls.querySelector('#music-retake-dialog');
+    const seconds = this.controls.querySelector('#music-retake-seconds');
+    seconds.max = String(Math.max(0, song.seconds || 0));
+    seconds.value = String(Math.min(song.seconds || 30, 30));
+    this.controls.querySelector('#music-retake-prefix').value = song.score || '';
+    this.controls.querySelector('#music-retake-seed').value = '';
+    this.controls.querySelector('#music-retake-status').textContent = '';
+    this.controls.querySelector('#music-retake-kind').value = 'time';
+    this.syncRetakeDialog();
+    dialog.showModal();
+    seconds.focus();
+  }
+  syncRetakeDialog() {
+    const kind = this.controls.querySelector('#music-retake-kind').value;
+    this.controls.querySelector('#music-retake-time-field').hidden = kind !== 'time';
+    this.controls.querySelector('#music-retake-score-field').hidden = kind !== 'score';
+  }
+  async startRetake() {
+    const song = this.retakeSource;
+    if (!song || this.busy) return;
+    const kind = this.controls.querySelector('#music-retake-kind').value;
+    const status = this.controls.querySelector('#music-retake-status');
+    const seedValue = this.controls.querySelector('#music-retake-seed').value.trim();
+    const seed = seedValue === '' ? null : Number(seedValue);
+    if (seed !== null && (!Number.isInteger(seed) || seed < 0 || seed > 4294967295)) {
+      status.textContent = t('music.run.seedRange', {maximum: '4294967295'});
+      return;
+    }
+    const payload = {kind: 'music', backend: this.capabilities.backend_id, mode: 'retake',
+      retake_of: song.metadata?.session_id, seed, count: 1, client_id: this.options.clientId, library_id: this.options.libraryId};
+    if (kind === 'time') {
+      const seconds = Number(this.controls.querySelector('#music-retake-seconds').value);
+      if (!Number.isFinite(seconds) || seconds < 0 || seconds > (song.seconds || 600)) {
+        status.textContent = t('music.retake.bad_seconds'); return;
+      }
+      payload.retake_seconds = seconds;
+    } else {
+      const prefix = this.controls.querySelector('#music-retake-prefix').value;
+      if (!prefix.trim()) { status.textContent = t('music.retake.bad_prefix'); return; }
+      payload.retake_abc_prefix = prefix;
+    }
+    this.controls.querySelector('#music-retake-dialog').close();
+    this.submittedRun = payload;
+    this.pending = true; this.showGeneration = true; this.ensureLiveAudio(); this.sync(); this.options.onBusyChange();
+    try {
+      const answer = await document.getElementById('model-download').post('/music/operations', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+      });
+      const operation = await answer.json();
+      if (!answer.ok) throw new Error(refusal(operation.error_code, operation.error_values, operation.error) || t('music.error.start_failed'));
+      this.setOperation(operation);
+      navigate('preview');
+      document.dispatchEvent(new CustomEvent('music-submitted'));
+    } catch (error) {
+      this.options.notify('error', error?.message || t('music.error.start_failed'));
+    } finally {
+      this.pending = false;
+      this.sync();
+      this.options.onBusyChange();
+    }
+  }
+  async downloadFlac(song, trigger) {
+    if (!song?.blob) return;
+    try {
+      const response = await fetch(`/api/v1/operations/${encodeURIComponent(song.id)}/flac`, {cache: 'no-store'});
+      if (!response.ok) throw new Error(t('music.error.flac'));
+      saveBlob(await response.blob(), `music-${song.seed}.flac`);
+    } catch (error) {
+      this.options.notify('error', error?.message || t('music.error.flac'));
+    }
+  }
+  ensureLiveAudio() {
+    if (!this.capabilities?.streaming || !this.options.autoplay?.()) return null;
+    try {
+      if (!this.liveAudio && typeof AudioContext !== 'undefined') {
+        this.liveAudio = new AudioContext();
+        this.liveGain = this.liveAudio.createGain();
+        this.liveGain.connect(this.liveAudio.destination);
+      }
+      this.liveAudio?.resume?.().catch(() => {});
+    } catch (_) { this.liveAudio = null; }
+    return this.liveAudio;
+  }
+  stopLivePreview() {
+    const preview = this.livePreview;
+    this.livePreview = null;
+    preview?.controller?.abort();
+    for (const node of preview?.nodes || []) {
+      try { node.stop(); } catch (_) { /* A finished node cannot stop. */ }
+    }
+  }
+  async startLivePreview(operation) {
+    if (!this.capabilities?.streaming || !this.options.autoplay?.()) return;
+    if (operation?.client_id !== this.options.clientId) return;
+    if (['plan', 'transcribe'].includes(operation.mode)) return;
+    if (this.livePreview?.id === operation.id) return;
+    this.stopLivePreview();
+    const context = this.ensureLiveAudio();
+    if (!context) return;
+    const state = {id: operation.id, context, controller: new AbortController(), nextTime: 0, nodes: [], segments: []};
+    this.livePreview = state;
+    try {
+      const response = await fetch(`/api/v1/operations/${encodeURIComponent(operation.id)}/stream`, {
+        signal: state.controller.signal, cache: 'no-store',
+      });
+      if (!response.ok || !response.body) {
+        if (this.livePreview === state) this.livePreview = null;
+        return;
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = '';
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, {stream: true});
+        let end;
+        while ((end = pending.indexOf('\n')) >= 0) {
+          const line = pending.slice(0, end).trim(); pending = pending.slice(end + 1);
+          if (!line || this.livePreview !== state) continue;
+          let item; try { item = JSON.parse(line); } catch (_) { continue; }
+          if (item.type === 'audio') this.playLiveChunk(context, state, item);
+        }
+      }
+    } catch (error) {
+      if (error?.name !== 'AbortError') this.livePreview = this.livePreview === state ? null : this.livePreview;
+    }
+  }
+  playLiveChunk(context, state, item) {
+    try {
+      const bytes = Uint8Array.from(atob(item.pcm), character => character.charCodeAt(0));
+      const frames = Math.floor(bytes.length / 4);
+      if (!frames) return;
+      const sampleRate = Number(item.sample_rate) || 48000;
+      const buffer = context.createBuffer(2, frames, sampleRate);
+      const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let index = 0; index < frames; index++) {
+        left[index] = view.getInt16(index * 4, true) / 32768;
+        right[index] = view.getInt16(index * 4 + 2, true) / 32768;
+      }
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(this.liveGain || context.destination);
+      const start = Math.max(context.currentTime + 0.03, state.nextTime || 0);
+      source.start(start);
+      const audioStart = Number.isFinite(Number(item.start)) ? Number(item.start) / sampleRate : (state.nextPosition || 0);
+      const audioEnd = audioStart + buffer.duration;
+      state.segments.push({contextStart: start, contextEnd: start + buffer.duration, audioStart, audioEnd});
+      state.nextTime = start + buffer.duration;
+      state.nextPosition = audioEnd;
+      state.nodes.push(source);
+    } catch (_) { /* A preview chunk is optional. */ }
+  }
+  livePosition(preview, now = preview?.context?.currentTime || 0) {
+    let position = 0;
+    for (const segment of preview?.segments || []) {
+      if (now < segment.contextStart) return position;
+      if (now <= segment.contextEnd) return segment.audioStart + (now - segment.contextStart);
+      position = segment.audioEnd;
+    }
+    return position;
+  }
   openAbcEditor() {
     if (this.busy || this.hidden || this.needsReference()) return;
     const dialog = this.controls.querySelector('#music-abc-dialog');
@@ -1437,12 +1956,29 @@ class MusicStudio extends HTMLElement {
     this.controls.querySelectorAll('[data-form=music]').forEach(element => element.requestUpdate?.());
     const transcribe = draft.mode === 'transcribe', coverSong = draft.mode === 'cover';
     const needsReference = transcribe || coverSong, scoreOnly = draft.mode === 'plan';
-    this.controls.querySelector('.music-reference-fields').hidden = false;
+    const modes = new Set(this.capabilities?.modes || ['generate', 'plan', 'transcribe', 'cover']);
+    const referenceOffered = modes.has('cover') || modes.has('transcribe');
+    this.controls.querySelector('.music-reference-fields').hidden = !referenceOffered;
+    const allowedPlanning = new Set(this.capabilities?.planning_modes || ['full', 'melody', 'off']);
+    const allowedSampling = new Set(this.capabilities?.sampling_fields || SAMPLING_FIELDS);
     this.controls.querySelector('.music-reference-scope').hidden = !this.reference;
     this.controls.querySelectorAll('.music-generation-fields').forEach(section => { section.hidden = transcribe; });
     this.controls.querySelectorAll('.music-composition-fields').forEach(field => { field.hidden = needsReference; });
     this.controls.querySelectorAll('.music-synthesis-fields').forEach(field => { field.hidden = transcribe; });
     this.controls.querySelectorAll('.music-sound-fields').forEach(field => { field.hidden = transcribe || scoreOnly; });
+    const planControls = Boolean(this.capabilities?.plan_controls);
+    const durationControls = Boolean(this.capabilities?.duration_range);
+    this.controls.querySelectorAll('.music-plan-fields').forEach(field => { field.hidden = transcribe || !planControls; });
+    this.controls.querySelectorAll('.music-duration-fields').forEach(field => { field.hidden = transcribe || !durationControls; });
+    const loopDepths = this.capabilities?.loop_depths || [];
+    this.controls.querySelectorAll('.music-loop-fields').forEach(field => { field.hidden = !loopDepths.length; });
+    this.controls.querySelectorAll('.music-score-tools').forEach(tool => { tool.hidden = !this.capabilities?.score_tools; });
+    const examplesButton = this.controls.querySelector('#music-examples-open');
+    if (examplesButton) examplesButton.hidden = !this.capabilities?.prompt_examples;
+    for (const name of SAMPLING_FIELDS) {
+      const field = this.controls.querySelector('#music-' + name.replaceAll('_', '-'));
+      if (field?.closest('.field')) field.closest('.field').hidden = !allowedSampling.has(name) || transcribe;
+    }
     this.controls.querySelector('#music-style-presets').hidden = transcribe;
     this.controls.querySelector('#music-genre-presets').hidden = transcribe;
     this.syncGenre();
@@ -1452,9 +1988,14 @@ class MusicStudio extends HTMLElement {
     this.controls.querySelector('#music-lyrics').disabled = transcribe;
     this.controls.querySelectorAll('[data-music-section]').forEach(button => { button.disabled = transcribe || this.busy; });
     this.controls.querySelector('#music-lyrics').required = !transcribe && !draft.instrumental;
-    this.controls.querySelector('#music-cot').disabled = needsReference;
-    this.controls.querySelector('#music-cot option[value="off"]').disabled = scoreOnly || draft.instrumental;
-    if ((scoreOnly || draft.instrumental) && draft.cot === 'off') this.controls.querySelector('#music-cot').value = 'full';
+    const cot = this.controls.querySelector('#music-cot');
+    cot.disabled = needsReference;
+    for (const option of cot.options) {
+      option.disabled = !allowedPlanning.has(option.value) || (option.value === 'off' && (scoreOnly || draft.instrumental));
+    }
+    if (cot.selectedOptions[0]?.disabled) {
+      cot.value = allowedPlanning.has('full') ? 'full' : (cot.options[0]?.value || 'full');
+    }
     this.controls.querySelector('#music-abc').disabled = needsReference;
     const abc = this.controls.querySelector('#music-abc').value;
     const abcPreview = this.controls.querySelector('#music-abc-preview');
@@ -1589,12 +2130,16 @@ class MusicStudio extends HTMLElement {
     const seed = Number(draft.seed);
     if (!Number.isInteger(seed) || seed < 0 || seed > maximum) return t('music.run.seedRange', {maximum});
     if (lyricsLimit) return t('music.run.lyrics_too_long', {count: number(characters), limit: number(lyricsLimit)});
+    const textLimit = this.capabilities?.max_text_characters;
+    if (textLimit && style + characters > textLimit) {
+      return t('music.run.text_too_long', {limit: number(textLimit)});
+    }
     if (needsReference && !this.reference) return t('music.run.need_recording');
     return '';
   }
   // The verb of a run of this mode, which the stage and the button both show.
   runVerb(mode) {
-    return t({plan: 'music.generation.composing', transcribe: 'music.generation.transcribing', cover: 'music.generation.covering'}[mode] || 'music.generation.generating');
+    return t({plan: 'music.generation.composing', transcribe: 'music.generation.transcribing', cover: 'music.generation.covering', retake: 'music.generation.retaking'}[mode] || 'music.generation.generating');
   }
   // The run button is the shared one, and it keeps its verb. The shared status bar owns
   // Cancel, so this button waits disabled while a run goes. Its second line says what the
@@ -1621,9 +2166,21 @@ class MusicStudio extends HTMLElement {
   }
   setOperation(operation) {
     if (operation?.kind === 'music' && this.operation?.id !== operation.id) this.showGeneration = true;
-    const stopped = !operation && Boolean(this.operation) && this.restoreOnStop;
+    const previous = this.operation;
+    const stopped = !operation && Boolean(previous) && this.restoreOnStop;
     this.operation = operation;
     if (!this.ownOperation) this.stopping = false;
+    if (operation?.kind === 'music' && ['running', 'queued'].includes(operation.status)) {
+      this.startLivePreview(operation);
+    } else if (operation?.status === 'succeeded' && operation.id === this.livePreview?.id) {
+      // Keep the preview playing until the completed song hands it over at the same position.
+      this.livePreview.awaiting = true;
+    } else if (!operation && this.livePreview && previous?.id === this.livePreview.id) {
+      // The active slot empties before the result imports; keep the preview until it does.
+      this.livePreview.awaiting = true;
+    } else if (!(this.livePreview?.awaiting && !operation)) {
+      this.stopLivePreview();
+    }
     if (stopped) this.restoreInputs();
     this.sync();
     this.syncGallery();
@@ -1650,10 +2207,26 @@ class MusicStudio extends HTMLElement {
       // The sampling fields travel as one object, and a blank field keeps the engine's
       // own value for that stage.
       const sampling = {};
+      const allowedSampling = new Set(this.capabilities?.sampling_fields || SAMPLING_FIELDS);
       for (const name of SAMPLING_FIELDS) {
-        if (draft[name] !== '') sampling[name] = Number(draft[name]);
+        if (allowedSampling.has(name) && draft[name] !== '') sampling[name] = Number(draft[name]);
         delete draft[name];
       }
+      if (this.capabilities?.plan_controls || this.capabilities?.duration_range) {
+        for (const name of ['duration', 'max_duration', 'bpm']) {
+          draft[name] = draft[name] === '' ? null : Number(draft[name]);
+        }
+      } else {
+        for (const name of ['duration', 'max_duration', 'bpm', 'keyscale', 'timesignature', 'language', 'plan_caption']) {
+          delete draft[name];
+        }
+      }
+      if ((this.capabilities?.loop_depths || []).length) {
+        draft.loop_depth = Number(draft.loop_depth);
+      } else {
+        delete draft.loop_depth;
+      }
+      this.ensureLiveAudio();
       const payload = {...draft, ...reference, sampling, steps: scoreOnly ? 32 : Number(draft.steps), cfg_scale: scoreOnly ? 1 : Number(draft.cfg_scale), count: 1,
         abc: ['generate', 'plan'].includes(draft.mode) ? draft.abc : '',
         // Transcribe hides Style and Lyrics, so words a run kept there stay off the wire.
@@ -1764,10 +2337,66 @@ class MusicStudio extends HTMLElement {
   // Every other tab imports the same song and stays silent. A browser that blocks the
   // sound leaves it paused: the policy is not a failure.
   playArrival(operation, song) {
-    if (!song.blob || document.hidden) return;
-    if (!this.options.autoplay?.() || operation?.client_id !== this.options.clientId) return;
+    const preview = this.livePreview?.id === operation?.id ? this.livePreview : null;
+    if (!song.blob || document.hidden) {
+      if (preview) this.stopLivePreview();
+      return;
+    }
+    if (!this.options.autoplay?.() || operation?.client_id !== this.options.clientId) {
+      if (preview) this.stopLivePreview();
+      return;
+    }
+    const card = Array.from(this.querySelectorAll('.music-song')).find(item => item.dataset.songId === song.id);
+    const audio = card?.querySelector('audio') || this.querySelector('.music-song:not([hidden]) audio');
+    if (!audio) {
+      if (preview) this.stopLivePreview();
+      return;
+    }
     this.pausePlayback();
-    this.querySelector('.music-song:not([hidden]) audio')?.play().catch(() => {});
+    if (!preview) {
+      audio.play().catch(() => {});
+      return;
+    }
+    void this.handoffLivePreview(preview, audio);
+  }
+  waitForAudio(audio, timeout = 2000) {
+    if (audio.readyState >= 1) return Promise.resolve();
+    return new Promise(resolve => {
+      let timer = 0;
+      const finish = () => {
+        clearTimeout(timer);
+        audio.removeEventListener('loadedmetadata', finish);
+        audio.removeEventListener('error', finish);
+        resolve();
+      };
+      timer = setTimeout(finish, timeout);
+      audio.addEventListener('loadedmetadata', finish, {once: true});
+      audio.addEventListener('error', finish, {once: true});
+    });
+  }
+  liveHandoffPosition(preview, audio) {
+    const position = this.livePosition(preview);
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return Math.max(0, position);
+    return Math.max(0, Math.min(position, Math.max(0, audio.duration - 0.02)));
+  }
+  async handoffLivePreview(preview, audio) {
+    await this.waitForAudio(audio);
+    if (this.livePreview !== preview) return;
+    try { audio.currentTime = this.liveHandoffPosition(preview, audio); } catch (_) { /* Playback starts at the element's own position. */ }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      audio.removeEventListener('playing', release);
+      audio.removeEventListener('error', release);
+      if (this.livePreview !== preview) return;
+      try { audio.currentTime = this.liveHandoffPosition(preview, audio); } catch (_) { /* Keep the element's own position. */ }
+      this.stopLivePreview();
+    };
+    audio.addEventListener('playing', release, {once: true});
+    audio.addEventListener('error', release, {once: true});
+    const played = audio.play();
+    if (played?.catch) played.catch(() => { if (this.livePreview === preview) release(); });
   }
   // This tab knows the reference from its submit; another tab knows it from the link.
   async sourceFor(id) {
@@ -2566,7 +3195,7 @@ class MusicStudio extends HTMLElement {
       const planning = song.metadata?.config?.cot || song.settings?.cot;
       const planningKey = {full: 'music.planning.full', melody: 'music.planning.melody', off: 'music.planning.off'}[planning];
       for (const [name, value] of [[t('music.meta.model'), song.model], [t('music.meta.genre'), song.genre || genreOf(song)], [t('music.field.seed'), song.seed], [t('music.meta.length'), hasAudio ? seconds(song.seconds) : null], [t('music.meta.time'), Number.isFinite(song.generationSeconds) ? seconds(song.generationSeconds) : null],
-        [t('music.meta.audio_label'), hasAudio ? t('music.meta.audio_value') : t('music.meta.score_value')], [t('music.meta.workflow'), t({generate: 'music.meta.workflow_song', plan: 'music.meta.workflow_plan', transcribe: 'music.meta.workflow_transcribe', cover: 'music.meta.workflow_cover'}[song.settings?.mode || 'generate'])], [t('music.meta.reference'), song.settings?.reference_name], [t('music.meta.instrumental'), song.settings?.instrumental ? t('music.common.yes') : null], [t('music.meta.steps'), hasAudio ? song.settings?.steps || 32 : null], [t('music.meta.guidance'), hasAudio ? song.settings?.cfg_scale ?? 1 : null], [t('music.field.style'), song.settings?.style], [t('music.field.planning'), planningKey ? t(planningKey) : null], [t('music.cover.artwork'), hasAudio ? artworkLabel : null], [t('music.meta.cover_model'), song.coverModel], [t('music.meta.cover_seed'), song.coverSeed]]) {
+        [t('music.meta.audio_label'), hasAudio ? t('music.meta.audio_value') : t('music.meta.score_value')], [t('music.meta.workflow'), t({generate: 'music.meta.workflow_song', plan: 'music.meta.workflow_plan', transcribe: 'music.meta.workflow_transcribe', cover: 'music.meta.workflow_cover', retake: 'music.meta.workflow_retake'}[song.settings?.mode || 'generate'])], [t('music.meta.reference'), song.settings?.reference_name], [t('music.meta.instrumental'), song.settings?.instrumental ? t('music.common.yes') : null], [t('music.meta.steps'), hasAudio ? song.settings?.steps || 32 : null], [t('music.meta.guidance'), hasAudio ? song.settings?.cfg_scale ?? 1 : null], [t('music.field.style'), song.settings?.style], [t('music.field.planning'), planningKey ? t(planningKey) : null], [t('music.cover.artwork'), hasAudio ? artworkLabel : null], [t('music.meta.cover_model'), song.coverModel], [t('music.meta.cover_seed'), song.coverSeed]]) {
         if (value === undefined || value === null || value === '') continue;
         const label = document.createElement('dt'); label.textContent = name;
         const data = document.createElement('dd'); data.textContent = String(value); metadata.append(label, data);
@@ -2604,11 +3233,22 @@ class MusicStudio extends HTMLElement {
       // The downloads sit in the sheet's own foot, so they stay reachable while
       // the body scrolls through the metadata.
       let downloads = null;
-      if (song.score) {
-        downloads = this.scoreArtifacts(song);
-        const abc = document.createElement('a'); abc.className = 'text-btn'; abc.textContent = t('music.download.abc'); abc.download = `music-${song.seed}.abc`;
-        const abcUrl = URL.createObjectURL(new Blob([song.score], {type: 'text/vnd.abc;charset=utf-8'})); this.urls.push(abcUrl); abc.href = abcUrl;
-        downloads.prepend(abc);
+      if (song.score || hasAudio) {
+        downloads = song.score ? this.scoreArtifacts(song) : document.createElement('div');
+        downloads.className = 'music-score-downloads';
+        if (song.score) {
+          const abc = document.createElement('a'); abc.className = 'text-btn'; abc.textContent = t('music.download.abc'); abc.download = `music-${song.seed}.abc`;
+          const abcUrl = URL.createObjectURL(new Blob([song.score], {type: 'text/vnd.abc;charset=utf-8'})); this.urls.push(abcUrl); abc.href = abcUrl;
+          downloads.prepend(abc);
+        }
+        if (hasAudio) {
+          const flac = document.createElement('button'); flac.type = 'button'; flac.className = 'text-btn'; flac.textContent = t('music.download.flac');
+          flac.addEventListener('click', () => this.downloadFlac(song, flac));
+          downloads.append(flac);
+        }
+        const plan = document.createElement('button'); plan.type = 'button'; plan.className = 'text-btn'; plan.textContent = t('music.plan_json.download');
+        plan.addEventListener('click', () => this.downloadPlan(song));
+        downloads.append(plan);
       }
       const send = menuItem('music', t('music.menu.send_video'), () => {
         if (this.busy || song.stub) return;
@@ -2661,6 +3301,13 @@ class MusicStudio extends HTMLElement {
       // A score moves into the form from here; the modal belongs to the form's own
       // Edit score link, so this item never opens it.
       const useScore = menuItem('music', t('music.menu.use_score'), () => this.useScore(song), t('music.score.copy_title')); useScore.dataset.musicScore = '';
+      const remix = song.score && this.capabilities?.score_tools ? menuItem('music', t('music.menu.remix'), () => this.remixSong(song)) : null;
+      if (remix) remix.dataset.musicRemix = '';
+      const renderPlan = song.score && !hasAudio && song.metadata?.plan ? menuItem('music', t('music.menu.render_plan'), () => this.renderPlan(song)) : null;
+      if (renderPlan) renderPlan.dataset.musicRenderPlan = '';
+      const retake = hasAudio && song.metadata?.session_id && this.capabilities?.retake
+        ? menuItem('music', t('music.menu.retake'), () => this.openRetake(song)) : null;
+      if (retake) retake.dataset.musicRetake = '';
       // A generated track is a source too: it can go back in the reference door. A score
       // has no audio, so the item is not offered for one. The recording that made the
       // song leads when the store still holds it.
@@ -2673,7 +3320,8 @@ class MusicStudio extends HTMLElement {
       const menu = document.createElement('div'); menu.className = 'menu up'; menu.id = 'music-actions-' + this.songs.indexOf(song); menu.hidden = true; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', t('music.actions.menu_label'));
       toggle.setAttribute('aria-controls', menu.id); toggle.setAttribute('aria-expanded', 'false'); toggle.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg><span class="control-label"></span>'; toggle.querySelector('.control-label').textContent = t('ui.action.more'); toggle.addEventListener('click', () => toggleMenu(menu));
       // A score has no recording, so it never offers Send to Video.
-      menu.append(...(song.score ? [useScore] : []), ...(song.sourceId ? [useOriginal] : []),
+      menu.append(...(song.score ? [useScore] : []), ...(renderPlan ? [renderPlan] : []), ...(remix ? [remix] : []), ...(retake ? [retake] : []),
+        ...(song.sourceId ? [useOriginal] : []),
         ...(hasAudio ? [useReference, send, ...(sendAs ? [sendAs] : [])] : []));
       const reuse = menuItem('text', t('music.menu.reuse'), () => {
         if (this.busy) return;

@@ -163,10 +163,12 @@ These copies stay on the machine that runs Open Imagine. No HTTP answer to anoth
 | Copy | How long it lasts |
 |---|---|
 | Prompt and inputs in the engine's memory | Until the run ends |
-| Scratch files in the system temp folder, from FLUX3, Qwen edit, LTX video, MiniMax H3 on CUDA, voice, Music reference transcription and the video prompt enhancer | Until the run ends. A crash or `kill -9` can leave them. MiniMax H3 on CUDA writes a drive track into the scratch MP4 it encodes, as the clip's sound |
+| Scratch files in the system temp folder, from FLUX3, Qwen edit, LTX video, MiniMax H3 on CUDA, voice, Music reference transcription, ACE Music and the video prompt enhancer | Until the run ends. A crash or `kill -9` can leave them. MiniMax H3 on CUDA writes a drive track into the scratch MP4 it encodes, as the clip's sound. ACE Music keeps per-window latent and audio arrays in its run folder and worker logs in its child scratch folder; its events, options and committed audio stay in memory |
 | The prompt on the command line of an LTX video child | Until the clip is done. The process list shows it |
 | The duration, frame rate, frame count, size and crop of the source clip and of each reference clip, on the command line of an MLX H3 ffmpeg child. The length of the clip being made, plus 1 s, on the command line of the ffprobe child that reads each audio reference | Until the run ends. The process list shows them |
 | Music reference transcription score and exports in worker memory | Until another reference/task replaces them or the worker unloads |
+| ACE Music live stream PCM chunks in server memory | Until the operation is deleted or expires |
+| ACE Music completed retake sessions in worker memory, up to two | Until the worker loads another session, releases, or exits |
 | The encoding of each prompt in the Qwen engines' `prompt_cache`, with the prompt text as its key | Until the model unloads |
 | The last lines an engine child wrote on stderr or stdout during the run, kept in server memory for a failure message. An engine library can log prompt text there | Until the next run on that child begins. A failure message holds only lines the child wrote during that run |
 
@@ -449,7 +451,7 @@ disk, and it grows while a prepare downloads. The server knows no total before t
 A `preparing` model carries the `operation` id of its prepare. A model is ready when every
 file it declares is on disk, however it got there: no prepare is needed for files that are
 already in place. A cached hub snapshot with a link to a removed file, or one that lacks a
-file the provider declares, reads `missing`. For MiniMax H3-Image and YuE2 NVFP4 on CUDA that
+file the provider declares, reads `missing`. For MiniMax H3-Image on CUDA that
 includes the pack, a
 directory with a `pack.json`, and the pack must also hold what its engine declares: the
 format, the model, the quantizer and its recipe, the hub revision in `refs/main`, and the exact
@@ -1324,6 +1326,13 @@ Install the [Music runtime and weights](docs/how-to/music.md#install-weights) be
 | `plan` | Same inputs as Generate; `cot: full` or `melody` | JSON score without audio |
 | `transcribe` | `reference_audio` | JSON score and transcription metadata |
 | `cover` | `reference_audio`, Style, and lyrics or `instrumental: true` | New performance as stereo WAV |
+| `retake` | ACE only: `retake_of`, new seed, and either `retake_seconds` or `retake_abc_prefix` | New version after the cut time or score prefix |
+
+ACE Music declares `streaming: true`, `retake: true`, `loop_depths: [1, 2, 3]`,
+`default_loop_depth: 2`, `score_tools: true` and `prompt_examples: true` in its
+capabilities. ACE accepts `loop_depth` (1, 2 or 3), `score_semitones` (-12 to 12) with
+`score_octaves` (-2 to 2) when `abc` is supplied, and the retake fields. Other Music models
+refuse these fields.
 
 For API instrumentals, explicitly send `"instrumental": true`. Blank lyrics alone fail validation.
 The browser sets this flag for you when its Lyrics field is blank.
@@ -1372,6 +1381,33 @@ synthesis stage. Omit it, or omit a field inside it, to keep that stage's own de
 The same values reach both stages. `max_tokens` is a safety limit, not a target length: a song
 that reaches it fails rather than publishing an incomplete file. The page's Advanced section
 carries the same six fields, and a blank field keeps the engine default.
+
+### ACE Music live stream, FLAC, plan, examples and score tools
+
+- `GET /api/v1/operations/{id}/stream` returns NDJSON for a single Music operation. Each
+  audio line is `{"type":"audio","start":N,"end":N,"sample_rate":48000,"format":"s16le","pcm":BASE64}`.
+  The final line is `{"type":"end","status":STATUS,"error":""}`. Use `?after=N` to skip the
+  first N buffered lines. The private-key rule is the same as the result route: a private
+  stream answers only its owner and returns `404` otherwise. Chunks stay in server memory.
+- `GET /api/v1/operations/{id}/flac` converts a retained Music WAV result to 24-bit FLAC in
+  memory and returns `audio/flac`. It follows the same private ownership rule.
+- `GET /api/v1/operations/{id}/plan` returns the versioned Music plan JSON, including the
+  request inputs and the returned score and length when present.
+- `GET /api/v1/music/examples` returns the pinned 200-prompt ACE example library. Optional
+  filters are `language`, `family`, `style`, `query` and `source`. The response holds
+  `examples`, `count`, `total`, `languages` and `families`. Unknown filters return `400`.
+- `POST /api/v1/music/score/transform` accepts `abc` with optional `score_semitones` and
+  `score_octaves` and returns `{"abc": ...}`.
+- `POST /api/v1/music/score/mashup` accepts `melody_abc` and `accompaniment_abc` and returns
+  `{"abc": ...}`. Both scores need matching `K:`, `M:`, `L:` and `Q:` headers. This combines
+  scores; it does not separate audio stems.
+
+A retake needs a completed audio session that is still warm in the worker. The worker keeps
+the two most recent completed sessions in memory. Releasing or restarting the child drops
+them, and a retake then returns `400` with `music.retake_source` or an input refusal that
+asks for a new generation. Score-prefix retakes require a complete bar prefix of the original
+score. `loop_depth` changes reload the language-model pipeline. Time and memory estimates
+cover the measured ACE builds at depth 2; depth 1, 3 and retakes run unmeasured.
 
 ### Runnable Python client
 
