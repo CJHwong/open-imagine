@@ -171,13 +171,13 @@ a first frame, a last frame or a keyframe. With a keyframe in the plan, the rule
 The H3 profile has one mode the skill does not name: `extend`, for the studio's Extend. The
 engine carries the tail of the source clip and its sound into the run as history, with no
 label, so the prompt describes only the new part, in the base structure. `duration_seconds` is
-the length of the new part. The mode takes at most one picture, the last frame of the source.
-The picture shows the inference model what the new part continues from. The target model does
-not receive it as a file, so the mode reports `picture_labels: false`, and an answer that
-holds `<Picture N>`, `<Video N>` or `<Audio N>` gets the same retry and `warning`. This is not
-Ref2VA's `video continuation`, which names the source `<Video 1>`. No request picks `extend`
-by default: name it in `target_mode`. The mode states its own task, so send it without
-`generation_mode: "extend"`, whose line asks for the whole result.
+the length of the new part. The mode and `generation_mode: "extend"` both ask for that new
+part. The mode takes at most one picture, the ending frame on the last new frame of the
+extended clip. The target model receives that picture as the clip's last-frame anchor, and
+the prompt gives it no `<Picture N>` label, so the mode reports `picture_labels: false`. An
+answer that holds `<Picture N>`, `<Video N>` or `<Audio N>` gets the same retry and `warning`.
+This is not Ref2VA's `video continuation`, which names the source `<Video 1>`. No request
+picks `extend` by default: name it in `target_mode`.
 
 **Retry cost.** `attempts` lists every inference that returned text, selected or not. Each
 entry carries its own tokens, load, prefill, generate and peak memory, and its `selected`

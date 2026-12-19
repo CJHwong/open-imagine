@@ -1279,9 +1279,10 @@ missing from the answer's `<d>` tags after one retry, a tag is mismatched, a sec
 changed a section the instruction did not name, or the answer holds an `<Audio N>` or `<Video N>`
 label, or a task type that needs one, that neither the request text nor the plan names. The H3
 profile's `extend` mode writes the new part of the studio's Extend: it takes at most one picture,
-the source's last frame, with no label. A sectioned Refine also answers `changed_sections`
-and a structural `diff`. `attempts`, `selected_attempt` and `max_peak_memory_gib` report the cost of
-a retry. The request answers 409 while a queued or running operation owns the slot, and 503 until the
+the ending frame on the last new frame, with no `<Picture N>` label. A sectioned Refine also
+answers `changed_sections` and a structural `diff`. `attempts`, `selected_attempt` and
+`max_peak_memory_gib` report the cost of a retry. The request answers 409 while a queued or running
+operation owns the slot, and 503 until the
 guide and the weights are on disk. `uv run studio --prepare` fetches both. The routes refuse
 `X-Studio-Private-Key`. A run holds no plaintext copy beyond the request: the prompt cache of a warm
 model holds the last request in memory until the model is freed.

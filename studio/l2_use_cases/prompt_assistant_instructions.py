@@ -78,7 +78,7 @@ _DIALOGUE_TERMS = (
 GENERATION_TASKS = {
     "generate": "generate a new clip.",
     "edit": "edit the source clip. Describe the whole result, not the edit.",
-    "extend": "extend the source clip. Describe the whole result, including what follows it.",
+    "extend": "extend the source clip. Describe only what happens next, not the source.",
     "video_to_audio": "write the sound of the source clip. Do not change its picture.",
     "remake": "remake the source clip from its keyframes.",
 }
@@ -227,10 +227,7 @@ def user_text(
             if images
             else ""
         )
-        lines.append(
-            f"{seen}The target model receives no picture as a file. Write no <Picture N> label and no "
-            "sentence about a reference frame."
-        )
+        lines.append(f"{seen}Write no <Picture N> label and describe no reference frame.")
     elif images:
         lines.append(f"Attached pictures, in order: {', '.join(attached)}. In this mode a picture is {mode.images}.")
     elif mode.takes_images:
@@ -375,7 +372,7 @@ def _unattached_note(names: tuple[str, ...], named: tuple[str, ...]) -> str:
     return (
         f"No {kinds} file is attached, and the text below names none. Do not write a {forms} label. "
         "Do not choose a task type or a relationship that needs such a file. "
-        "Describe every sound as new sound that the target model generates."
+        "Describe every sound as a new sound that the target model generates."
     )
 
 

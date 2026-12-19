@@ -43,8 +43,8 @@ class ProfileMode:
     """What the model is told when the plan names no keyframe: each picture is a reference, not
     a frame of the target video. A plan that names a keyframe speaks for itself."""
     picture_labels: bool = True
-    """Whether the target model receives each picture as `<Picture N>`. False: a picture only
-    shows the inference model what to write about, and the prompt names no picture label."""
+    """Whether the target model's prompt names each picture as `<Picture N>`. False: the picture
+    is only a frame anchor or a reference for the writer, and the prompt names no picture label."""
 
     @property
     def takes_images(self) -> bool:

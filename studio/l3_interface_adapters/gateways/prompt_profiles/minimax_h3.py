@@ -32,7 +32,8 @@ EXTEND_BRIEF = (
     "prompt of that new part in the structure the guide gives for a text prompt. [Shot 1] "
     "continues from the last moment of the source, in the same framing, place, light and sound. "
     "Do not describe the source from its start. Time 00:00.000 is the first new frame, and the "
-    "duration is the length of the new part. The source has no label."
+    "duration is the length of the new part. The source has no label. An attached picture is the "
+    "ending frame on the last new frame: end the action on it, and give it no `<Picture N>` label."
 )
 
 # The guide lets a picture be a frame of the target video. The studio sends a picture of this
@@ -88,7 +89,7 @@ PROFILE = PromptProfile(
             "extend",
             "continue a source clip with audio",
             (SKILL, BASE),
-            images="the last frame of the source clip, where the new part starts",
+            images="the ending frame on the last new frame of the extended clip",
             max_images=1,
             unattached_labels=(FileLabel("Audio"), FileLabel("Video")),
             brief=EXTEND_BRIEF,

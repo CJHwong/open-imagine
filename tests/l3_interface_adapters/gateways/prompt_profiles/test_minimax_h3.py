@@ -27,7 +27,9 @@ def test_extend_writes_the_new_part_and_gives_the_source_no_label():
     extend = SKILL_PROFILE.profile.mode("extend")
     assert "generates only the part after them" in extend.brief
     assert "The source has no label." in extend.brief
-    # The source's last frame is for the writer only, and it is optional.
+    assert "give it no `<Picture N>` label" in extend.brief
+    # The ending frame on the last new frame is the target's last-frame anchor, and it is optional.
+    assert extend.images == "the ending frame on the last new frame of the extended clip"
     assert (extend.min_images, extend.max_images, extend.picture_labels) == (0, 1, False)
     assert [label.name for label in extend.unattached_labels] == ["Audio", "Video"]
     assert all(mode.picture_labels for mode in SKILL_PROFILE.profile.modes if mode.id != "extend")

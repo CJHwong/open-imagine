@@ -325,6 +325,10 @@ def test_each_generation_workflow_is_described_without_inventing_conditioning(ge
     assert text.count("Generation task:") == 1
 
 
+def test_extend_generation_task_asks_for_only_the_new_part():
+    assert GENERATION_TASKS["extend"] == "extend the source clip. Describe only what happens next, not the source."
+
+
 def test_user_text_separates_the_writing_grammar_from_the_generation_task():
     text = user_text(
         "refine",

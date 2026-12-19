@@ -1188,23 +1188,22 @@ def test_extend_tells_the_model_to_write_the_new_part_without_a_source_label(ass
     assert "The source has no label." in user
     assert "Duration: 5.17 seconds" in user
     assert "Do not write a <Audio N> or <Video N> label." in user
-    # The last frame is optional, so its absence is no fault. The rule against its label stays.
+    # The ending frame is optional, so its absence is no fault. The rule against its label stays.
     assert "Attached pictures" not in user and "No pictures are attached" not in user
-    assert "The target model receives no picture as a file. Write no <Picture N> label" in user
+    assert "Write no <Picture N> label and describe no reference frame." in user
     assert (result.target_mode, result.warning) == ("extend", "")
     assert assistant.text.generate.call_count == 1
 
 
-def test_extend_shows_the_last_frame_to_the_writer_and_asks_for_no_picture_label(assistant):
+def test_extend_shows_the_ending_frame_to_the_writer_and_asks_for_no_picture_label(assistant):
     assistant.vision.generate.return_value = CONTINUED
 
     result = assistant.run(replace(EXTEND_REQUEST, images=(PICTURE,), language_model="vision_writer"))
 
     _system, user, pictures, *_ = assistant.vision.generate.call_args.args
     assert pictures == (PICTURE,)
-    assert "Attached pictures: 1. In this mode a picture is the last frame of the source clip" in user
-    assert "Read it to match what the prompt describes. The target model receives no picture as a file." in user
-    assert "Write no <Picture N> label" in user
+    assert "Attached pictures: 1. In this mode a picture is the ending frame on the last new frame" in user
+    assert "Read it to match what the prompt describes. Write no <Picture N> label" in user
     assert "<Picture 1>" not in user
     assert (result.images, result.warning) == (1, "")
 
