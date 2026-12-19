@@ -29,6 +29,43 @@ Once the backend is known, read [model notes](references/model-notes.md) for mea
 that checkpoint. An unlisted model is untested; use its live capabilities and its own prompt
 wording.
 
+## Choose the model
+
+The studio opens Image on Qwen-Image-2.1-Turbo and shows only that model. The others are optional;
+ask the user before you select one, because it changes the server's model for every caller. Read
+`GET /api/v1/images/backends/{id}` before you rely on a row below. Times are for one 1024x1024
+image on an M5 Pro unless marked.
+
+| Job | Model | Why |
+|---|---|---|
+| Most work: posters with text, edits with up to 10 references | Qwen-Image-2.1-Turbo (`qwen_image_2_1_turbo`) | 8 steps, 23 s; 12 s on a Spark. Lettering came out exact in tests. At 10 references it lost an object. |
+| The finest detail and lettering, and edits marked on the picture | Qwen-Image-2.1 (`qwen_image_2_1`) | Mac only, 40 steps, 158 s. |
+| Close instruction following, large output up to 4.2 MP | MiniMax H3-Image (`minimax_h3_image`) | 6 steps, 17 s. Edits take up to 4 references and no mask. It invented sign lettering under neon. Its license forbids use in the United States, the EU, the UK and South Korea. |
+| Combine two pictures into one, or restore an old photo | FLUX3 Image Klein (`flux_3_klein`) | Mac only, 2 references, about 37 to 54 s. Its restore LoRA improved one damaged portrait. No prompt evaluation yet. |
+| The widest range of looks | FLUX.2 klein 9B (`flux_2_klein`) | Mac only, 25 steps, 244 s. Non-commercial license. |
+| Style exploration from a prompt or one picture | Krea 2 Turbo (`krea_2`) | Mac only, no edit. It calls itself fast, but measured 65 to 90 s. No prompt evaluation yet. |
+| Another six-step Qwen distill | Qwen-Image-2.1-viggle-turbo (`viggle_turbo`) | Mac only, 27 s. Region edits held less well than Turbo. |
+
+The Qwen models carry a research-use license. Name a model's license in the brief when the user's
+work is commercial. A model without a prompt evaluation is untested here: read its own guidance
+and inspect its first images before you build on it.
+
+## Agree the brief before a pipeline
+
+One image runs at once. State the assumptions you made in one line beside the result. Anything
+more (a set, a series, variations, several takes) starts with a brief on one screen, and nothing renders until the producer answers it:
+
+1. What gets made, and where it is used.
+2. The model for each job, and why it fits.
+3. How many generations, and the rough GPU time.
+4. What must stay exact: a face, a product, a label, a line of text.
+5. Up to three questions, one decision each, with concrete choices.
+6. The first step: one short or small take to judge before the rest. Never offer the whole set first.
+
+Save the brief and the producer's exact answer. Plan cheap first: a short or small draft,
+a pick, then the full render. Change one thing per new take, so two takes compare. An answer to
+the brief approves the brief only; later gates still apply.
+
 Extract the subject, intended use, deliverable count, aspect ratios, and visual direction from the
 brief. Identify what must remain exact: a face, product silhouette, label, material, garment, or
 supplied composition. Use sensible defaults for missing creative details; ask only when an unknown

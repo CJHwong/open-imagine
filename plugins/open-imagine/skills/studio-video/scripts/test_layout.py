@@ -363,6 +363,14 @@ class RenderTests(unittest.TestCase):
         self.assertIn((200, 68, 60), colors)
         self.assertIn((61, 111, 191), colors)
 
+    def test_build_default_output_keeps_the_folder_contract(self):
+        import review
+
+        self.assertEqual(layout.main(["build", str(self.project_path)]), 0)
+        self.assertTrue((self.root / "05-board/staging/v001/map.png").is_file())
+        board = [problem for problem in review.tree_problems(self.root) if problem.startswith("05-board")]
+        self.assertEqual(board, [])
+
     def test_build_writes_the_map_layouts_cards_masks_and_sidecars(self):
         out = self.root / "storyboard/staging/v001"
         status = layout.main(["build", str(self.project_path), "--out-dir", str(out), "--update-manifest"])

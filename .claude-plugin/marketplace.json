@@ -1,12 +1,12 @@
 {
   "name": "open-imagine",
-  "description": "Agent plugins for Open Imagine, a local image, video and voice studio for Apple Silicon.",
+  "description": "Agent plugins for Open Imagine, a local image, video, voice and music studio for Apple Silicon and NVIDIA.",
   "owner": { "name": "CJHwong", "url": "https://github.com/CJHwong" },
   "plugins": [
     {
       "name": "open-imagine",
       "source": "./plugins/open-imagine",
-      "description": "Direct, generate, edit and review still images with your own Open Imagine studio.",
+      "description": "Create images, videos, voices and songs with your own Open Imagine studio, and agree each brief before it runs.",
       "category": "creativity"
     }
   ]

@@ -9,6 +9,8 @@
 
 - **Place and time.** A timed frame controls the pose and set at its index. A portrait alone leaves both free. For a person returning to a room, preserve a clean empty view and supply the actor separately. If an endpoint forces the face back, check the frames before it. For a moving join, share actual frames from the preceding shot.
 - **Motion.** Add a guide when the timing, path or occlusion needs it. Compare with a simpler take at the same seed. Check what the mode accepts before combining inputs.
+- **Count.** Name how many people share the frame. Say that each named actor appears once, unless the scene calls for a double or a crowd. Check every frame for an extra copy.
+- **Skin.** For skin texture on a character sheet and in close shots, use the six-part formula in [studio-image prompt craft](../../studio-image/references/prompt-craft.md#skin-texture-on-a-character-sheet-and-in-video). Write pore detail only where the shot shows the face close.
 
 ## Hair, hats and other changes
 

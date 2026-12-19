@@ -16,7 +16,7 @@ every frame from the scene, and writes a silent MP4, keyframes and metadata.
 Read references/blockout.md before you use it. Pillow and FFmpeg only. No GPU,
 no network.
 
-    python3 layout.py build /abs/project.json --out-dir storyboard/staging/v001 --update-manifest
+    python3 layout.py build /abs/project.json --out-dir 05-board/staging/v001 --update-manifest
     python3 layout.py shot  /abs/project.json --shot SH01 --out /abs/SH01/layout.png
     python3 layout.py map   /abs/project.json --out /abs/map.png
     python3 layout.py guide /abs/project.json --shot SH01 --out-dir /abs/SH01/guide --masks
@@ -2450,7 +2450,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     build_parser = commands.add_parser("build", help="write the map and every shot layout")
     build_parser.add_argument("project")
-    build_parser.add_argument("--out-dir", default="storyboard/staging")
+    build_parser.add_argument("--out-dir", default="05-board/staging/v001")
     build_parser.add_argument("--width", type=int)
     build_parser.add_argument("--height", type=int)
     build_parser.add_argument("--frames", type=int, help="frame count for the MP4 guide; it must fit the shot duration")

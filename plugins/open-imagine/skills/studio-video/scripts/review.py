@@ -7,6 +7,7 @@ import datetime
 import hashlib
 import json
 import pathlib
+import re
 import sys
 import tempfile
 
@@ -776,6 +777,82 @@ def write_atomic(path, obj):
     tmp.replace(path)
 
 
+STAGE_FOLDERS = (
+    "00-brief",
+    "01-source",
+    "02-cast",
+    "03-sets",
+    "04-sound",
+    "05-board",
+    "06-shots",
+    "07-edit",
+    "08-exports",
+    "review",
+    "work",
+)
+ROOT_FILES = ("project.json", "review.html")
+# Stages whose items keep every take as <stage>/<ID>/vNNN/, so a person or a studio UI finds
+# the takes of one item in one place and never guesses which file is current.
+VERSIONED_STAGES = ("02-cast", "03-sets", "04-sound", "05-board", "06-shots")
+# Files a stage may hold beside its item folders, by stem: the board sheet and the animatic.
+STAGE_ROOT_FILES = {"05-board": ("board", "animatic")}
+WORK_ONLY = (".py", ".sh", ".js", ".log", ".err", ".out")
+DELIVERABLES = (
+    ".mp4",
+    ".mov",
+    ".webm",
+    ".wav",
+    ".mp3",
+    ".m4a",
+    ".flac",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".srt",
+    ".vtt",
+)
+
+
+def tree_problems(root):
+    """Name each file or folder that sits outside the production folder contract."""
+    problems = []
+    for entry in sorted(root.iterdir()):
+        if entry.name.startswith("."):
+            continue
+        if entry.name not in STAGE_FOLDERS + ROOT_FILES:
+            problems.append(f"{entry.name}: not a stage folder")
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if any(part.startswith(".") for part in rel.parts):
+            continue
+        # production_runner keeps its resume record in <output>.run/ beside each output.
+        if any(part.endswith(".run") for part in rel.parts):
+            continue
+        problems.extend(placement_problems(rel, path.is_dir()))
+    return problems
+
+
+def placement_problems(rel, is_dir):
+    """Check one path against the stage it sits in."""
+    parts = rel.parts
+    if not is_dir and rel.suffix.lower() in WORK_ONLY and parts[0] != "work":
+        return [f"{rel}: scripts and logs go in work/"]
+    if parts[0] == "08-exports" and not is_dir and rel.suffix.lower() not in DELIVERABLES:
+        return [f"{rel}: exports hold deliverables only"]
+    if parts[0] not in VERSIONED_STAGES:
+        return []
+    if len(parts) == 2 and not is_dir and rel.stem not in STAGE_ROOT_FILES.get(parts[0], ()):
+        return [f"{rel}: media goes in a version folder"]
+    if len(parts) != 3:
+        return []
+    if is_dir and not re.fullmatch(r"v\d{3}", parts[2]):
+        return [f"{rel}: take folders are named v001, v002 ..."]
+    if not is_dir:
+        return [f"{rel}: media goes in a version folder"]
+    return []
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -791,6 +868,7 @@ def main():
         "check",
         "approve",
         "note",
+        "tree",
     ]:
         c = sub.add_parser(command)
         c.add_argument("project", type=pathlib.Path)
@@ -832,6 +910,10 @@ def main():
                 ensure_ascii=False,
             )
         )
+        sys.exit(1 if problems else 0)
+    if args.command == "tree":
+        problems = tree_problems(path.parent)
+        print(json.dumps({"ok": not problems, "problems": problems}, indent=2, ensure_ascii=False))
         sys.exit(1 if problems else 0)
     if args.command == "lint":
         problems = card_problems(p)

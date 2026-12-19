@@ -22,6 +22,8 @@ If suspense depends on a goal, establish the goal before the opportunity disappe
 
 Separate a beat's information from its treatment. "Discovers the missed stop" is information. Searching for a familiar landmark, seeing it recede and lowering the phone is one treatment. Choose behavior for the intended experience. Make required plot scenes worth filming in their own right.
 
+To test an opening, ask for six beats: an anomaly, an immediate goal, an irreversible rule, a practical obstacle, an information reversal and an unresolved answer. Place the irreversible rule after the first reveal when that makes the goal urgent. Review one scene at a time for late beats, unclear goals and exposition that leaves relationships unchanged.
+
 ## Draft action and sound, then stage it
 
 Write a timed action-and-sound script before you divide the runtime into shots. Each beat sustains pressure or changes the situation. Do not keep an old shot count or old assets at the cost of a better scene. A six-second cap is a ceiling, not a target. Noticing, hesitating, checking and deciding need different times. Do not fill a preset shot grid.
@@ -52,7 +54,7 @@ Plan sound while writing. An announcement over an absorbed face lets the audienc
 
 Record source, story-world status, perspective and timing for each sound. Plan the shift between objective environment and subjective attention without implying the world stopped. Keep ambience coherent through doors, departure and transit. Attach effects to visible events. Sound cannot repair a visibly frozen exterior or an impossible prop change.
 
-Use [drama3-speech.md](drama3-speech.md) for performance markup, voice design, cloning and pronunciation. Voice identity, acting, lip sync and acoustic perspective each need review. A transcript confirms words, not acting.
+Use [drama3-speech.md](../../studio-voice/references/drama3-speech.md) for performance markup, voice design, cloning and pronunciation. Voice identity, acting, lip sync and acoustic perspective each need review. A transcript confirms words, not acting.
 
 Link each important cue to its beat and picture range. When recognition or a cut moves, reassess cue onset, perspective and mix. Keep dialogue, ambience, device playback, effects and music separately adjustable. Compare a purposeful music entry against sparse or no score. Continuous music and cutting on beats are not required.
 

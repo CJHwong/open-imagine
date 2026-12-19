@@ -738,5 +738,100 @@ class ProducerReadyTest(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text())["checks"]["cast"]["verdict"], "pass")
 
 
+class FolderContractTest(unittest.TestCase):
+    """`tree` names every file that sits outside the production folder contract."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.project, self.path = make_project(self.root)
+        board = self.root / "05-board/staging/v001"
+        board.mkdir(parents=True)
+        text = self.path.read_text()
+        for loose in ("map.png", "SH01.png", "SH02.png"):
+            (self.root / loose).rename(board / loose)
+            text = text.replace(f'"{loose}"', f'"05-board/staging/v001/{loose}"')
+        self.path.write_text(text)
+        for rel in (
+            "00-brief/brief.md",
+            "02-cast/KAI/v001/front.png",
+            "04-sound/MUSIC/v001/take.wav",
+            "05-board/board.jpg",
+            "05-board/staging/v001/map.png",
+            "06-shots/SH01/v001/clip.mp4",
+            "06-shots/SH01/v001/clip.mp4.run/request.json",
+            "07-edit/edit.json",
+            "08-exports/film-v001.mp4",
+            "review/packets/board.json",
+            "work/scripts/batch.py",
+            "work/logs/run.log",
+        ):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_bytes(b"x")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def problems(self):
+        return review.tree_problems(self.root)
+
+    def test_a_clean_tree_passes(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_hidden_files_are_ignored(self):
+        (self.root / ".DS_Store").write_bytes(b"x")
+        self.assertEqual(self.problems(), [])
+
+    def test_an_unknown_top_level_folder_is_named(self):
+        (self.root / "storyboard").mkdir()
+        self.assertEqual(self.problems(), ["storyboard: not a stage folder"])
+
+    def test_a_loose_log_at_the_root_is_named(self):
+        (self.root / "v004_chunk_a.log").write_bytes(b"x")
+        self.assertEqual(
+            self.problems(), ["v004_chunk_a.log: not a stage folder", "v004_chunk_a.log: scripts and logs go in work/"]
+        )
+
+    def test_a_script_outside_work_is_named(self):
+        (self.root / "06-shots/SH01/v001/submit.py").write_bytes(b"x")
+        self.assertEqual(self.problems(), ["06-shots/SH01/v001/submit.py: scripts and logs go in work/"])
+
+    def test_a_report_in_exports_is_named(self):
+        (self.root / "08-exports/edit_check_report.json").write_bytes(b"x")
+        self.assertEqual(self.problems(), ["08-exports/edit_check_report.json: exports hold deliverables only"])
+
+    def test_a_take_folder_must_be_a_version(self):
+        (self.root / "06-shots/SH01/latest").mkdir()
+        self.assertEqual(self.problems(), ["06-shots/SH01/latest: take folders are named v001, v002 ..."])
+
+    def test_a_file_beside_the_versions_is_named(self):
+        (self.root / "02-cast/KAI/front.png").write_bytes(b"x")
+        self.assertEqual(self.problems(), ["02-cast/KAI/front.png: media goes in a version folder"])
+
+    def test_a_run_record_beside_a_board_file_passes(self):
+        record = self.root / "05-board/board.jpg.run"
+        record.mkdir()
+        (record / "request.json").write_bytes(b"x")
+        self.assertEqual(self.problems(), [])
+
+    def test_a_loose_take_at_stage_level_is_named(self):
+        (self.root / "06-shots/SH01.mp4").write_bytes(b"x")
+        self.assertEqual(self.problems(), ["06-shots/SH01.mp4: media goes in a version folder"])
+
+    def test_the_board_and_animatic_may_sit_at_the_board_root(self):
+        (self.root / "05-board/animatic.mp4").write_bytes(b"x")
+        self.assertEqual(self.problems(), [])
+
+    def test_an_upper_case_log_outside_work_is_named(self):
+        (self.root / "07-edit/RUN.LOG").write_bytes(b"x")
+        self.assertEqual(self.problems(), ["07-edit/RUN.LOG: scripts and logs go in work/"])
+
+    def test_tree_command_exits_nonzero_and_lists_problems(self):
+        (self.root / "tools").mkdir()
+        run = subprocess.run([sys.executable, str(SCRIPT), "tree", str(self.path)], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(json.loads(run.stdout)["problems"], ["tools: not a stage folder"])
+
+
 if __name__ == "__main__":
     unittest.main()

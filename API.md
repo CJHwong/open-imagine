@@ -1361,9 +1361,14 @@ Non-instrumental rendering preserves the supplied ABC text. Instrumental renderi
 Reference modes reject a simultaneous `abc` value. Encode actual audio bytes as bare base64 in `reference_audio`; use `reference_name` for the filename.
 The decoded limit is 32 MiB. Uploaded reference bytes stay out of public operation and item settings.
 
-`steps` accepts 8, 16, or 32; `cfg_scale` accepts 0 through 5. The defaults are 32 and 1.
-Duration follows the generated composition; there is no fixed-duration request field.
-Instrumentals and score planning require `cot: full` or `melody`. A token-cap failure does not produce a successful incomplete song.
+`steps` accepts 8, 16, or 32. YuE2 defaults to 32 steps and takes `cfg_scale` from 0 through 5;
+ACE defaults to 16 steps and takes `cfg_scale` from 1 through 20. Both default `cfg_scale` to 1.
+Read `default_steps` and `cfg_scale_range` from the capabilities.
+On YuE2, duration follows the generated composition and there is no fixed-duration request field.
+A model that publishes `duration_range` (ACE) accepts `duration` and `max_duration` in seconds within
+it, and a model with `plan_controls: true` also accepts `bpm`, `keyscale`, `timesignature`,
+`language` and `plan_caption`.
+Instrumentals and score planning require `cot: full`, or `melody` on a model that lists it (YuE2). A token-cap failure does not produce a successful incomplete song.
 
 `sampling` overrides the engine's own sampling for both the score planning stage and the
 synthesis stage. Omit it, or omit a field inside it, to keep that stage's own default.

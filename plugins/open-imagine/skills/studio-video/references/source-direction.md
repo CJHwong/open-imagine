@@ -21,15 +21,66 @@ rea-video apply-review "$breakdown_dir" --by "$reviewer"
 
 Check the merge count and the regenerated breakdown. Version 0.1.0 skips per-shot answers with empty label_probs. If production technique is unknown, record verified staging in the shot list without inventing classification certainty.
 
-Keep a verified shot list with source in/out, intended cuts, dialogue, visible action and the evidence for each correction. In the manor breakdown, an empty visual description appeared alongside boilerplate requesting hard cuts. Copying that draft would contradict the filmed long take. If REAV is unavailable, build the same record from direct playback. [REA Video project](https://github.com/JuneYaooo/rea-video)
+Keep a verified shot list with source in/out, intended cuts, dialogue, visible action and the evidence for each correction. In the manor breakdown, an empty visual description appeared alongside boilerplate requesting hard cuts. Copying that draft would contradict the filmed long take. If REAV is unavailable, build the same record from direct playback.
 
 ## Direct the scene before translating the prompt
 
-Foyege's manor tutorial assigns each actor a persistent ID. Label the portraits, overhead room map, rough camera pass and timed beats with those same IDs. The map establishes positions relative to furniture. The camera pass shows when each actor appears, disappears behind someone or leaves frame. Record gaze separately from screen position. Repeating a room layout in prose can introduce a second, conflicting placement. [Manor staging demonstration](https://www.bilibili.com/video/BV1XggH63EeM/?t=242) and [position-swap comparison](https://www.bilibili.com/video/BV1Tn836WEmb/?t=116)
+Give each actor a persistent ID. Label the portraits, overhead room map, rough camera pass and timed beats with those same IDs. The map establishes positions relative to furniture. The camera pass shows when each actor appears, disappears behind someone or leaves frame. Record gaze separately from screen position. Repeating a room layout in prose can introduce a second, conflicting placement. State once that each named actor appears once in every shot and that identities and clothing never swap.
 
-Write what the camera pass controls, the cast and starting positions, photography and light, each actor's initial state, then timed actions and dialogue. For each performance change, write the objective, trigger words, exact line, delivery, gaze or body change, listener response and ending state. Specify deliberate interruptions with their trigger, overlap and release. Allow a clean turn when the scene calls for one. For a close-up, detail the onset and release of a facial movement or highlight only when it conveys the beat. [Performance fields](https://www.bilibili.com/video/BV1Tnum6qEB5/?t=374) and [dialogue handoff](https://www.bilibili.com/video/BV1jLug6LEgp/?t=99)
+Write what the camera pass controls, the cast and starting positions, photography and light, each actor's initial state, then timed actions and dialogue. Put the starting positions at the front. For each performance change, write the objective, trigger words, exact line, delivery, gaze or body change, listener response and ending state. Specify deliberate interruptions with their trigger, overlap and release. Allow a clean turn when the scene calls for one. For a close-up, detail the onset and release of a facial movement or highlight only when it conveys the beat.
 
-For a long moving shot, use one camera timeline and one cast layout across requests. Include shared moving footage at an internal join. Inspect the approach, the reveal and the departure. For a retake, record the incoming positions and movement, the action to change, and the outgoing state needed by the next clip. [Camera rehearsal demonstration](https://www.bilibili.com/video/BV1GPYj6nEo3/?t=336)
+## Direct a performance beat by beat
+
+Split the prompt into three layers: global control (place, look, cast, costumes and light), the shot timeline (each shot, its time range, whom the camera watches and where it cuts), and the acting inside each shot. Under the shot timeline, give each stage of a shot a time range and a visible change caused by the line or thought before it. Do not jump from one strong emotion to another. Show the protective layer failing first: anger holds, then cracks, then grief shows.
+
+Write each performance beat with eight fields:
+
+1. Time interval.
+2. Objective: what the character tries to do now.
+3. Emotional change: the shift from the previous state.
+4. Trigger line or word.
+5. Facial movement.
+6. Gaze and body.
+7. Voice, breath and pauses.
+8. Ending state and reactions to avoid.
+
+For facial movement, write the visible action in plain words first. Observe the brow, eyes, nose wings, mouth and chin. Say where the movement starts, its direction, its strength and what triggers it. Add an Action Unit from the Facial Action Coding System only as a check. Useful units: AU1 inner brow raise, AU4 brow lower, AU7 eyelid tighten, AU15 lip corner pull down, AU17 chin raise, AU23 lip tighten, AU25 lips part, AU26 jaw drop. Give each movement a start, peak and release phase, not a fixed expression. Add an intensity from A (just visible) to E (near the maximum) only when it helps calibrate the plain description. Never replace the plain description with a list of codes.
+
+Let the dialogue drive the expression. State the state before the line, the trigger word, the stressed word, the change in gaze, lips and body as the speaker says the line, the breath and pause, and the state after the line. A pause is a decision, not empty time. Place pauses where a thought is hard to say, not evenly between lines; repeated hesitation on every line reads as comedy. For grief, combine a physical leak (reddened eyes, a difficult swallow, a shaken breath), self-control (a glance away, holding tears back) and care for the other person (comforting them while breaking). A strong emotion reads as a force meeting resistance, not as more face movement.
+
+Block an interruption as a change in who has the floor. The interrupter enters about 0.1 seconds before the other speaker finishes. The voices overlap about 0.2 seconds. The mouth keeps forming the unfinished syllable, and the interrupted speaker does not fall silent at once. Name the trigger word that provokes the interruption. Leave silence when a listener must absorb a line. Write a clean turn when the scene calls for one. Match the kind of disfluency to its cause: a failed start or stammer for shame or guilt, repetition under pressure, a halt for a cruel realization, and a mid-sentence repair when the speaker hides the intent. After a take, check three things: the voices overlap where planned, the hesitation shows in breath and mouth, and the emotion carries across the cut. If a take fails, change only the failing layer: style, cast, timing or acting.
+
+This beat is an example, not a published prompt:
+
+> 00:02.00 to 00:03.50. Objective: make him stay. Emotional change: teasing warms into a plea. Trigger: the word "leave". Facial movement: her brow draws together (AU4, faint), she holds his eyes, and her lips part (AU25) on a breath before any word. The movement starts on "leave", peaks as she stops speaking and releases as her chin lowers. Gaze and body: she keeps her eyes on him and leans forward. Voice: low, one short shaky breath, then a pause. Ending state: she looks up at him; he must not smile yet.
+
+For a close-up, name pore-level skin detail only in that shot. Use the six-part formula in [studio-image prompt craft](../../studio-image/references/prompt-craft.md#skin-texture-on-a-character-sheet-and-in-video).
+
+## Test positions with one motion reference
+
+Keep three coordinates apart. The overhead map fixes room position. The camera move fixes viewpoint. The shot timecode fixes what the camera sees: who is in the foreground or background, whom each person faces and who speaks. Do not restate room position as screen left or right in the global layer; the repeated definition can conflict with the map. A reverse shot puts the other person's shoulder in the blurred foreground and names the subject's gaze, for example C2 looks toward C1 with C1's shoulder blurred at lower left, then C1 looks toward C2 with C2's shoulder blurred at lower right.
+
+Generate 3 to 5 seconds without dialogue before a full render. Check four things: the cast matches, each person keeps the furniture relation from the map, the number of people stays right after a move, and a reverse angle keeps left and right. If the first frame fails, inspect the map and the references. If a later frame fails, inspect the camera path and the timecodes. A person can turn or stand under the same map. A move into another room or corridor can justify a new map for the next segment.
+
+For every clip that shares one setup, send one silent motion guide as the reference clip. Render it from the approved staging scene, for example with [layout.py guide](blockout.md#build-it-with-the-tool). Give each medium one job: the actor image fixes appearance, the scene image fixes the environment, and the motion clip fixes placement, the camera path and timing. Match the guide's duration and framing to the request. Keep the room layout out of the prompt when the map and the motion guide already fix it; repeated prose can create a second, conflicting placement. Name only what changes and when. If two generated clips must join, cut both on the same guide timeline. For a take with several shots, render one guide segment per shot for that shot's frame range from the same staging scene, then join the frame lists into one silent clip whose cut frames match the requested cut times.
+
+Check the chosen mode's reference clip label and limits in [the H3 prompt guide](h3-prompt-guide.md#reference-roles-and-label-semantics). A reference clip sits beside the keyframe and pictures, so the prompt must name the label the plan returns, for example `<Video 1>`. In a full-reference prompt, define `<Video 1>` in `subject_definitions` as the motion guide for positions, camera and cut times, give it a line in `retention_analysis`, and keep `<Picture N>` for faces, outfits and the place. Say at each shot timecode which camera move, positions and acting beat follow. Example excerpt:
+
+```text
+subject_definitions:
+<Video 1> is a silent grey previs for staging. It fixes the two figures' positions, the camera move and the cut times; replace its grey figures with the people below.
+<Picture 1> defines the man's face and identity. <Picture 2> defines the woman's face and identity.
+retention_analysis:
+<Video 1> (staging, camera and cut times): fully_preserved
+<Picture 1>: fully_preserved
+<Picture 2>: fully_preserved
+detailed_description:
+Follow <Video 1> for composition, positions, camera move and cut times. [Shot 1] ... At 00:01.800, the shot cuts to [Shot 2], ...
+```
+
+If a few seconds fail, repair that interval only. Give the incoming state, the change to make and the outgoing state the next clip needs.
+
+For a long moving shot, use one camera timeline and one cast layout across requests. Include shared moving footage at an internal join. Inspect the approach, the reveal and the departure. For a retake, record the incoming positions and movement, the action to change, and the outgoing state needed by the next clip.
 
 ## Worked translation
 

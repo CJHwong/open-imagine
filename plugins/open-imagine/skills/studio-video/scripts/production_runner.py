@@ -155,7 +155,7 @@ class Slot:
             port_free(self.port)
             if busy_processes():
                 raise RuntimeError("A model process appeared; no server started")
-            log_path = self.root / "operations" / f"server-{uuid.uuid4().hex}.log"
+            log_path = self.root / "work" / "operations" / f"server-{uuid.uuid4().hex}.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
             with log_path.open("x") as log:
                 self.server = subprocess.Popen(
@@ -421,8 +421,8 @@ def main():
         resolve_repo(args.repo),
     ) as slot:
         if args.command == "discover":
-            folder = project.parent / "operations" / f"discovery-{uuid.uuid4().hex}"
-            folder.mkdir()
+            folder = project.parent / "work" / "operations" / f"discovery-{uuid.uuid4().hex}"
+            folder.mkdir(parents=True)
             for name, route in (
                 ("studio", "/api/v1/studio"),
                 ("state", "/api/v1/state"),

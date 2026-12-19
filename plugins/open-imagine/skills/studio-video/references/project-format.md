@@ -1,6 +1,38 @@
 # Project format
 
-Use a project directory with `project.json`, generated `review.html`, `storyboard/`, `assets/`, `shots/SH01/v001/`, and `exports/` when those contain real files. Keep original legacy files outside this tree intact during a migration. Paths in the manifest are relative to `project.json`; legacy provenance may point outside it. Runtime scripts should resolve paths against the project root, not the shell's current directory.
+## Folder contract
+
+Every production uses the same tree, so a person reads it from top to bottom and a studio UI finds every item without a guess. `project.json` is the index. It records every item, version, status and approval, so a UI reads that one file.
+
+```text
+<project>/
+  project.json   the index
+  review.html    the generated board
+  00-brief/      brief.md, decisions.md (the producer's exact words), supplied references
+  01-source/     captured source and its breakdown (recasts only)
+  02-cast/       <ID>/v001/front.png, side.png, portrait.png
+  03-sets/       <ID>/v001/plate.png
+  04-sound/      <ID>/v001/take.wav (a voice line, a music cue, an effect)
+  05-board/      board.jpg, animatic.mp4, staging/v001/, <SHOT>/v001/frame.png
+  06-shots/      <SHOT>/v001/clip.mp4
+  07-edit/       edit.json and the edit checks
+  08-exports/    deliverables only
+  review/        review packets and reports, rebuilt from the project
+  work/          scripts, logs, server discovery dumps and scratch
+```
+
+1. Each generated item keeps every take in `<stage>/<ID>/vNNN/`. A new take is a new version folder. Never overwrite a take, and never keep a file beside the version folders.
+2. A rejected take stays in its folder. Its status in `project.json` says it is rejected.
+3. Each version records what changed from its parent take in `notes`, for example "camera line only". Change one thing per take, so two takes compare.
+4. Scripts and logs go in `work/`. A batch takes its settings as arguments. Do not copy a script per batch.
+   Nothing needed to resume lives only in `work/`: the runner keeps its record in `<output>.run/` beside
+   each output, and pending operation IDs go in `project.json`.
+5. `08-exports/` holds only the files the producer receives. Reports go in `review/` or `07-edit/`.
+6. For a project made under this contract, run `python3 <skill-dir>/scripts/review.py tree /abs/project.json`
+   before you show a board and before delivery. It names every file outside this contract. A project made
+   before it fails the check by design; move it only at the producer's request.
+
+Paths in the manifest are relative to `project.json`; legacy provenance may point outside it. Runtime scripts resolve paths against the project root, not the shell's current directory. Keep original legacy files outside this tree intact during a migration. A project made before this contract keeps its own tree. Do not move it without the producer's request.
 
 A compact example of the data shape follows. Create actual assets and shot content for the user's project; do not leave these example paths in a deliverable.
 
@@ -14,15 +46,15 @@ A compact example of the data shape follows. Create actual assets and shot conte
   "settings": {"target_seconds": 60, "max_shot_seconds": 6, "aspect_ratio": "16:9", "platform": "YouTube", "language": "en", "api_base": "http://127.0.0.1:8765", "preview_render": {"width": 384, "height": 384, "num_frames": 121, "frame_rate": 24}},
   "status": "animatic; remaining motion blocked",
   "blockers": ["Specific operational issue and required recovery"],
-  "storyboard": "storyboard/board.jpg",
-  "exports": [{"label": "Timing animatic", "path": "exports/animatic.mp4", "kind": "animatic"}],
+  "storyboard": "05-board/board.jpg",
+  "exports": [{"label": "Timing animatic", "path": "05-board/animatic.mp4", "kind": "animatic"}],
   "assets": [{
     "id": "MAYA-LOOK", "kind": "character", "label": "Maya", "description": "Stable visual traits", "selected": "v001",
-    "versions": [{"id": "v001", "image": "assets/characters/MAYA/v001/reference.png", "review_status": "unreviewed", "inputs": [], "provenance": {"backend": "discovered-backend", "request": "relative/path/to/request.json"}}]
+    "versions": [{"id": "v001", "image": "02-cast/MAYA/v001/reference.png", "review_status": "unreviewed", "inputs": [], "provenance": {"backend": "discovered-backend", "request": "02-cast/MAYA/v001/reference.png.run/request.json"}}]
   }],
   "shots": [{
     "id": "SH01", "start": 0, "duration": 5, "purpose": "Establish isolation", "dialogue": "", "selected": "v001",
-    "versions": [{"id": "v001", "image": "shots/SH01/v001/preview.png", "reference": "shots/SH01/v001/reference.png", "video": "shots/SH01/v001/clip.mp4", "render_status": "complete", "review_status": "unreviewed", "notes": "", "prompt": "Actual model prompt", "inputs": [{"asset_id": "MAYA-LOOK", "version": "v001", "use": "image_reference"}], "provenance": {"operation_id": "retained-id", "request": "shots/SH01/v001/request.json"}}]
+    "versions": [{"id": "v001", "image": "05-board/SH01/v001/frame.png", "reference": "05-board/SH01/v001/frame.png", "video": "06-shots/SH01/v001/clip.mp4", "render_status": "complete", "review_status": "unreviewed", "notes": "", "prompt": "Actual model prompt", "inputs": [{"asset_id": "MAYA-LOOK", "version": "v001", "use": "image_reference"}], "provenance": {"operation_id": "retained-id", "request": "06-shots/SH01/v001/clip.mp4.run/request.json"}}]
   }],
   "history": []
 }
@@ -90,8 +122,8 @@ Keep the treatment and ending, the timed action-and-sound script, the staging ma
 ```json
 {
   "staging": {
-    "map": "storyboard/staging/v001/map.png",
-    "scene": "storyboard/staging/v001/scene.json",
+    "map": "05-board/staging/v001/map.png",
+    "scene": "05-board/staging/v001/scene.json",
     "cameras": ["C1", "C2"],
     "timeline": [{"id": "T1", "state": "Kettle boils; both cups still empty"}]
   },
@@ -100,7 +132,7 @@ Keep the treatment and ending, the timed action-and-sound script, the staging ma
     "background": "kettle on the left burner, steam rising; window shows morning light",
     "mover": "her right hand lifts the kettle", "camera_move": "locked",
     "mouth_visible": "hidden", "end_state": "kettle tilted over the first cup", "attention": "center", "slot": [0.0, 3.5],
-    "layout": "storyboard/staging/v001/SH01/layout.png"
+    "layout": "05-board/staging/v001/SH01/layout.png"
   }}],
   "storyboard_review": {"at": "...", "verdict": "pass", "shots": {"SH01": "<sha256>"}, "findings": []},
   "storyboard_approval": {"at": "...", "user_words": "producer's exact words", "shots": {"SH01": "<sha256>"}}

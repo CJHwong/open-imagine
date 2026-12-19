@@ -27,8 +27,9 @@ Adapt them. A genre label alone does not fix the instruments, the tempo or the v
 paste every preset into one style. Contradictory instructions cancel each other, and a style
 much longer than one paragraph buries the important choices.
 
-The API has no separate tempo, key or meter field. Put the tempo in `style` and, when you
-supply a score, put the matching `Q:` and `K:` in the ABC. Do not invent a `bpm` field.
+On YuE2 the API has no separate tempo, key or meter field. Put the tempo in `style` and, when
+you supply a score, put the matching `Q:` and `K:` in the ABC. Do not invent a `bpm` field there.
+ACE takes `bpm`, `keyscale` and `timesignature` when its capabilities show `plan_controls`.
 The engine's plan sets the score's actual `Q:` and meter; a BPM in `style` is a request, not a
 setting. In a four-style sample at one seed, requested 88, 80, 95 and 70 BPM came back as 84,
 75, 92 and 100 BPM, and the plan added 2/4, 9/8 and 3/8 sections. Read the returned score when
@@ -67,7 +68,7 @@ translation that fits the meaning can still fail the melody.
 
 ## Fields that do not exist
 
-Do not send `bpm`, `phonemes`, `negative_prompt`, `reference_singer`, `tags` or a lyric
+Do not send `bpm` (except to ACE), `phonemes`, `negative_prompt`, `reference_singer`, `tags` or a lyric
 alignment map. The public schema has no such fields. Keep a syllable or phoneme sidecar
 outside the request if you need one for review; it is not an engine input, and it does not
 prove how the engine will place a syllable.
