@@ -10,6 +10,16 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class FileLabel:
+    """A label the guide binds to a file that a request to the assistant cannot carry."""
+
+    name: str
+    """The label's name, such as "Audio" for `<Audio N>`."""
+    task_types: tuple[str, ...] = ()
+    """The guide's task types that need such a file, such as "audio reuse"."""
+
+
+@dataclass(frozen=True)
 class ProfileMode:
     id: str
     """The target model's input mode, such as "t2va" or "ref2va"."""
@@ -22,6 +32,19 @@ class ProfileMode:
     max_images: int = 0
     min_images: int = 0
     """The pictures the mode needs, such as both keyframes of FL2VA."""
+    unattached_labels: tuple[FileLabel, ...] = ()
+    """The labels of the files the guide binds but a request cannot carry, such as `<Audio N>`
+    and `<Video N>`. The assistant receives pictures only, so such a label and its task types
+    are valid only when the request's own text names the label."""
+    brief: str = ""
+    """What the guide does not say about this mode, for the inference model. A mode that the
+    studio adds, such as Extend, has no section in the guide."""
+    reference_brief: str = ""
+    """What the model is told when the plan names no keyframe: each picture is a reference, not
+    a frame of the target video. A plan that names a keyframe speaks for itself."""
+    picture_labels: bool = True
+    """Whether the target model's prompt names each picture as `<Picture N>`. False: the picture
+    is only a frame anchor or a reference for the writer, and the prompt names no picture label."""
 
     @property
     def takes_images(self) -> bool:

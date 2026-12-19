@@ -10,15 +10,41 @@ no prompting rule). The skill's own workflow picks the reference by input mode: 
 T2VA, I2VA, FL2VA and L2VA, ref-en for Ref2VA. Each mode here reads SKILL.md and that one
 reference, which is everything the skill tells an agent to read for the mode. Reading both
 references for every request would add about 6,000 tokens of rules for another mode.
+
+Extend is the studio's own mode, and the skill does not name it. The engine carries the tail of
+the source clip and its sound into the run as clean history, with no label, and the run is on
+the base transformer. So the mode reads base-en, and its brief says what the guide cannot. It is
+not Ref2VA's `video continuation`, which names the source `<Video 1>` and runs on the reference
+transformer.
 """
 
-from studio.l1_entities.prompt_profile import ProfileMode, PromptProfile
+from studio.l1_entities.prompt_profile import FileLabel, ProfileMode, PromptProfile
 from studio.l3_interface_adapters.gateways.prompt_profiles.pinned_skill import PinnedSkill
 
 REVISION = "199b7d0e1fd95e7b3eafa8c15eca692534142427"
 SKILL = "SKILL.md"
 BASE = "references/base-en.txt"
 REF = "references/ref-en.txt"
+
+EXTEND_BRIEF = (
+    "This mode is Extend, which the guide does not name. The target model receives the last "
+    "frames and the sound of a source clip, and it generates only the part after them. Write the "
+    "prompt of that new part in the structure the guide gives for a text prompt. [Shot 1] "
+    "continues from the last moment of the source, in the same framing, place, light and sound. "
+    "Do not describe the source from its start. Time 00:00.000 is the first new frame, and the "
+    "duration is the length of the new part. The source has no label. An attached picture is the "
+    "ending frame on the last new frame: end the action on it, and give it no `<Picture N>` label."
+)
+
+# The guide lets a picture be a frame of the target video. The studio sends a picture of this
+# mode as a reference, and a caller that sends a keyframe says so in the plan or the request. Without this
+# brief, Gemma 4 26B wrote `keyframe completion` for one reference picture in 30 of 30 answers.
+REF_BRIEF = (
+    "Each picture of this mode is a reference, so its task type is `reference generation`. Do not "
+    "choose `keyframe completion` for it. The one exception is a picture that the text below "
+    "names as the first frame, the last frame or a keyframe of the target video. A picture is "
+    "never a source video, so it never makes a `video continuation`."
+)
 
 PROFILE = PromptProfile(
     id="minimax_h3",
@@ -52,6 +78,22 @@ PROFILE = PromptProfile(
             images="a reference picture of a subject, a place or a style",
             max_images=9,
             min_images=1,
+            # The task types of ref-en.txt, section 3, that need an audio or a video file.
+            unattached_labels=(
+                FileLabel("Audio", ("audio reuse", "audio reference")),
+                FileLabel("Video", ("video editing", "video continuation")),
+            ),
+            reference_brief=REF_BRIEF,
+        ),
+        ProfileMode(
+            "extend",
+            "continue a source clip with audio",
+            (SKILL, BASE),
+            images="the ending frame on the last new frame of the extended clip",
+            max_images=1,
+            unattached_labels=(FileLabel("Audio"), FileLabel("Video")),
+            brief=EXTEND_BRIEF,
+            picture_labels=False,
         ),
     ),
     default_mode="t2va",

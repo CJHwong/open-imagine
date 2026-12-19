@@ -151,9 +151,33 @@ installed language plugin too. An installed plugin is imported only when it is v
 | `POST /api/v1/prompts/refine` | as Enhance, plus the required `instruction`; `prompt` is the existing prompt | as Enhance. `note` holds one sentence from the model about its change. |
 
 `warning` is empty unless a quoted text of the request, or a `<d>` line of a Refine prompt,
-is missing from the answer after one retry, the answer has a mismatched `<d>` tag, or a
-sectioned Refine changes a section the instruction did not name. The prompt is still in the
-answer, and the warning names the text, the tag or the section.
+is missing from the answer after one retry, the answer has a mismatched `<d>` tag, a
+sectioned Refine changes a section the instruction did not name, or the answer holds an
+`<Audio N>` or `<Video N>` label, or a task type that needs one, with no file behind it. The
+prompt is still in the answer, and the warning names the text, the tag, the section, the
+label or the task type.
+
+A request carries pictures only, never an audio or a video file. In a mode whose guide binds
+such files (Ref2VA), an `<Audio N>` or `<Video N>` label comes from the request text or from
+the plan's `reference_labels`. When neither names one, the assistant tells the model that no
+such file is attached. An answer that still holds such a label, or a task type that needs
+the file, such as `audio reuse` or `video editing`, gets the same retry and `warning`.
+
+The Ref2VA mode also tells the model that each picture is a reference, so it writes
+`reference generation` and not `keyframe completion`. A caller that sends a picture as a frame
+of the target video names it a keyframe in `reference_labels`, or says so in the request text, as
+a first frame, a last frame or a keyframe. With a keyframe in the plan, the rule is not said.
+
+The H3 profile has one mode the skill does not name: `extend`, for the studio's Extend. The
+engine carries the tail of the source clip and its sound into the run as history, with no
+label, so the prompt describes only the new part, in the base structure. `duration_seconds` is
+the length of the new part. The mode and `generation_mode: "extend"` both ask for that new
+part. The mode takes at most one picture, the ending frame on the last new frame of the
+extended clip. The target model receives that picture as the clip's last-frame anchor, and
+the prompt gives it no `<Picture N>` label, so the mode reports `picture_labels: false`. An
+answer that holds `<Picture N>`, `<Video N>` or `<Audio N>` gets the same retry and `warning`.
+This is not Ref2VA's `video continuation`, which names the source `<Video 1>`. No request
+picks `extend` by default: name it in `target_mode`.
 
 **Retry cost.** `attempts` lists every inference that returned text, selected or not. Each
 entry carries its own tokens, load, prefill, generate and peak memory, and its `selected`

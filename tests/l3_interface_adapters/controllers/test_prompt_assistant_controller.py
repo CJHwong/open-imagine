@@ -429,9 +429,11 @@ def test_describe_and_select_publish_model_and_profile_metadata(controller):
     ]
     (profile,) = described["profiles"]
     assert profile["target_models"] == ["minimax_h3", "minimax_h3_flash"]
-    assert profile["modes"][-1]["min_images"] == 1
     assert profile["default_mode"] == "t2va"
     assert profile["image_mode"] == "ref2va"
-    assert profile["modes"][-1]["documents"] == ["SKILL.md", "references/ref-en.txt"]
+    modes = {mode["id"]: mode for mode in profile["modes"]}
+    assert modes["ref2va"]["min_images"] == 1
+    assert modes["ref2va"]["documents"] == ["SKILL.md", "references/ref-en.txt"]
+    assert (modes["ref2va"]["picture_labels"], modes["extend"]["picture_labels"]) == (True, False)
     assert prompts.select({"model": "other"}) == {**described, "selected": "other"}
     models.select.assert_called_once_with("other")

@@ -1,7 +1,7 @@
 import pytest
 
 from studio.l1_entities.prompt_assistance import PromptReference
-from studio.l1_entities.prompt_profile import PromptGuide
+from studio.l1_entities.prompt_profile import FileLabel, PromptGuide
 from studio.l2_use_cases.prompt_assistant_instructions import (
     GENERATION_TASKS,
     MAX_NOTE_CHARACTERS,
@@ -12,10 +12,12 @@ from studio.l2_use_cases.prompt_assistant_instructions import (
     merge_sections,
     missing_text,
     missing_text_warning,
+    named_labels,
     quoted_lines,
     section_diff,
     section_names,
     split_change_note,
+    stray_labels,
     system_text,
     tagged_lines,
     unnamed_sections,
@@ -283,7 +285,9 @@ def test_an_audio_drive_adds_no_label_and_no_conditioning_rule():
         generation_mode="generate",
     )
 
-    assert "<Audio" not in text
+    # No audio label is named as a file. The one mention is the rule against a made-up label.
+    assert "<Audio 1>" not in text
+    assert "No audio or video file is attached" in text
     assert "did not receive" not in text
     assert "Attached pictures, in order: <Picture 1>." in text
 
@@ -319,6 +323,10 @@ def test_each_generation_workflow_is_described_without_inventing_conditioning(ge
 
     assert f"Generation task: {GENERATION_TASKS[generation_mode]}" in text
     assert text.count("Generation task:") == 1
+
+
+def test_extend_generation_task_asks_for_only_the_new_part():
+    assert GENERATION_TASKS["extend"] == "extend the source clip. Describe only what happens next, not the source."
 
 
 def test_user_text_separates_the_writing_grammar_from_the_generation_task():
@@ -542,3 +550,61 @@ def test_unnamed_sections_warning_names_each_section():
     assert unnamed_sections_warning(("summary", "overall_soundscape")) == (
         "The model changed sections the instruction did not name: summary, overall_soundscape. Check the prompt."
     )
+
+
+def test_named_labels_keeps_request_order_and_deduplicates():
+    names = ("Audio", "Video")
+
+    assert named_labels(names, "<Video 2> then <Audio 1>", "<Audio 1> and <Picture 3>") == ("<Video 2>", "<Audio 1>")
+    assert named_labels((), "<Audio 1>") == ()
+
+
+def test_stray_labels_ignores_a_named_label_and_a_label_of_another_kind():
+    answer = "<Picture 1> shows her. <Audio 1> rides. <Audio 2> and <Video 1> are new. <audio 3> is prose."
+
+    assert stray_labels(answer, (FileLabel("Audio"), FileLabel("Video")), ("<Audio 1>",)) == ("<Audio 2>", "<Video 1>")
+
+
+AUDIO = (FileLabel("Audio", ("audio reuse", "audio reference")),)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "[Reference Generation + Audio Reuse] She says her line.",
+        "[AUDIO REUSE] She says her line.",
+        "[reference generation,audio  reuse] She says her line.",
+    ],
+)
+def test_stray_labels_reads_a_task_type_in_any_case_spacing_and_separator(answer):
+    assert stray_labels(answer, AUDIO, ()) == ("audio reuse",)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "[reference generation] ok\n[Shot 1: audio reuse suite] She clicks the mouse.",
+        "[reference generation, no audio reuse] Every sound is new.",
+        "[reference generation] The audio reuse is described in prose only.",
+    ],
+)
+def test_stray_labels_takes_a_task_type_only_as_a_whole_bracket_item(answer):
+    assert stray_labels(answer, AUDIO, ()) == ()
+
+
+def test_a_reference_picture_is_said_to_be_no_frame_unless_the_plan_names_a_keyframe():
+    brief = PROFILE.mode("ref2va").reference_brief
+
+    plain = user_text("enhance", "A kite rises.", "", PROFILE.mode("ref2va"), 1, None)
+    pictured = user_text(
+        "enhance", "A kite rises.", "", PROFILE.mode("ref2va"), 1, None, (PromptReference("picture", "<Picture 1>"),)
+    )
+    keyed = user_text(
+        "enhance", "A kite rises.", "", PROFILE.mode("ref2va"), 1, None, (PromptReference("keyframe", "<Picture 1>"),)
+    )
+
+    assert brief in plain and brief in pictured
+    # The plan says the picture is a frame, so the rule against `keyframe completion` is not said.
+    assert brief not in keyed
+    # A mode whose guide makes every picture a frame has no such rule.
+    assert "keyframe completion" not in user_text("enhance", "A kite rises.", "", PROFILE.mode("i2va"), 1, None)
