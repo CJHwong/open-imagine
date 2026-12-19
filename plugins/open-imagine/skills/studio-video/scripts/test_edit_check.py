@@ -133,6 +133,27 @@ class EditCheckTest(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         self.assertFalse(json.loads(run.stdout)["ok"])
 
+    def test_clip_paths_resolve_from_the_project_root_when_the_edit_sits_in_07_edit(self):
+        (self.root / "project.json").write_text("{}")
+        folder = self.root / "06-shots" / "SH01" / "v001"
+        folder.mkdir(parents=True)
+        make_clip(folder / "clip.mp4", "testsrc2", 2.5)
+        (self.root / "07-edit").mkdir()
+        shot = {"id": "SH01", "clip": "06-shots/SH01/v001/clip.mp4", "clip_in": 0, "start": 0, "duration": 2.0}
+        edit = self.root / "07-edit" / "edit.json"
+        edit.write_text(json.dumps({"shots": [shot], "subtitles": []}))
+        self.assertEqual(edit_check.edit_root(edit), self.root.resolve())
+        run = subprocess.run(
+            [sys.executable, str(pathlib.Path(edit_check.__file__)), str(edit)], capture_output=True, text=True
+        )
+        self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_an_edit_outside_a_project_resolves_from_its_own_folder(self):
+        edit = self.root / "loose" / "edit.json"
+        edit.parent.mkdir()
+        edit.write_text("{}")
+        self.assertEqual(edit_check.edit_root(edit), edit.parent.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,11 +5,12 @@ a sweep across styles.
 
 ## The stop is a track count
 
-The track count is the stop: `--tracks N`. There is no per-track duration field. The engine
-plans each length, and the style tempo and lyric length only steer it. Report each actual
+The track count is the stop: `--tracks N`. On YuE2 the engine plans each length. The style
+tempo and the lyric length only steer it. Report each actual
 duration. Ten tracks are not a fixed clock time.
 
-If the user asks for a duration, say that the count is what you can set, and offer N tracks
+On ACE, give a prompt row `duration` in seconds and the script sends it. On YuE2 the script
+refuses that field before it sends anything. There, say that the count is what you can set, and offer N tracks
 from the observed lengths, for example ten tracks of about one to two minutes.
 
 ## Write the list
@@ -34,7 +35,7 @@ A row:
 ## Run it
 
 ```sh
-python3 scripts/shuffle.py --prompts prompts.jsonl --out sessions/dinner --tracks 10
+python3 scripts/shuffle.py --prompts prompts.jsonl --out ~/open-imagine-productions/dinner-2026-12-19 --tracks 10
 ```
 
 - `--shuffle-seed` fixes the order so the session can be reproduced. The script records it.

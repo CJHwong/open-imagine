@@ -30,11 +30,11 @@ active Music backend, or name one from the discovery response.
 | `mode` | `generate` (default), `plan`, `transcribe`, `cover` |
 | `style` | Arrangement, mood, instruments, vocal character, language and tempo |
 | `lyrics` | Sectioned words. Blank only with `instrumental: true` |
-| `cot` | Planning: `full` (default), `melody`, `off` |
+| `cot` | Planning: `full` (default), `melody` (YuE2 only), `off` |
 | `abc` | Supplied score text. Generate only; requires `full` or `melody` |
 | `instrumental` | `true` for an instrumental. Required when lyrics are blank |
-| `steps` | 8, 16 or 32 synthesis steps. Default 32 |
-| `cfg_scale` | Style guidance from 0 to 5. Default 1 |
+| `steps` | 8, 16 or 32 synthesis steps. Default 32 on YuE2, 16 on ACE |
+| `cfg_scale` | Style guidance. YuE2: 0 to 5. ACE: 1 to 20. Default 1 |
 | `seed` | One integer. Omit, null or an empty string for a random seed |
 | `reference_audio` | Raw base64 audio bytes, at most 32 MiB decoded |
 | `reference_name` | A label only, never a path or a URL |

@@ -37,6 +37,23 @@ One seed per pair. A difference is a lead, not a law.
 | Asking for a hex color (#FF00FF, #00FF00) gave a flat background of a nearby color, not the hex. | Use a color name for the style; sample the real color before you key it out. |
 | "No rounded corners" drew rounded corners on five images. A negative prompt for them at guidance 2.5 changed nothing against a neutral negative, on two seeds, and doubled the time. "Sharp square corners; the blue reaches all four corners" worked on both seeds. | Describe the wanted shape. Do not spend a negative prompt on it. |
 
+## Skin texture on a character sheet and in video
+
+Do not rely on "4K", "8K", "ultra HD" or "real skin texture". These words push the picture toward sharp, bright and clean, which reads as smooth polished skin. Describe the parts that make skin real in six parts.
+
+1. **Physical state.** Choose one main state: natural semi-matte, just exercised, or dusty and scraped. Do not mix dry, sweating, wet, rain-soaked and full makeup on one face.
+2. **Texture by region.** Forehead pores are fine. Nose-wing pores are slightly more visible. Cheek texture varies in size. Under the eyes, write thin fine texture, not large pores. The lips have vertical lines, a slightly moist centre and drier edges.
+3. **Restrained imperfections.** Allow slight uneven tone, faint redness at the nose wings or fine under-eye lines. Never write "flawless"; it reads as a mannequin.
+4. **Highlight placement.** Small broken highlights sit on the bridge of the nose, the lower lip centre and sometimes the cheekbones. The cheeks and jaw stay low in reflection. A highlight is a local response to bone shape, not a layer of oil over the whole face.
+5. **Light or expression change.** In a video prompt, say when the light changes across the face as the head turns and where the gaze leads. The gaze leads the head: the eyes leave first and the head follows. A lowered gaze and a hand brushing hair back can mark a smile beginning. Write the light change with the head turn.
+6. **Continuity over time.** Say that pores, fine hairs, brow roots and lip lines stay attached to the moving face and stretch or compress with the expression.
+
+The character sheet carries parts 1 to 4. The video prompt carries parts 5 and 6. Write pore-level detail only for close shots. A full-body or wide shot that names nose-wing pores makes the model put attention on the face at the wrong scale. For a character sheet, 2K is a better target than 4K.
+
+This example line is a reconstruction of the method, not a published prompt:
+
+> Natural semi-matte adult skin with no makeup shine: fine texture on the forehead, slightly visible pores on the nose wings, uneven fine cheek texture, thin under-eye texture instead of large pores, soft vertical lip lines with a slightly moist centre. Faint redness at the nose wings and slight tone unevenness. Small highlights on the nose bridge and lower lip; low reflection on the cheeks and jaw.
+
 ## Rewrite
 
 The studio's Rewrite runs the official prompt enhancer on the server. Submit

@@ -3,11 +3,12 @@
 
 Write a prompts file (JSON array or JSONL), then run:
 
-    python3 scripts/shuffle.py --prompts prompts.jsonl --out sessions/set --tracks 10
+    python3 scripts/shuffle.py --prompts prompts.jsonl --out ~/open-imagine-productions/<slug>-<YYYY-MM-DD> --tracks 10
 
 The script submits one request, saves the WAV, score and metadata, starts playback,
 and submits the next while the last track plays. It stops after --tracks attempts.
-A per-track duration is not an API field: the engine plans the length.
+A prompt row may carry duration in seconds for a model that publishes duration_range
+(ACE Music); any other model plans the length itself, and the script refuses the field.
 """
 
 import argparse
@@ -53,6 +54,9 @@ def load_prompts(path):
         rows = json.loads(text)
     except ValueError:
         rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+    if isinstance(rows, dict):
+        # A JSONL file with one line parses as one object.
+        rows = [rows]
     if not isinstance(rows, list) or not rows:
         raise SystemExit("The prompt file must hold an array or one object per line.")
     for index, row in enumerate(rows, 1):
@@ -88,7 +92,7 @@ def track_seed(row, index, fallback, cycle):
 
 def payload_for(row, seed, capabilities):
     lyrics = str(row.get("lyrics", ""))
-    return {
+    payload = {
         "kind": "music",
         "mode": "generate",
         "cot": row.get("cot") or capabilities.get("default_planning") or "full",
@@ -99,6 +103,26 @@ def payload_for(row, seed, capabilities):
         "cfg_scale": float(row.get("cfg_scale") or 1),
         "seed": seed,
     }
+    if "duration" in row:
+        payload["duration"] = checked_duration(row["duration"], capabilities)
+    return payload
+
+
+def checked_duration(value, capabilities):
+    """A model that publishes duration_range takes a length; any other plans its own."""
+    bounds = capabilities.get("duration_range")
+    if not bounds:
+        raise ValueError("This Music model sets its own length. Remove duration from the prompts.")
+    low, high = bounds
+    seconds = float(value)
+    if not low <= seconds <= high:
+        raise ValueError(f"duration must be from {low:g} to {high:g} seconds on this model.")
+    return seconds
+
+
+def payloads_for(plan, capabilities):
+    """Build every request first, so a bad row stops the set before anything is sent."""
+    return [payload_for(row, seed, capabilities) for row, seed, _ in plan]
 
 
 def wait_operation(base, operation, timeout, interval):
@@ -185,6 +209,10 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     capabilities = get_json(args.base_url, "/api/v1/music/capabilities")
+    try:
+        payloads = payloads_for(plan, capabilities)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     session = {
         "shuffleSeed": shuffle_seed,
         "requestedTracks": args.tracks,
@@ -201,7 +229,7 @@ def main():
     try:
         for index, (row, seed, _) in enumerate(plan, 1):
             folder = out / f"track-{index:0{width}d}"
-            payload = payload_for(row, seed, capabilities)
+            payload = payloads[index - 1]
             print(f"[{index}/{args.tracks}] {str(row['style'])[:80]}", flush=True)
             wait_idle(args.base_url)
             _, raw = call(args.base_url, "/api/v1/operations", payload)

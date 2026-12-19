@@ -4,6 +4,10 @@ The server returns an sRGB PNG with no alpha channel, at about 0.25 to 1.8 MP on
 (transparency, vector, print size, a platform's exact pixels) is a step after the model. Ask for
 the end use before you generate, because it changes the background, the margins and the size.
 
+Save every output under `~/open-imagine-productions/<slug>-<YYYY-MM-DD>/`, unless the user names another folder. Never save it inside the Studio checkout or the shell's current folder. Keep each attempt in its own `vNNN/` folder there.
+
+Inside a video production, save each image in its stage of the studio-video folder contract: an actor view in `02-cast/<ID>/vNNN/`, a set plate in `03-sets/<ID>/vNNN/`, and a board frame or keyframe in `05-board/<SHOT>/vNNN/`. A new attempt is a new version folder.
+
 | End use | Generate for it | Step afterwards |
 |---|---|---|
 | Transparent PNG, sticker, product cutout | One flat color far from the subject's colors, no shadow, wide margin, nothing touching the frame | Clip the background to its exact color, then matte (rembg, BiRefNet, macOS Lift Subject, Photoshop Select Subject) |

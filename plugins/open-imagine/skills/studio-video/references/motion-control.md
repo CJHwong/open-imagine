@@ -42,7 +42,7 @@ Compare the original downloaded clip, the assembled export and browser playback 
 Use `scripts/motion_audit.py` for a reproducible low-motion/duplicate-frame report. It requires local `ffmpeg` and `ffprobe` and proposes candidate ranges only. For example:
 
 ```bash
-python3 <skill-dir>/scripts/motion_audit.py /absolute/project/shots/SH01/v001/clip.mp4 --roi 10,20,200,180 --output /absolute/project/reports/SH01-motion.json
+python3 <skill-dir>/scripts/motion_audit.py /absolute/project/06-shots/SH01/v001/clip.mp4 --roi 10,20,200,180 --output /absolute/project/review/SH01-motion.json
 ```
 
 Choose actual source-pixel ROI coordinates, or omit `--roi` for a whole-frame screening pass. Its downsampled-frame equality is not proof of exact original-frame duplication. Times use average fps; inspect actual timestamps for variable-rate sources. View the critical interval at normal speed, then frame-step to localize it. Record source vs edit time and intended motion; do not call a threshold result a confirmed freeze.

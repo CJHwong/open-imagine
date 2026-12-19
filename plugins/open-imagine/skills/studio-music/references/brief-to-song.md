@@ -57,7 +57,7 @@ Add one line: "Or tell me a song you like, and I will describe its sound in plai
 
 ## 4. Make one take
 
-Tell the user what will happen: one song, one run, the length follows the music. Then:
+Tell the user what will happen: one song, one run. On YuE2 the length follows the music; on ACE you can set it. Then:
 
 1. Build the style from the answers. Add the language, the voice, the instruments they named,
    the tempo and the mood.
@@ -84,8 +84,8 @@ Ask: "Which part is closest? Or tell me one thing to change." Offer this menu:
 8. Instrumental instead of words.
 
 Apply one or two changes per round. Edit the words for a lyric change and the style for an
-instrument or mood change. Explain that the length follows the composition, so "longer" is a
-request and not a setting. Keep the previous take so the user can compare.
+instrument or mood change. On YuE2, explain that the length follows the composition, so "longer" is a
+request and not a setting. On ACE, change `duration`. Keep the previous take so the user can compare.
 
 After two rounds without progress, ask what they hear as wrong, in their own words. Do not keep
 regenerating the same request.

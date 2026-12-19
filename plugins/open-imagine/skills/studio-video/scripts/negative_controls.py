@@ -219,7 +219,7 @@ def main():
     parser.add_argument("--caption", default=CAPTION, help="The text the drawn_text control burns in")
     parser.add_argument("--font", help="A font file that can draw the caption; needed for non-Latin text")
     args = parser.parse_args()
-    root = args.edit.resolve().parent
+    root = edit_check.edit_root(args.edit)
     edit = json.loads(args.edit.read_text())
     shot = next((s for s in edit["shots"] if s["id"] == args.shot), None)
     if shot is None or not shot.get("clip"):

@@ -25,7 +25,7 @@ remains available. Only a new producer instruction can lift the restriction.
 ```bash
 uv run python <skill-dir>/scripts/production_runner.py /abs/project.json discover
 uv run python <skill-dir>/scripts/production_runner.py /abs/project.json run queues/images.json --minutes 15
-uv run python <skill-dir>/scripts/production_runner.py /abs/project.json export exports/animatic.mp4 --label "Timed storyboard" --kind animatic
+uv run python <skill-dir>/scripts/production_runner.py /abs/project.json export 05-board/animatic.mp4 --label "Timed storyboard" --kind animatic
 ```
 
 Each attempt keeps its request, reference snapshots, client ID, accepted operation,

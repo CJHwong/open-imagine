@@ -53,7 +53,7 @@ More detail in the blockout buys precision and demands more prompt constraints. 
 
 Use an editable Three.js scene for a camera move or interacting actors. The existing layout tool below also works for simple paths. Keep set geometry rigid. Put each actor on a separate transform, attach the head and limbs to it, and animate the intended gesture independently of camera position, aim and lens. A still proxy cannot test a moving hand. A fixed-camera test can still need an actor rehearsal.
 
-Sample by integer frame, with time equal to frame index divided by fps. Use the same pose function for the overhead view and the taking camera. Show IDs and the camera path on the overhead map only. Check start, contact, maximum occlusion, reappearance and end before rendering. For an offline viewer bundle the library locally, include its license, and make the frame function deterministic. Capture each camera frame in order in a browser with WebGL 2, encode a silent MP4 at the target rate, and verify the decoded length. Screen recording can skip frames. Save the editable scene, clean guide, overhead plan and camera timings beside the project. Send a clean guide as movement reference, keeping the approved color frame and actor portraits separate.
+Sample by integer frame, with time equal to frame index divided by fps. Use the same pose function for the overhead view and the taking camera. Show IDs and the camera path on the overhead map only. Check start, contact, maximum occlusion, reappearance and end before rendering. For an offline viewer bundle the library locally, include its license, and make the frame function deterministic. Capture each camera frame in order in a browser with WebGL 2, encode a silent MP4 at the target rate, and verify the decoded length. Screen recording can skip frames. Save the editable scene, clean guide, overhead plan and camera timings beside the project. Send a clean guide as movement reference, keeping the approved color frame and actor portraits separate. Send the same guide to every clip that shares that setup, so placement and timing agree across cuts.
 
 ## Check the preview
 
@@ -79,10 +79,10 @@ Never ask for "more cinematic". Name the shot size, the start, what the camera p
 - `guide`: a deterministic frame grid, a silent MP4, start, middle, end, contact and maximum-occlusion frames, a camera preview, a staging map, optional masks and `guide.json`.
 
 ```bash
-python3 <skill-dir>/scripts/layout.py build /abs/project.json --out-dir storyboard/staging/v001 --gif --update-manifest
-python3 <skill-dir>/scripts/layout.py plate /abs/project.json --shot SH01 --out /abs/storyboard/staging/v001/plate.png
-python3 <skill-dir>/scripts/layout.py shot  /abs/project.json --shot SH01 --out /abs/SH01/layout.png
-python3 <skill-dir>/scripts/layout.py map   /abs/project.json --out /abs/map.png
+python3 <skill-dir>/scripts/layout.py build /abs/project.json --out-dir 05-board/staging/v001 --gif --update-manifest
+python3 <skill-dir>/scripts/layout.py plate /abs/project.json --shot SH01 --out /abs/05-board/staging/v001/plate.png
+python3 <skill-dir>/scripts/layout.py shot  /abs/project.json --shot SH01 --out /abs/05-board/staging/v001/SH01/layout.png
+python3 <skill-dir>/scripts/layout.py map   /abs/project.json --out /abs/05-board/staging/v001/map.png
 python3 <skill-dir>/scripts/layout.py guide /abs/project.json --shot SH01 --out-dir /abs/SH01/guide --masks
 python3 <skill-dir>/scripts/layout.py guide /abs/project.json --shot SH01 --out-dir /abs/SH01/guide --clip SH02
 ```

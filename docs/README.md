@@ -21,6 +21,9 @@ a brief-to-final flow for users new to photography and art, a style library of s
 Qwen-Image-2.1-Turbo, shoot planning, photo and art directions, composition, camera and lighting cues, design and
 text layouts, illustration and game assets, prompt writing and Rewrite, reference-based edits,
 visual review, and saved deliverables.
+The same plugin ships [Studio Video](../plugins/open-imagine/skills/studio-video/SKILL.md), [Studio Voice](../plugins/open-imagine/skills/studio-voice/SKILL.md) and [Studio Music](../plugins/open-imagine/skills/studio-music/SKILL.md).
+Each skill agrees a brief with you before it runs more than one generation, and a video production
+keeps its files in one numbered folder tree that `review.py tree` checks.
 It ships as the `open-imagine` plugin, from the plugin marketplace in this repository.
 
 In Claude Code:

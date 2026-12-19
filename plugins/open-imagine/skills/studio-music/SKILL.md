@@ -10,12 +10,34 @@ Open Imagine server through its public Music API. Discover the backend's capabil
 of assuming a particular checkpoint. Requires a reachable server and tools for HTTP, saving
 audio, and listening.
 
+## Choose the model
+
+The studio opens Music on YuE2 and shows ACE Music v1 Flash beside it. Read
+`GET /api/v1/music/backends/{id}` before you rely on a row below.
+
+| Job | Model | Why |
+|---|---|---|
+| A full song with an editable score, melody-first planning, a cover or a transcription | YuE2 (`yue_2`) | Plans `full`, `melody` or `off`. Cover and Transcribe are always offered. On an M5 Pro a short lyric took about 160 s. |
+| A song of a set length, tempo, key or meter, quick drafts, or a fix after a cut point | ACE Music v1 Flash (`ace_music_v1_flash`) | Takes `duration`, `bpm`, `keyscale` and `timesignature`. Retake redoes the song after a time or a score prefix. On an M5 Pro a 30 s song took about 16 s. |
+
+This skill was first written on YuE2. On ACE these rules differ:
+
+- Planning is `full` or `off`. There is no `melody` planning.
+- Steps default to 16. Style guidance runs from 1 to 20.
+- Style and lyrics share one limit of 4096 characters.
+- Cover and Transcribe appear only when the server has the SheetSage2 folder. Read `modes`.
+- `duration`, `max_duration`, `bpm`, `keyscale`, `timesignature` and `language` are request
+  fields. Read `plan_controls` and `duration_range` before you send them.
+- ACE adds `retake`, a live stream, FLAC download and score tools. Read the
+  [Music API notes](references/studio-music-api.md) and the server's capabilities.
+- ACE timings were measured at loop depth 2 only.
+
 ## Choose the path
 
 | Request | Path |
 |---|---|
 | A song from words and a style | Generate with planning `full` |
-| A melody first, with free accompaniment | Generate with planning `melody` |
+| A melody first, with free accompaniment | Generate with planning `melody` (YuE2) |
 | A song without symbolic planning | Generate with planning `off`; no useful score |
 | An instrumental | Generate with `instrumental: true` and blank lyrics |
 | Sheet music only | Plan: a score, no audio |
@@ -26,9 +48,25 @@ audio, and listening.
 | Compare versions | Same seed where possible, then listen to both |
 
 A supplied score needs `full` or `melody` planning. Cover and Transcribe reject `abc`.
-To cover a melody you already have as ABC, use Generate with `abc` and `melody` planning.
+To cover a melody you already have as ABC on YuE2, use Generate with `abc` and `melody` planning.
 An instrumental render can move vocal melody into the instrumental part, so the returned
 score can differ from the one you sent.
+
+## Agree the brief before a pipeline
+
+One song runs at once. State the assumptions you made in one line beside the result. Anything
+more (a set of songs, a cover with variations, several takes) starts with a brief on one screen, and nothing renders until the producer answers it:
+
+1. What gets made, and where it is used.
+2. The model for each job, and why it fits.
+3. How many generations, and the rough GPU time.
+4. What must stay exact: a melody, a lyric line, a voice.
+5. Up to three questions, one decision each, with concrete choices.
+6. The first step: one short or small take to judge before the rest. Never offer the whole set first.
+
+Save the brief and the producer's exact answer. Plan cheap first: a short or small draft,
+a pick, then the full render. Change one thing per new take, so two takes compare. An answer to
+the brief approves the brief only; later gates still apply.
 
 ## If the user does not know where to start
 
@@ -68,7 +106,8 @@ tested examples. In short:
   alone do not select it in the API.
 - A supplied seed is one integer. Omit it for a random seed. A same-seed pair helps trace a
   comparison; it does not hold every acoustic detail steady.
-- `steps` is 8, 16 or 32. Style guidance is 0 to 5 with 1 as the default. Do not lower either
+- `steps` is 8, 16 or 32. Take the default and the guidance range from the capabilities: YuE2
+  defaults to 32 steps and guidance 0 to 5, ACE to 16 steps and guidance 1 to 20. Do not lower either
   value to hide a failure; say what changed.
 - Several takes use `items` on the public API. They run one after another, not in parallel.
   The page's Variations control sends the same shape. Read the batch shape in the API notes.
@@ -120,7 +159,8 @@ URL. `reference_name` is only a label.
 When the user wants a set of songs rather than one, read the [shuffle guide](references/shuffle.md).
 Write a `prompts.jsonl` list, then run `scripts/shuffle.py --prompts ... --out ... --tracks N`.
 The script submits one generation at a time, saves each result, plays it, and starts the next.
-The track count is the stop. A per-track duration is not a request field.
+The track count is the stop. On ACE, a prompt row can also carry `duration`; on YuE2 the
+script refuses it.
 
 ## Deliver
 
@@ -137,7 +177,7 @@ is not proof of musical quality. Keep failed, truncated and rejected takes visib
 
 ## Words used here
 
-- **Planning**: the `cot` value: `full`, `melody` or `off`.
+- **Planning**: the `cot` value: `full`, `melody` (YuE2 only) or `off`.
 - **Score**: the ABC text returned by the engine.
 - **Cover**: a new performance of a recording or a supplied melody.
 - **Transcribe**: a score read from a recording.
