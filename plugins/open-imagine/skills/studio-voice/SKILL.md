@@ -86,6 +86,8 @@ Submit, save the `id` and `status_url` immediately, then poll at about two secon
 statuses are `succeeded`, `failed` and `cancelled`. Read the `error` when present. An accepted `202`
 only means the request was accepted.
 
+Save every output under `~/open-imagine-productions/<slug>-<YYYY-MM-DD>/`, unless the user names another folder. Never save it inside the Studio checkout or the shell's current folder. Keep each take in its own `vNNN/` folder there.
+
 Save the audio and metadata promptly. Public results stay in server memory for ten minutes;
 private results stay encrypted for one hour. Keep the exact request, seed, model, mode and
 direction with each saved file.

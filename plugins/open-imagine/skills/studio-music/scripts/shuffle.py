@@ -3,7 +3,7 @@
 
 Write a prompts file (JSON array or JSONL), then run:
 
-    python3 scripts/shuffle.py --prompts prompts.jsonl --out sessions/set --tracks 10
+    python3 scripts/shuffle.py --prompts prompts.jsonl --out ~/open-imagine-productions/<slug>-<YYYY-MM-DD> --tracks 10
 
 The script submits one request, saves the WAV, score and metadata, starts playback,
 and submits the next while the last track plays. It stops after --tracks attempts.

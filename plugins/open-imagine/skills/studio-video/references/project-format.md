@@ -4,6 +4,8 @@
 
 Every production uses the same tree, so a person reads it from top to bottom and a studio UI finds every item without a guess. `project.json` is the index. It records every item, version, status and approval, so a UI reads that one file.
 
+Create every project at `~/open-imagine-productions/<slug>-<YYYY-MM-DD>/`, unless the producer names another folder. Never create it inside the Studio checkout or the shell's current folder.
+
 ```text
 <project>/
   project.json   the index
@@ -15,7 +17,7 @@ Every production uses the same tree, so a person reads it from top to bottom and
   04-sound/      <ID>/v001/take.wav (a voice line, a music cue, an effect)
   05-board/      board.jpg, animatic.mp4, staging/v001/, <SHOT>/v001/frame.png
   06-shots/      <SHOT>/v001/clip.mp4
-  07-edit/       edit.json and the edit checks
+  07-edit/       edit.json (clip paths relative to the project root) and the edit checks
   08-exports/    deliverables only
   review/        review packets and reports, rebuilt from the project
   work/          scripts, logs, server discovery dumps and scratch

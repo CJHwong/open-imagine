@@ -276,7 +276,7 @@ def main():
         help="A reading a person checked and found to be no text, such as SH06:2m",
     )
     args = parser.parse_args()
-    root = args.edit.resolve().parent
+    root = edit_root(args.edit)
     edit = json.loads(args.edit.read_text())
     shots = [shot for shot in edit["shots"] if shot.get("clip")]
     findings = [f for shot in shots for f in check_clip(root, shot)] + check_subtitles(edit.get("subtitles", []))
@@ -295,6 +295,15 @@ def main():
         )
     )
     sys.exit(1 if problems else 0)
+
+
+def edit_root(edit_path):
+    """Clip paths are relative to the project root: the folder above 07-edit/ that holds project.json."""
+    folder = edit_path.resolve().parent
+    for candidate in (folder, folder.parent):
+        if (candidate / "project.json").is_file():
+            return candidate
+    return folder
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@ A row:
 ## Run it
 
 ```sh
-python3 scripts/shuffle.py --prompts prompts.jsonl --out sessions/dinner --tracks 10
+python3 scripts/shuffle.py --prompts prompts.jsonl --out ~/open-imagine-productions/dinner-2026-12-19 --tracks 10
 ```
 
 - `--shuffle-seed` fixes the order so the session can be reproduced. The script records it.

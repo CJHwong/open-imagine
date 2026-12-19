@@ -33,7 +33,7 @@ Read [studio-api.md](studio-api.md) for the current request fields and [motion-c
 
 Submit one operation with `kind: "video"` and wait for `succeeded`. Download before retention expires: a public result lasts about ten minutes, and a restart clears it.
 
-Save the clip as a descriptive `.mp4` and write `clip.json` beside it with the exact request, seed, backend and model, operation ID, enhanced prompt, references and what you inspected. Keep base64 out of the file.
+Save the clip as a descriptive `.mp4` in `~/open-imagine-productions/<slug>-<YYYY-MM-DD>/`, unless the user names another folder. One clip needs no stage folders. Write `clip.json` beside it with the exact request, seed, backend and model, operation ID, enhanced prompt, references and what you inspected. Keep base64 out of the file.
 
 ## Inspect the actual clip
 

@@ -5,8 +5,10 @@ conditions that made it. Keep the evidence separate from the judgment.
 
 ## What to save
 
+Save every output under `~/open-imagine-productions/<slug>-<YYYY-MM-DD>/`, unless the user names another folder. Never save it inside the Studio checkout or the shell's current folder.
+
 Save the audio, the returned score, the metadata and the exact request together. Use a folder
-per take. Inside a video production, that folder is `04-sound/<ID>/vNNN/` in the studio-video folder contract. Include:
+per take, `vNNN/`. Inside a video production, that folder is `04-sound/<ID>/vNNN/` in the studio-video folder contract. Include:
 
 - The complete style and lyrics, the seed, the mode, the planning value, `steps` and
   `cfg_scale`.
