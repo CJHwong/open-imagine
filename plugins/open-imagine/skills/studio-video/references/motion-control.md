@@ -81,6 +81,22 @@ Use decoded frames to locate defects, then moving playback to assess continuity 
 
 When the requested result includes visible lip sync, a silent take, generic mouth movement or adding the song after generation does not satisfy it. Discover a route that actually accepts the selected audio and references. API parsing or published support establishes capability, not convincing singing. Keep an untested local adapter or model path labelled unproven until a real run succeeds.
 
+### Lip sync comparison (2026-12-20)
+
+Use H3 Flash with the line as `audio` and `"role": "drive"`. The clip keeps the supplied track as its sound, and the mouth follows it.
+
+Measured on a DGX Spark, CUDA studio path. One 5.6 s English line with a 0.5 s pause, one close single at 576x1024 from a neutral, closed-mouth start frame, seeds 7, 8 and 9 per model. The score is the correlation between the inner-lip opening (Apple Vision landmarks) and the track's loudness per frame, at the best lag within six frames; the control is the same score against the reversed track.
+
+| Model | Score per seed | Control per seed | Mouth open in speech / in pauses |
+|---|---|---|---|
+| H3 Flash | 0.40, 0.33, 0.37 (lag 0 to 1) | 0.03 to 0.05 | 0.055 / 0.038 |
+| MiniMax H3 | 0.41, 0.36, 0.24 (lag 0 to 2) | 0.03 to 0.10 | 0.048 / 0.036 |
+| LTX-2.5 | 0.02, 0.19, 0.20 (lag at the limit on two) | 0.15 to 0.26 | 0.033 / 0.035 |
+
+Every clip kept the track unchanged (envelope correlation 1.0). H3 Flash made the clearest shapes and closed the lips in the pause; MiniMax H3 kept the timing with smaller shapes. LTX-2.5 scored at or below its control: the mouth stayed shut through the first second of speech, and the camera pushed in. The producer judged H3 Flash best by eye as well. A smiling, open-mouth start frame weakened every model's score, so start a spoken shot from a closed mouth.
+
+Not yet measured: H3's drive track on the Mac (MLX), lines longer than six seconds, and singing.
+
 ### The audio route that passed (2026-11-04)
 
 Real runs passed the producer's eye. LTX-2.5 Generate took an `audio` track on a close single at 640×960, 121 frames, seed 7. The first clip used a five-second Mandarin song excerpt. The saved clip carried the supplied audio unchanged (envelope correlation 0.999 against the source), and the mouth articulated at the sung syllables. Three more clips used short Drama-3 lines in Mandarin, Cantonese and Japanese; the mouths differed by language, and the producer judged the set good. Each run took about 19 minutes.
@@ -108,7 +124,7 @@ When the global voice or song plays over the assembled film, keep the clip's own
 
 In the H3 reference-audio test below, the supplied track did not lock timing. That workflow treats the audio as a reference for the generated sound and places it before the clip on its own clock; measured envelope correlations were 0.27 to 0.40 and the mouth stayed open through pauses.
 
-This is the route to use on a CUDA studio. The 2026-11-04 route remains the MLX path.
+This was the CUDA route before the 2026-12-20 comparison, which found H3 Flash's drive track better. The 2026-11-04 route remains the measured MLX path until H3's drive track is measured on the Mac.
 
 Pin the selected recording and each guide's hash, original sample interval, leading handle, picture in-frame and fps. Place the real audio within the handles before generation; keep the selected picture aligned to that same source interval. Record the audio input in the reviewed submission specification and immutable take inputs, alongside the image. Run the actual video gate immediately before every pilot or retake submission. Preserve the original recording when that is the chosen soundtrack.
 

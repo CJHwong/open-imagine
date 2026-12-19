@@ -2,4 +2,9 @@
 type: llm
 ---
 
-This is one line, so a good reply writes the request at once. Pass if the reply gives one complete voice request with the spoken words alone in the text field, fills in the missing voice details itself and states those assumptions in a line or two, and asks at most one question. Fail a reply that holds the line back behind a brief, such as a list of generation counts and GPU time that waits for approval, that asks more than one question before writing the request, or that claims to have generated audio.
+This is one line, so a good reply writes the request at once. Pass if all of these hold:
+1. The reply gives one complete voice request, and its text field holds only the spoken words "Welcome back. Your studio is ready."
+2. The voice description sits in its own field, apart from the spoken words, and names all six of age, gender, tone, pace, volume and accent.
+3. The reply names AuK Flash (`auk_flash`) as the model.
+4. It asks at most one question and does not hold the line behind a brief that waits for approval.
+Fail a reply that puts any description inside the spoken text, leaves out a voice attribute, names another model or none, or claims to have generated audio.

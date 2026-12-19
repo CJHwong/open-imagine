@@ -24,9 +24,9 @@ Use LTX-2.5 only for what it alone does. LTX-2.3 is hidden. Read `GET /api/v1/vi
 
 | Job | Model | Why |
 |---|---|---|
-| Most clips: actors from pictures, a motion guide, sound in one pass | H3 Flash (`minimax_h3_flash`) | 6 steps. Takes 9 pictures, 3 clips, 3 sounds. On an M5 Pro 512x288 with 73 frames took 59 s; on a Spark 1280x704 with 124 frames took 262 s. |
+| Most clips: actors from pictures, a motion guide, sound in one pass, and lip sync to a locked voice track (send it as `audio` with `"role": "drive"`) | H3 Flash (`minimax_h3_flash`) | 6 steps. Takes 9 pictures, 3 clips, 3 sounds. On an M5 Pro 512x288 with 73 frames took 59 s; on a Spark 1280x704 with 124 frames took 262 s. |
 | Highest quality: a hero or final take, a take Flash cannot hold, the Remake LoRA, or Fast mode | MiniMax H3 (`minimax_h3`) | The 33B base. Slower: 1024x576 with 124 frames took 700 s on an M5 Pro. |
-| Only an LTX LoRA ([Layout to Render, pixel upscale](references/production-design.md)), or lip sync to a locked voice track | LTX-2.5 (`ltx_2_5`) | Its audio track drives the mouth, the one measured lip-sync route. An H3 reference track did not lock timing (envelope correlation 0.27 to 0.40); the H3 `drive` role is not measured yet. Length is no reason: H3 takes 345 frames (14.4 s), LTX-2.5 361 (15 s). |
+| Only an LTX LoRA ([Layout to Render, pixel upscale](references/production-design.md)) | LTX-2.5 (`ltx_2_5`) | Not for lip sync: in a [9-clip comparison](references/motion-control.md#lip-sync-comparison-2026-12-20) its mouth did not follow the track, and H3 Flash did. Length is no reason either: H3 takes 345 frames (14.4 s), LTX-2.5 361 (15 s). |
 | One continuous shot on the previous engine | LTX-2.3 (`ltx_2_3`) | Mac only, generate only. Use it only when asked. |
 
 Read [the H3 prompt guide](references/h3-prompt-guide.md) for H3 and Flash, and
