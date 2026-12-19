@@ -27,7 +27,7 @@ Each still is generated from words. The staging map is text. The pixels never sh
 2. Continuations start from pixels. Begin a following shot from the selected take's actual out-frame, or from a crop of the same plate. A new still is a new place.
 3. Keep a scene to five shots or fewer. Every extra shot adds a join that no review sheet can verify.
 4. Avoid multi-minute journeys across many locations. Split them into separate scenes, or tell the story with cutaways and inserts.
-5. Lip sync needs the audio route. Attach the actual audio to one close single and watch the result. On CUDA, LTX-2.5 takes the track as frozen audio latents on the distilled pipeline and needs no dev transformer; the MLX route passed Mandarin, Cantonese and Japanese tests on 2026-11-04 with the dev transformer. A moving mouth is not proof; see [the measured routes](motion-control.md#prove-visible-singing-before-expansion).
+5. Lip sync needs a drive track. Attach the actual audio to one close single as `audio` with `"role": "drive"` on H3 Flash, and watch the result; see [the comparison](motion-control.md#lip-sync-comparison-2026-12-20). The older LTX-2.5 route: on CUDA, LTX-2.5 takes the track as frozen audio latents on the distilled pipeline and needs no dev transformer; the MLX route passed Mandarin, Cantonese and Japanese tests on 2026-11-04 with the dev transformer. A moving mouth is not proof; see [the measured routes](motion-control.md#prove-visible-singing-before-expansion).
 
 ## The server's memory gate
 
