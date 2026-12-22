@@ -35,7 +35,9 @@ def test_buffer_wakes_when_a_chunk_arrives(monkeypatch):
     import threading
     import time
 
-    monkeypatch.setattr(music_stream, "HEARTBEAT_SECONDS", 0.05)
+    # Longer than the join below, so only the chunk can wake the reader in time.
+    # A short heartbeat can win the race on a busy machine.
+    monkeypatch.setattr(music_stream, "HEARTBEAT_SECONDS", 5)
     buffer = MusicStreamBuffer()
     lines = buffer.lines()
     got = []
