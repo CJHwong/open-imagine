@@ -1717,13 +1717,16 @@ with sync_playwright() as playwright:
     # The wipe is a control, not a picture: a user moves it with the keyboard or
     # the pointer, and the print splits where they left it. This is the one time
     # the wipe is new, so it is moved before anything draws the stage again.
+    # It also sweeps from 100 to 50 by itself, and it reads 51 for the last moments: a key
+    # press then lands on 50 and looks like no move at all. So the sweep ends first.
     slider = page.get_by_label("Compare before and after")
+    page.wait_for_function("() => document.querySelector('.compare-range')?.value === '50'", timeout=10000)
     slider.press("ArrowLeft")
     stepped_split = slider.input_value()
     slider.click()
     check(
         "the wipe moves where a user puts it",
-        stepped_split != "50" and slider.is_visible(),
+        stepped_split == "49" and slider.is_visible(),
         f"{stepped_split} after ArrowLeft, {slider.input_value()} after a click",
     )
     compare.click()
