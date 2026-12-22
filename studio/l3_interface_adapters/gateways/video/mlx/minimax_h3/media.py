@@ -414,6 +414,7 @@ def _encode(pictures, rate, sound, sample_rate, width, height, crf):
     with av.open(output, "w", format="mp4", options=MOVIE) as target:
         stream = target.add_stream("libx264", rate=rate, options={"crf": str(crf)})
         stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+        _label_colour(stream.codec_context)
         stream.time_base = stream.codec_context.time_base = Fraction(1, TICKS)
         # No B-frames, so the picture's first frame is shown at time 0, with the sound's first sample.
         stream.codec_context.max_b_frames = 0
@@ -426,6 +427,13 @@ def _encode(pictures, rate, sound, sample_rate, width, height, crf):
         if audio_stream is not None:
             _send_sound(target, audio_stream, sound(), 0)
     return faststart(output.getvalue())
+
+
+def _label_colour(encoder):
+    """Name the colours in the picture stream itself. The RGB frames become YUV with the BT.601
+    matrix, and a browser reads a clip that names none as BT.709, so its colours shift. The
+    numbers are H.264's own: BT.709 primaries and transfer, the BT.601 matrix, limited range."""
+    encoder.color_primaries, encoder.color_trc, encoder.colorspace, encoder.color_range = 1, 1, 6, 1
 
 
 def _sound_stream(target, sample_rate):

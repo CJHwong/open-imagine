@@ -368,6 +368,8 @@ def world(monkeypatch, tmp_path):
         Path(output_path).write_bytes(b"mp4")
 
     exporter = fake_module("diffusers.utils.export_utils", encode_video=encode_video)
+    # The fake exporter writes no real clip to label; test_clip_colour.py labels real ones.
+    monkeypatch.setattr(child, "labelled", lambda data: data)
     layout = fake_module(
         "diffusers.modular_pipelines.minimax_h3.before_denoise",
         _ROPE_FRAME_RESCALE=5.0 / 3.0,
@@ -2952,6 +2954,8 @@ def fake_encode_av(monkeypatch, frames):
             record.encoded.append(None if frame is None else (frame.pts, frame.time_base, frame.colour))
             return ["packet"]
 
+    record.encoder = Stream.codec_context
+
     class Output:
         def __init__(self, target):
             self.target = target
@@ -3017,6 +3021,64 @@ def test_the_extended_pictures_keep_each_source_time_and_follow_its_end_at_24_fp
     ticks = Fraction(1, child.TICKS)
     assert record.encoded == [(0, ticks, 10), (12000, ticks, 20), (16800, ticks, 30), (21800, ticks, 40), None]
     assert record.muxed == ["packet"] * 5
+    encoder = record.encoder
+    assert (encoder.color_primaries, encoder.color_trc, encoder.colorspace, encoder.color_range) == child.COLOURS
+
+
+def test_labelled_sends_the_picture_through_the_header_filter_and_copies_the_sound(monkeypatch):
+    # The filter holds the first picture packet back, as a real one may, and gives it at the flush.
+    picture, sound = SimpleNamespace(index=0), SimpleNamespace(index=1)
+    packets = [
+        SimpleNamespace(name="p0", stream=picture, dts=0),
+        SimpleNamespace(name="s0", stream=sound, dts=0),
+        SimpleNamespace(name="p1", stream=picture, dts=1),
+        SimpleNamespace(name="end", stream=picture, dts=None),
+    ]
+    seen = SimpleNamespace(muxed=[], filter=None)
+
+    class Streams(list):
+        video = (picture,)
+
+    class Clip:
+        streams = Streams([picture, sound])
+
+        def __init__(self, target):
+            self.target = target
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def demux(self):
+            return packets
+
+        def add_stream_from_template(self, stream):
+            return ("copy", stream.index)
+
+        def mux(self, packet):
+            seen.muxed.append((packet.name, packet.stream))
+            self.target.write(packet.name.encode())
+
+    class Header:
+        def __init__(self, description, source, copied):
+            seen.filter = (description, source, copied)
+            self.held = None
+
+        def filter(self, packet):
+            ready, self.held = self.held, packet
+            return [ready] if ready else None
+
+    bitstream = SimpleNamespace(BitStreamFilterContext=Header)
+    monkeypatch.setitem(
+        sys.modules, "av", fake_module("av", open=lambda target, *_, **__: Clip(target), bitstream=bitstream)
+    )
+
+    assert child.labelled(b"clip") == b"s0p0p1"
+    assert seen.muxed == [("s0", ("copy", 1)), ("p0", ("copy", 0)), ("p1", ("copy", 0))]
+    names = "colour_primaries=1:transfer_characteristics=1:matrix_coefficients=6:video_full_range_flag=0"
+    assert seen.filter == (f"h264_metadata={names}", picture, ("copy", 0))
 
 
 def extend_world(world, monkeypatch, count, last=None, added=24):
@@ -3175,12 +3237,13 @@ def test_encode_writes_the_clip_inside_the_folder_the_studio_removes_on_cancel(m
     monkeypatch.setitem(sys.modules, "diffusers.utils", types.ModuleType("diffusers.utils"))
     monkeypatch.setitem(sys.modules, "diffusers.utils.export_utils", exporter)
     monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
+    monkeypatch.setattr(child, "labelled", lambda data: b"labelled " + data)
 
     if failure:
         with pytest.raises(RuntimeError, match="encoder failed"):
             child.encode([np.zeros((2, 2, 3))], None, None)
     else:
-        assert child.encode([np.zeros((2, 2, 3))], None, None) == b"mp4"
+        assert child.encode([np.zeros((2, 2, 3))], None, None) == b"labelled mp4"
 
     assert tmp_path in written[0].parents
     assert list(tmp_path.iterdir()) == []

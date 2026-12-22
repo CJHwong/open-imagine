@@ -331,6 +331,8 @@ def test_a_clip_encodes_without_b_frames_at_its_quality(fake_av, media_tools):
     stream = next(packet.stream for kind, packet in fake_av.log if kind == "mux")
     assert stream.options == {"crf": "21"} and stream.pix_fmt == "yuv420p"
     assert stream.codec_context.max_b_frames == 0
+    encoder = stream.codec_context
+    assert (encoder.color_primaries, encoder.color_trc, encoder.colorspace, encoder.color_range) == (1, 1, 6, 1)
 
 
 def test_a_silent_clip_has_no_sound_stream(fake_av, media_tools):

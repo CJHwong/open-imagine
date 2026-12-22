@@ -1268,6 +1268,12 @@ TICKS = 120000
 land on whole ticks, so a variable-rate source keeps every frame's time exactly."""
 
 
+COLOURS = (1, 1, 6, 1)
+"""What a clip's picture stream says of its colours, in H.264's own numbers: BT.709 primaries and
+transfer, the BT.601 matrix that turned the RGB frames into YUV, and limited range. A browser reads
+a clip that names none as BT.709, so its colours shift."""
+
+
 def extend_pictures(data: bytes, new, width: int, height: int) -> tuple[bytes, int]:
     """The source's frames at their own times from its first frame, each cover-cropped onto the
     canvas, then the `new` frames at 24 fps from the end of the source's last frame, as one
@@ -1282,6 +1288,8 @@ def extend_pictures(data: bytes, new, width: int, height: int) -> tuple[bytes, i
     with av.open(target, "w", format="mp4") as output:
         stream = output.add_stream("libx264", rate=24, options={"crf": "18", "bf": "0"})
         stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+        colours = stream.codec_context
+        colours.color_primaries, colours.color_trc, colours.colorspace, colours.color_range = COLOURS
         stream.codec_context.time_base = Fraction(1, TICKS)
 
         def write(image, ticks: int) -> None:
@@ -2173,7 +2181,37 @@ def encode(frames, audio, rate: int | None) -> bytes:
     with tempfile.TemporaryDirectory(prefix="h3-cuda-", dir=os.environ.get("SPEECH_GEN_SCRATCH")) as scratch:
         target = Path(scratch) / "clip.mp4"
         encode_video(frames, fps=24, output_path=str(target), audio=audio, audio_sample_rate=rate)
-        return target.read_bytes()
+        return labelled(target.read_bytes())
+
+
+def labelled(data: bytes) -> bytes:
+    """The same clip with `COLOURS` in its picture stream. diffusers' `encode_video` takes no colour
+    setting, so this copies every packet and rewrites the stream header alone: nothing is encoded
+    again."""
+    import av
+
+    primaries, transfer, matrix, _ = COLOURS
+    names = f"colour_primaries={primaries}:transfer_characteristics={transfer}:matrix_coefficients={matrix}"
+    target = io.BytesIO()
+    with av.open(io.BytesIO(data)) as source, av.open(target, "w", format="mp4") as output:
+        copies = {stream.index: output.add_stream_from_template(stream) for stream in source.streams}
+        picture = source.streams.video[0]
+        copied = copies[picture.index]
+        header = av.bitstream.BitStreamFilterContext(f"h264_metadata={names}:video_full_range_flag=0", picture, copied)
+        for packet in source.demux():
+            if packet.dts is None:
+                continue
+            if packet.stream.index != picture.index:
+                packet.stream = copies[packet.stream.index]
+                output.mux(packet)
+                continue
+            for ready in header.filter(packet) or ():
+                ready.stream = copied
+                output.mux(ready)
+        for ready in header.filter(None) or ():
+            ready.stream = copied
+            output.mux(ready)
+    return target.getvalue()
 
 
 def score(pipe, job: dict) -> dict:
