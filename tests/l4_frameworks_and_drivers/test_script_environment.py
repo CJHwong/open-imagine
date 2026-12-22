@@ -31,6 +31,12 @@ UNDER_UV_RUN = (
     "`/Users/me/.cache/uv/environments-v2/auk-child-88ee847c02d06459` and will be ignored; use "
     "`--active` to target the active environment instead\n" + UNCHANGED
 )
+# uv 0.13.17 moved the advice of the same warning to a line of its own.
+UNDER_UV_RUN_WITH_HINT = (
+    "warning: `VIRTUAL_ENV=.venv` does not match the script environment path "
+    "`/Users/me/.cache/uv/environments-v2/auk-child-88ee847c02d06459` and will be ignored\n"
+    "  hint: Use `--active` to target the active environment instead\n" + UNCHANGED
+)
 OFFLINE = """Would use script environment at: /home/me/.cache/uv/environments-v2/eng-d020e1625c5f805f
 error: No solution found when resolving dependencies"""
 
@@ -44,7 +50,7 @@ def answer(code, report, seen=None):
     return run
 
 
-@pytest.mark.parametrize("report", [UNCHANGED, CUDA_REINSTALL, UNDER_UV_RUN])
+@pytest.mark.parametrize("report", [UNCHANGED, CUDA_REINSTALL, UNDER_UV_RUN, UNDER_UV_RUN_WITH_HINT])
 def test_an_environment_uv_would_not_change_is_built(report):
     assert is_built(report)
 
@@ -84,9 +90,10 @@ def test_a_missing_uv_is_the_gap(monkeypatch):
     assert environment_gap("/s/child.py") == "uv is not on this machine"
 
 
-def test_uv_s_warning_about_the_studio_s_own_environment_is_not_the_reason(monkeypatch):
+@pytest.mark.parametrize("under_uv_run", [UNDER_UV_RUN, UNDER_UV_RUN_WITH_HINT])
+def test_uv_s_warning_about_the_studio_s_own_environment_is_not_the_reason(monkeypatch, under_uv_run):
     monkeypatch.setattr(script_environment, "uv_path", lambda: "/bin/uv")
-    warned = UNDER_UV_RUN.replace(UNCHANGED, NEW_PATH)
+    warned = under_uv_run.replace(UNCHANGED, NEW_PATH)
 
-    assert environment_gap("/s/child.py", run=answer(0, UNDER_UV_RUN)) is None
+    assert environment_gap("/s/child.py", run=answer(0, under_uv_run)) is None
     assert environment_gap("/s/child.py", run=answer(0, warned)) == "not built"
