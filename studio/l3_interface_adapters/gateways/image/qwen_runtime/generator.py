@@ -6,6 +6,7 @@ here. The model stays resident for the text encoder cache, not for speed.
 """
 
 from collections.abc import Callable
+from typing import Any
 
 from studio.l1_entities.errors import Cancelled
 from studio.l1_entities.image_job import ImageJob, ImageResult
@@ -150,7 +151,7 @@ class Qwen21Generator:
             # Release the old reference before a rebuild allocates another transformer.
             self.release()
         if self._model is None:
-            extra = {"loras": wanted} if wanted else {}
+            extra: dict[str, Any] = {"loras": wanted} if wanted else {}
             if self._model_path is not None:
                 extra["model_path"] = self._model_path
             with self._lora_files.hidden():  # an engine error may name a LoRA file

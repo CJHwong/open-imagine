@@ -39,7 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "shared"))
 
-from h3_image_pe_text import (  # ty: ignore[unresolved-import]
+from h3_image_pe_text import (  # ty: ignore[import-not-found]
     caption_reply,
     edit_messages,
     image_messages,
@@ -96,7 +96,7 @@ def move_by_way_of_memory(module, device: str = "cuda") -> None:
 def indexed_tensor_reader(source: Path, index: dict, stack):
     """Keep shard readers open because a weight and its scales can occupy different shards."""
     # Beside this script, so it imports by name when the child runs.
-    from h3_image_pe_nvfp4_weights import open_shard  # ty: ignore[unresolved-import]
+    from h3_image_pe_nvfp4_weights import open_shard  # ty: ignore[import-not-found]
 
     readers = {}
 
@@ -110,7 +110,7 @@ def indexed_tensor_reader(source: Path, index: dict, stack):
 
 
 def checkpoint_tensor(read, index: dict, name: str):
-    from h3_image_pe_nvfp4_weights import dequantize_nvfp4  # ty: ignore[unresolved-import]
+    from h3_image_pe_nvfp4_weights import dequantize_nvfp4  # ty: ignore[import-not-found]
 
     packed = read(name)
     if f"{name}_scale" not in index:
@@ -120,8 +120,8 @@ def checkpoint_tensor(read, index: dict, name: str):
 
 def load_nvfp4(source: str, config):
     """Load one decoded weight at a time without a dense checkpoint copy on disk."""
-    from accelerate import init_empty_weights  # ty: ignore[unresolved-import]
-    from accelerate.utils import set_module_tensor_to_device  # ty: ignore[unresolved-import]
+    from accelerate import init_empty_weights  # ty: ignore[import-not-found]
+    from accelerate.utils import set_module_tensor_to_device  # ty: ignore[import-not-found]
     from huggingface_hub import snapshot_download
     from transformers import GenerationConfig, Qwen3_5ForConditionalGeneration
 
@@ -163,12 +163,12 @@ def language_linear(module, name: str) -> bool:
 
 
 def to_fp8(weights) -> None:
-    from torchao.quantization import (  # ty: ignore[unresolved-import]
+    from torchao.quantization import (  # ty: ignore[import-not-found]
         Float8DynamicActivationFloat8WeightConfig,
         PerRow,
         quantize_,
     )
-    from torchao.quantization.quantize_.common.kernel_preference import (  # ty: ignore[unresolved-import]
+    from torchao.quantization.quantize_.common.kernel_preference import (  # ty: ignore[import-not-found]
         KernelPreference,
     )
 

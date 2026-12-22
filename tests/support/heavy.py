@@ -22,7 +22,7 @@ can assert the arguments the adapter passed, not only that it returned a value.
 """
 
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
 from types import ModuleType
 from typing import Any
@@ -36,7 +36,7 @@ def _chain(name: str) -> Iterator[str]:
 
 
 @contextmanager
-def heavy_modules(modules: Mapping[str, Mapping[str, Any]]) -> Iterator[None]:
+def heavy_modules(modules: Mapping[str, Mapping[str, Any]]) -> Generator[None]:
     """Install a stub module for each dotted name, and restore all of them after.
 
     Each value holds that module's own attributes. The parent chain is stubbed

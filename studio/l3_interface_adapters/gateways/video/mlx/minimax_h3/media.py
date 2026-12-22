@@ -383,7 +383,7 @@ def mux_audio(source, audio, sample_rate):
 
 def _av():
     # PyAV lives in the worker's environment only; the studio's own environment has none.
-    import av  # ty: ignore[unresolved-import]
+    import av  # ty: ignore[import-not-found]
 
     return av
 

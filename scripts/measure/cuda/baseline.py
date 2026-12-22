@@ -106,10 +106,10 @@ def bias_gemm(m: int, n: int, k: int, label: str) -> None:
 
 def quantized_linears() -> None:
     try:
-        from torchao.prototype.mx_formats import (  # ty: ignore[unresolved-import]
+        from torchao.prototype.mx_formats import (  # ty: ignore[import-not-found]
             NVFP4DynamicActivationNVFP4WeightConfig,
         )
-        from torchao.quantization import (  # ty: ignore[unresolved-import]
+        from torchao.quantization import (  # ty: ignore[import-not-found]
             Float8DynamicActivationFloat8WeightConfig,
             PerRow,
             quantize_,

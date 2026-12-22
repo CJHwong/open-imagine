@@ -15,6 +15,7 @@ import tempfile
 from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.image_job import ImageJob, ImageResult
@@ -173,7 +174,7 @@ class Qwen21Edit:
         if self._model is not None and wanted != self._built_with:
             self.release()
         if self._model is None:
-            extra = {"loras": wanted} if wanted else {}
+            extra: dict[str, Any] = {"loras": wanted} if wanted else {}
             if self._model_path is not None:
                 extra["model_path"] = self._model_path
             with self._lora_files.hidden():  # an engine error may name a LoRA file

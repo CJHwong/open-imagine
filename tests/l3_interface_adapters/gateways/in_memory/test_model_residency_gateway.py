@@ -1,5 +1,6 @@
 import threading
 import time
+from typing import Any
 
 import pytest
 
@@ -706,7 +707,7 @@ def test_a_kept_model_with_no_footprint_is_not_credited_for_others_it_keeps():
 def test_an_owned_model_that_a_failed_release_left_behind_is_credited(policy):
     footprints = {"image": 30.0, "voice": 10.0}
     runtimes = {"image": FailingRelease("image", []), "voice": Runtime("voice", [])}
-    options = {"boundary_gib": 35.0} if policy == "boundary" else {}
+    options: dict[str, Any] = {"boundary_gib": 35.0} if policy == "boundary" else {}
     residency = InMemoryModelResidencyGateway(
         runtimes, policy=policy, footprints=footprints, credits=footprints, **options
     )
