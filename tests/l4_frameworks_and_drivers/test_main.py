@@ -1030,7 +1030,7 @@ def test_a_checkpoint_gets_a_stub_rewriter_on_the_stub_and_hidden_ones_are_not_i
     studio = main.create_studio(checkpoint_settings(tmp_path), stub=True, plugins=install(monkeypatch, entries))
     try:
         assert studio.catalog.get("example_qwen").capabilities().name == "Example Qwen checkpoint"
-        catalog = studio.rewriter._rewriter._rewriter  # ty: ignore[unresolved-attribute] - thread wrapper, gate, catalog
+        catalog = studio.rewriter._rewriter._rewriter  # ty: ignore[missing-attribute] - thread wrapper, gate, catalog
         assert isinstance(catalog._rewriters["example_qwen"], StubPromptRewriterGateway)
     finally:
         studio.shutdown()

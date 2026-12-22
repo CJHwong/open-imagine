@@ -1,6 +1,6 @@
 """JsonApi edge cases for Music plan, FLAC, examples and score tools."""
 
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
@@ -10,7 +10,7 @@ from studio.l3_interface_adapters.api.json_api import JsonApi
 
 
 def fake_api(result):
-    api: Any = cast(Any, JsonApi.__new__(JsonApi))
+    api: Any = JsonApi.__new__(JsonApi)
     api._readable = lambda operation_id, viewer="": {"id": operation_id, "status": "succeeded"}
     api.operation_result = lambda operation_id, viewer="": result
     return api
@@ -39,7 +39,7 @@ def test_music_flac_refuses_missing_wav_and_bad_wav(monkeypatch):
 
 
 def test_music_examples_normalizes_list_and_scalar_filters():
-    api: Any = cast(Any, JsonApi.__new__(JsonApi))
+    api: Any = JsonApi.__new__(JsonApi)
     assert api.music_examples({"language": ["en"]})["count"] > 0
     assert api.music_examples({"language": []})["count"] == 200
     with pytest.raises(InvalidJob, match="Unknown example filter"):
@@ -49,7 +49,7 @@ def test_music_examples_normalizes_list_and_scalar_filters():
 
 
 def test_score_transform_reports_score_errors():
-    api: Any = cast(Any, JsonApi.__new__(JsonApi))
+    api: Any = JsonApi.__new__(JsonApi)
     with pytest.raises(InvalidJob, match="whole number"):
         api.score_transform({"abc": "X:1\nK:C\nC|", "score_octaves": 3})
     with pytest.raises(InvalidJob, match="whole number"):

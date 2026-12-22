@@ -17,7 +17,7 @@ module could not list does not reach the caller either.
 import os
 import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -56,7 +56,7 @@ def hide(text: str, paths: Iterable[tuple[str, str]]) -> str:
 
 
 @contextmanager
-def hidden(paths: Iterable[tuple[str, str]]) -> Iterator[None]:
+def hidden(paths: Iterable[tuple[str, str]]) -> Generator[None]:
     """Reword an error that names one of the paths. Leave any other error as it is.
 
     If the reworded message still quotes a path, the caller gets a message that names only

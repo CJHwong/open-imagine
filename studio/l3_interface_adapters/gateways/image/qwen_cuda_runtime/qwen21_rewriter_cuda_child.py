@@ -51,7 +51,7 @@ import uuid
 from pathlib import Path
 
 try:  # a script run puts its own folder on the path, and the spec sits there
-    import qwen21_rewriter_pack_spec as pack_spec  # ty: ignore[unresolved-import]
+    import qwen21_rewriter_pack_spec as pack_spec  # ty: ignore[import-not-found]
 except ImportError:  # the studio's tests import this as a package module
     from studio.l3_interface_adapters.gateways.image.qwen_cuda_runtime import qwen21_rewriter_pack_spec as pack_spec
 
@@ -126,11 +126,11 @@ def fp8_linear(module, name: str) -> bool:
 
 
 def fp8_config():
-    from torchao.quantization import (  # ty: ignore[unresolved-import]
+    from torchao.quantization import (  # ty: ignore[import-not-found]
         Float8DynamicActivationFloat8WeightConfig,
         PerRow,
     )
-    from torchao.quantization.quantize_.common.kernel_preference import (  # ty: ignore[unresolved-import]
+    from torchao.quantization.quantize_.common.kernel_preference import (  # ty: ignore[import-not-found]
         KernelPreference,
     )
 
@@ -141,7 +141,7 @@ def quantized(weight):
     """torchao's fp8 form of one weight on the device, or the weight itself where torchao
     keeps bf16: it does so for a weight with a side that is not a multiple of 16."""
     import torch
-    from torchao.quantization import quantize_  # ty: ignore[unresolved-import]
+    from torchao.quantization import quantize_  # ty: ignore[import-not-found]
 
     rows, columns = weight.shape
     with torch.device("meta"):
@@ -210,7 +210,7 @@ def file_digest(path: Path) -> str:
 def versions() -> dict:
     """The versions a pack depends on. A pack built by another set is not reused."""
     import torch
-    import torchao  # ty: ignore[unresolved-import]
+    import torchao  # ty: ignore[import-not-found]
     import transformers
 
     return {"torch": torch.__version__, "torchao": torchao.__version__, "transformers": transformers.__version__}
@@ -377,7 +377,7 @@ def build_pack(model: str, directory: Path, expected: dict) -> None:
 def empty_card(model: str):
     """The card's shapes and no weights, with the generation settings its folder names."""
     import torch
-    from accelerate import init_empty_weights  # ty: ignore[unresolved-import]
+    from accelerate import init_empty_weights  # ty: ignore[import-not-found]
     from transformers import AutoConfig, GenerationConfig, Qwen3_5ForConditionalGeneration
 
     snapshot = local_snapshot(model)
@@ -405,7 +405,7 @@ def serve_pack(model: str, directory: Path, manifest: dict):
     """The card from its pack, each tensor read and sent to the device on its own."""
     import torch
     from safetensors import safe_open
-    from torchao.quantization import Float8Tensor  # ty: ignore[unresolved-import]
+    from torchao.quantization import Float8Tensor  # ty: ignore[import-not-found]
 
     if manifest.get("float8_tensor") != float8_signature():
         raise ValueError("the pack was written by a torchao that builds fp8 weights otherwise")

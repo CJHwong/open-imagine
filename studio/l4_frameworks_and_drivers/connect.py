@@ -15,7 +15,7 @@ import secrets
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
@@ -118,7 +118,7 @@ class DumbpipeTransport:
         self._error = ""
 
     @contextlib.contextmanager
-    def _device_directory(self, *, create: bool = False) -> Iterator[int | None]:
+    def _device_directory(self, *, create: bool = False) -> Generator[int | None]:
         if create:
             self._device_dir.mkdir(mode=0o700, exist_ok=True)
         try:
