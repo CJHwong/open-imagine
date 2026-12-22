@@ -11,6 +11,7 @@ from studio.l3_interface_adapters.gateways.preparation import uv_path
 
 READY_PREFIX = "Would use script environment"
 CHANGES = (" + ", " - ")
+ADVICE = ("warning:", "hint:")
 
 
 def environment_gap(script: str, python: str = "", *, run=subprocess.run) -> str | None:
@@ -41,5 +42,6 @@ def is_built(report: str) -> bool:
 
 def _without_warnings(report: str) -> list[str]:
     """uv's report, less its warnings. A studio started by `uv run` has `VIRTUAL_ENV` set, and
-    uv warns on every script sync that it ignores it."""
-    return [line for line in report.strip().splitlines() if not line.startswith("warning:")]
+    uv warns on every script sync that it ignores it. From 0.13.17, uv puts the advice of
+    that warning on an indented `hint:` line of its own."""
+    return [line for line in report.strip().splitlines() if not line.lstrip().startswith(ADVICE)]
