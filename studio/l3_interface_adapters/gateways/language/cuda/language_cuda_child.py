@@ -81,6 +81,23 @@ def local_snapshot(model: str, allow_download: bool = False) -> str:
     raise RuntimeError(f"{model} is not in the hub cache. Prepare the model first.")
 
 
+def move_by_way_of_memory(module, device: str = "cuda") -> None:
+    """Send each weight through ordinary memory before it lands on the device.
+
+    `device_map="cuda"` moves safetensors' memory-mapped tensors straight to the device. On the
+    DGX Spark on 2026-12-23 that took 61.5 s for Qwen3 4B, with the file already in the page
+    cache, against 1.9 s this way and 3.1 s from disk. One group of aliased weights is cloned
+    and moved at a time, so the temporary is one tensor rather than the model.
+    """
+    groups: dict[int, list] = {}
+    for tensor in [*module.parameters(), *module.buffers()]:
+        groups.setdefault(tensor.data.data_ptr(), []).append(tensor)
+    for tensors in groups.values():
+        landed = tensors[0].data.clone().to(device)
+        for tensor in tensors:
+            tensor.data = landed
+
+
 def load(model: str, vision: bool, allow_download: bool = False) -> dict:
     import torch
     from huggingface_hub.utils import disable_progress_bars
@@ -97,9 +114,10 @@ def load(model: str, vision: bool, allow_download: bool = False) -> dict:
     weights = weights_class.from_pretrained(
         source,
         dtype=torch.bfloat16,
-        device_map="cuda",
+        device_map="cpu",
         local_files_only=local_only,
     )
+    move_by_way_of_memory(weights, "cuda")
     weights.eval()
     torch.cuda.synchronize()
     say(f"loaded {model} in {time.time() - started:.1f}s")
