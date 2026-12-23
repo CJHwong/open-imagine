@@ -96,10 +96,18 @@ class Model:
         self.last_token = last if last is not None else (eos if isinstance(eos, int) else 0)
         self.kwargs: dict = {}
         self.evaluated = False
+        self.weights: list = []
+        self.held: list = []
 
     def eval(self):
         self.evaluated = True
         return self
+
+    def parameters(self):
+        return self.weights
+
+    def buffers(self):
+        return self.held
 
     def generate(self, **kwargs):
         self.kwargs = kwargs
@@ -124,6 +132,21 @@ class Streamer:
 
     def end(self):
         self.ended += 1
+
+
+class MappedTensor:
+    """A tensor on the CPU. It counts its clones and refuses to go to the device itself, as the
+    memory-mapped original must."""
+
+    def __init__(self):
+        self.clones = 0
+
+    def clone(self):
+        self.clones += 1
+        return SimpleNamespace(to=lambda device: SimpleNamespace(device=device))
+
+    def data_ptr(self):
+        return id(self)
 
 
 def fake_torch(monkeypatch, available=True, peak=2.0):
@@ -220,6 +243,7 @@ def test_a_reference_that_names_no_snapshot_is_not_a_cache(monkeypatch, tmp_path
 def test_load_uses_the_model_class_the_declaration_names(monkeypatch, tmp_path, vision, capsys):
     fake_torch(monkeypatch)
     processor, model = Processor([1]), Model(cache=Cache())
+    model.weights, model.held = [SimpleNamespace(data=MappedTensor())], [SimpleNamespace(data=MappedTensor())]
     transformers = fake_transformers(monkeypatch, processor, model)
     fake_hub(monkeypatch, tmp_path / "hub")
     local = tmp_path / "weights"
@@ -230,13 +254,27 @@ def test_load_uses_the_model_class_the_declaration_names(monkeypatch, tmp_path, 
     transformers.AutoProcessor.from_pretrained.assert_called_once_with(str(local), local_files_only=True)
     chosen = transformers.AutoModelForImageTextToText if vision else transformers.AutoModelForCausalLM
     chosen.from_pretrained.assert_called_once_with(
-        str(local), dtype="bfloat16", device_map="cuda", local_files_only=True
+        str(local), dtype="bfloat16", device_map="cpu", local_files_only=True
     )
     other = transformers.AutoModelForCausalLM if vision else transformers.AutoModelForImageTextToText
     other.from_pretrained.assert_not_called()
     assert model.evaluated
     assert loaded["tokenizer"] is processor.tokenizer
+    assert [tensor.data.device for tensor in (*model.weights, *model.held)] == ["cuda", "cuda"]
     assert "loaded" in capsys.readouterr().err
+
+
+def test_move_by_way_of_memory_clones_once_and_keeps_shared_storage_shared():
+    shared = MappedTensor()
+    model = Model(cache=Cache())
+    model.weights = [SimpleNamespace(data=shared), SimpleNamespace(data=shared)]
+
+    child.move_by_way_of_memory(model, "cuda")
+
+    first, second = model.weights
+    assert shared.clones == 1
+    assert first.data is second.data
+    assert first.data.device == "cuda"
 
 
 def test_the_prepare_child_may_ask_the_hub(monkeypatch, tmp_path):
@@ -248,7 +286,7 @@ def test_the_prepare_child_may_ask_the_hub(monkeypatch, tmp_path):
     child.load("owner/model", vision=False, allow_download=True)
 
     transformers.AutoModelForCausalLM.from_pretrained.assert_called_once_with(
-        "owner/model", dtype="bfloat16", device_map="cuda", local_files_only=False
+        "owner/model", dtype="bfloat16", device_map="cpu", local_files_only=False
     )
 
 

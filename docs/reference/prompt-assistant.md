@@ -347,6 +347,22 @@ prompt paid a 62.6 to 65.8 s load. Gemma 3 12B is implemented but not measured: 
 repository needs a valid Hugging Face token. [Measured memory and time](measured-memory-and-time.md#prompt-assistant-on-cuda-2026-12-14)
 has the tables and the clip comparison.
 
+The load times above are from before 2026-12-23. Until then the child sent the memory-mapped
+weights straight to the GPU, the slow path on a Spark. It now copies each weight through
+ordinary memory first. Each row is a fresh process, bf16, with greedy answers that match word
+for word between the two loads:
+
+| Model | Page cache | Load before (s) | Load now (s) |
+| --- | --- | ---: | ---: |
+| Qwen3 4B, weights only | warm | 61.5 | 1.9 |
+| Qwen3 4B, weights only | cold | not measured | 3.1 |
+| Gemma 4 E4B, with its processor | warm | 128.9 | 3.3 |
+| Gemma 4 E4B, with its processor | cold | not measured | 5.4 |
+
+The Gemma peak stayed at 14.8 GiB on the device. The Qwen rows ran the two load calls in a
+script, the Gemma rows ran the child's own `load` and `generate`. Gemma 3 12B uses the same
+load and was not run.
+
 ### Quality finding: Qwen3 4B translates dialogue
 
 The request says `She says "Two more minutes!"`. The H3 guide says to keep spoken words verbatim
@@ -599,7 +615,8 @@ and I2VA with the photograph of `docs/images/edit.jpg`.
   22.7 GiB credit is only the weights the repository holds. A Spark measurement belongs in
   `measured-memory-and-time.md` before the budget is called measured.
 - Under the `immediate` memory policy a CUDA image or video run frees the language child, so
-  the next prompt pays a 62 to 66 s reload and reads no cached prefix. The `boundary` policy
+  the next prompt pays a reload and reads no cached prefix. The reload was 62 to 66 s until
+  2026-12-23 and is a few seconds since. The `boundary` policy
   keeps both when they fit.
 - On the Spark the language model fits beside an image model or a video model, not both.
   Image and video co-residency already fails there without the assistant, so the boundary
