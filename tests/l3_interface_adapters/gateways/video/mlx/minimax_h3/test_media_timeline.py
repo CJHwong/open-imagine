@@ -98,6 +98,12 @@ def camera_clip(tmp_path, rate, count, sound):
     return (tmp_path / "source.mp4").read_bytes()
 
 
+def test_a_clip_names_its_colours_in_the_picture_stream(av):
+    with av.open(io.BytesIO(media.encode_mp4(picture(), FPS, bursts(), RATE))) as container:
+        encoder = container.streams.video[0].codec_context
+        assert (encoder.color_primaries, encoder.color_trc, encoder.colorspace, encoder.color_range) == (1, 1, 6, 1)
+
+
 def test_a_clip_keeps_every_sample_at_its_own_time(av):
     clip = media.encode_mp4(picture(), FPS, bursts(), RATE)
 
