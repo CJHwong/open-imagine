@@ -26,7 +26,7 @@ uv run studio
 ```
 
 Open **http://127.0.0.1:8765**. Press **Generate**. A model whose files are not on disk downloads first, with its progress and a Cancel in place of the run button, and the run starts when it is ready. `uv run studio --prepare` downloads every configured model ahead of time instead, plus the configured language model and the pinned prompt guide. The default Image model downloads about 32.5 GB;
-Video needs [ffmpeg and the model terms](docs/how-to/set-up-models.md#video-ltx-25). On a Mac, H3 Flash, the default Video model, does not download by itself: [install its packs](docs/how-to/set-up-models.md#default-video-minimax-h3-flash-and-h3) first, or pick LTX-2.5. Use `uv run studio --stub` to explore without models. On an NVIDIA machine, see [Run on an NVIDIA machine](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
+Video needs [ffmpeg and the model terms](docs/how-to/set-up-models.md#video-ltx-25). On a Mac, H3 Flash, the default Video model, [downloads about 50 GB](docs/how-to/set-up-models.md#default-video-minimax-h3-flash-and-h3) and converts it on its first run. Use `uv run studio --stub` to explore without models. On an NVIDIA machine, see [Run on an NVIDIA machine](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
 
 LTX-2.5 on CUDA supports Generate with text, keyframes, an audio track, and optional generated sound.
 A track drives the mouth. With sound enabled, the clip encodes the track as AAC.

@@ -97,21 +97,19 @@ LTX-2.3 requires its own pack and is optional.
 
 ## Default Video: MiniMax H3 Flash, and H3
 
-H3 ships with Studio. Follow its [pinned engine and weight setup](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-engine).
-It clones the engine at its pinned commit and downloads the pre-quantized MLX pack
-[`pipenetwork/MiniMax-H3-MLX-8bit`](https://huggingface.co/pipenetwork/MiniMax-H3-MLX-8bit/tree/e55f97c8ebf340066de8d6b4554a2a6767fe54e9)
-at revision `e55f97c8ebf340066de8d6b4554a2a6767fe54e9` into `h3-dit-q8`. The pack is 35.3 GB
-and needs no local quantization. The shipped `studio.toml` lists `minimax_h3` beside Flash;
-until these weights are on disk, a run answers with the setup gap.
+H3 ships with Studio. The first clip on the page, or `uv run studio --prepare`, installs it: the
+pinned engine source, the weights and the worker's environment. H3 Flash downloads about 50 GB and
+needs about 72 GB free while it converts its weights. Base H3 downloads about 70 GB, and 34 GB of
+that is shared with Flash. The model terms exclude the EU, the UK, the Republic of Korea and the
+USA. The [H3 guide](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-engine)
+lists the sources, the revisions and the same steps by hand.
 Keep `uv` on the server's PATH, including for its child processes, as the Drama-3 section says.
 The worker's PEP 723 header pins the engine's packages, so `uv` builds and caches that environment.
 The engine itself stays a source checkout. No model plugin installation is needed.
 If you previously installed `open-imagine-minimax-h3`, remove that distribution from
 Studio's environment and remove its old `--with` option to avoid a duplicate model ID.
 
-H3 Flash is a second model on the same engine, and Video opens on it. It needs the base H3
-setup and one more transformer pack. Follow [Install the Flash pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-pack).
-`studio.toml` already offers `minimax_h3_flash`, so the pack is all it needs. Flash needs a second pack for
+H3 Flash is a second model on the same engine, and Video opens on it. Flash needs a second pack, installed by hand, for
 pictures, reference clips, listed sounds and Edit. See [Install the Flash picture pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-picture-pack).
 
 ## Voice: Drama-3

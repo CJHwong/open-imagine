@@ -66,6 +66,7 @@ class FileModelReadinessGateway(ModelReadinessGateway):
             size = self._size(asset)
             if size is None:
                 missing.append(asset.label)
+                present += _unfinished_bytes(asset)
                 continue
             present += size
             difference = out_of_date(asset)
@@ -188,6 +189,13 @@ def model_bundles(providers, config, offered) -> dict[str, tuple[ModelAsset, ...
         engines = provider.environments(config) if provider.environments is not None else ()
         bundles[provider.backend_id] = (*declared, *built, *engines)
     return bundles
+
+
+def _unfinished_bytes(asset: ModelAsset) -> int:
+    """What a download into a folder of its own has written so far, so its progress shows."""
+    if asset.source != "directory" or asset.kind == "pack":
+        return 0
+    return _bytes_under(Path(asset.location).expanduser())
 
 
 def hub_cache() -> Path:

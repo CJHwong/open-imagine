@@ -8,26 +8,27 @@ from pathlib import Path
 
 from .runtime import DEFAULT_MODELS, REFERENCE_PACK
 
-SOURCES = (
+BASE_SOURCE = (
+    "pipenetwork/MiniMax-H3-MLX-8bit",
+    "e55f97c8ebf340066de8d6b4554a2a6767fe54e9",
+    "h3-dit-q8",
     (
-        "pipenetwork/MiniMax-H3-MLX-8bit",
-        "e55f97c8ebf340066de8d6b4554a2a6767fe54e9",
-        "h3-dit-q8",
-        (
-            "model-00001-of-00007.safetensors",
-            "model-00002-of-00007.safetensors",
-            "model-00003-of-00007.safetensors",
-            "model-00004-of-00007.safetensors",
-            "model-00005-of-00007.safetensors",
-            "model-00006-of-00007.safetensors",
-            "model-00007-of-00007.safetensors",
-            "model.safetensors.index.json",
-            "config.json",
-            "quant_config.json",
-            "LICENSE",
-            "README.md",
-        ),
+        "model-00001-of-00007.safetensors",
+        "model-00002-of-00007.safetensors",
+        "model-00003-of-00007.safetensors",
+        "model-00004-of-00007.safetensors",
+        "model-00005-of-00007.safetensors",
+        "model-00006-of-00007.safetensors",
+        "model-00007-of-00007.safetensors",
+        "model.safetensors.index.json",
+        "config.json",
+        "quant_config.json",
+        "LICENSE",
+        "README.md",
     ),
+)
+# The text encoder, the VAEs and the tokenizer, which H3 and H3 Flash both read.
+SHARED_SOURCES = (
     (
         "ddalcu/MiniMax-H3-FL2VA-MLX-Serve-8bit",
         "64314cde0ac6d90f132bc94ae58e0c82f77396c6",
@@ -53,6 +54,7 @@ SOURCES = (
         ("FL2VA/text_encoder/config.json", "FL2VA/model_index.json", "LICENSE"),
     ),
 )
+SOURCES = (BASE_SOURCE, *SHARED_SOURCES)
 
 # The Ref2VA pack, 21 GB, fetched only with `--reference`: a clip or a sound as a reference and an
 # edit need it, and nothing else does. MiniMax H3 Community License, as the rest of the weights.
