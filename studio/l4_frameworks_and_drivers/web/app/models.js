@@ -10,7 +10,7 @@ const sound = item => item.kind === 'voice' || item.kind === 'song';
 const none = used => !used.length;
 
 export const ACTIONS = [
-  {id: 'picture', kind: 'picture', modes: ['generate'], label: 'Picture', icon: 'image', fits: none, hint: 'A fox asleep in a red phone box, snow outside'},
+  {id: 'picture', kind: 'picture', modes: ['generate'], label: 'Picture', icon: 'image', fits: none, hint: 'A cat asleep on a scooter, rain outside'},
   {id: 'clip', kind: 'clip', modes: ['generate'], label: 'Clip', icon: 'video', fits: none, hint: 'A paper boat races down a rain gutter, camera low and close'},
   {id: 'voice', kind: 'voice', modes: ['design', 'generate'], label: 'Voice', icon: 'voice', fits: none, hint: 'Write the words to say'},
   {id: 'song', kind: 'song', modes: ['generate'], label: 'Song', icon: 'music', fits: none, hint: 'Slow piano and brushed drums, late at night', lyrics: true},
