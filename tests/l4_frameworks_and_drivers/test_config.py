@@ -35,7 +35,7 @@ def test_the_shipping_config_loads_the_image_weights_at_full_precision():
     constraint."""
     config = load_config(Path(__file__).parents[2] / "studio.toml")
 
-    for backend_id in ("qwen_image_2_1", "viggle_turbo", "flux_2_klein"):
+    for backend_id in ("qwen_image_2_1", "flux_2_klein"):
         assert config.backend(backend_id)["quantize"] is None, backend_id
 
 
@@ -363,11 +363,11 @@ def test_the_default_backend_joins_a_list_that_does_not_name_it(tmp_path):
     config = load_config(
         write(
             tmp_path,
-            'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1"]\nvisible_video_backends = ["ltx_2_3"]\n',
+            'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1"]\nvisible_video_backends = ["minimax_h3"]\n',
         )
     )
 
-    assert config.visible_video_backends == ("ltx_2_5", "ltx_2_3")
+    assert config.visible_video_backends == ("ltx_2_5", "minimax_h3")
 
 
 def test_a_repeated_backend_is_named_once(tmp_path):
@@ -605,3 +605,21 @@ def test_a_studio_port_near_the_top_wraps_its_phone_listener_below_it(tmp_path):
     config = load_config(write(tmp_path, SETTINGS))
 
     assert phone_listener_port(config, 65530) == 65520
+
+
+@pytest.mark.parametrize(
+    ("section", "message"),
+    [
+        ("[viggle_turbo]\nquantize = 0\n", r"\[viggle_turbo\]; Open Imagine no longer includes Viggle Turbo"),
+        (
+            '[mlx_video]\nmodel_ltx23 = "a/b"\n',
+            r"model_ltx23 under \[mlx_video\]; Open Imagine no longer includes LTX-2.3",
+        ),
+    ],
+)
+def test_a_setting_of_a_removed_model_says_what_to_do(tmp_path, section, message):
+    from studio.l3_interface_adapters.gateways.model_catalog.registry import builtin_section_keys
+
+    config = load_config(write(tmp_path, 'default_backend = "qwen_image_2_1"\n' + section))
+    with pytest.raises(ConfigError, match=message):
+        config.refuse_unknown_keys(builtin_section_keys(), plugin_sections=())

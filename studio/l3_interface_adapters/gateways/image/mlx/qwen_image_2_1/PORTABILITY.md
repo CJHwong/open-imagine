@@ -89,9 +89,9 @@ comment beside them for the numbers and the machine.
 The pin is the `v.0.21.0` release. Two things about that release are worth knowing
 before a port is built on it:
 
-- The edit variant's `generate_image` takes no `scheduler` argument, so the viggle
-  schedule reaches it through `gateways/image/viggle_turbo_schedule.py`. That module is a patch
-  with a test that fails the day upstream adds the argument.
+- The edit variant's `generate_image` takes no `scheduler` argument, so a custom
+  schedule reaches it through `edit_schedule` in `gateways/image/shared/qwen_schedules.py`, a patch
+  that lasts for one call.
 - The edit call takes `image_paths`, not images, so the references go to disk for
   the length of a run. `edit.py` records why.
 

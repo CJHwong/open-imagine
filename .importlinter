@@ -71,13 +71,11 @@ modules =
     studio.l3_interface_adapters.gateways.image.mlx.krea_2
     studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image
     studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image
-    studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo
     studio.l3_interface_adapters.gateways.image.qwen_checkpoint
     studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5
     studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5
     studio.l3_interface_adapters.gateways.video.mlx.minimax_h3
     studio.l3_interface_adapters.gateways.video.cuda.minimax_h3
-    studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3
     studio.l3_interface_adapters.gateways.video.ltx_checkpoint
     studio.l3_interface_adapters.gateways.voice.mlx.auk_base
     studio.l3_interface_adapters.gateways.voice.mlx.auk_flash
@@ -177,13 +175,11 @@ forbidden_modules =
     studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1
     studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo
     studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo
-    studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo
     studio.l3_interface_adapters.gateways.image.mlx.flux_2_klein
     studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein
     studio.l3_interface_adapters.gateways.image.mlx.krea_2
     studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image
     studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image
-    studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3
     studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5
     studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5
     studio.l3_interface_adapters.gateways.video.cuda.minimax_h3

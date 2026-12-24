@@ -66,13 +66,12 @@ def test_the_h3_image_rewriter_environment_follows_its_setting(engine):
 def test_an_installed_ltx_engine_leaves_only_the_enhancer():
     installed = Config({"mlx_video": {"cli_path": "/opt/ltx/bin/ltx-2-mlx"}})
 
-    for backend_id in ("ltx_2_3", "ltx_2_5"):
-        provider = by_id(backend_id, "mlx")
-        assert [Path(a.location).name for a in declared(provider, installed)] == ["mlx_prompt_enhancement_child.py"]
-        assert [Path(a.location).name for a in declared(provider, Config())] == [
-            "ltx_engine.py",
-            "mlx_prompt_enhancement_child.py",
-        ]
+    provider = by_id("ltx_2_5", "mlx")
+    assert [Path(a.location).name for a in declared(provider, installed)] == ["mlx_prompt_enhancement_child.py"]
+    assert [Path(a.location).name for a in declared(provider, Config())] == [
+        "ltx_engine.py",
+        "mlx_prompt_enhancement_child.py",
+    ]
 
 
 def test_a_configured_child_script_or_python_changes_what_drama_and_auk_declare():

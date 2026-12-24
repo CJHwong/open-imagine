@@ -20,7 +20,6 @@ from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.construction
 from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.construction import (
     PROVIDER as qwen21_turbo_provider,
 )
-from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.construction import PROVIDER as viggle_turbo_provider
 from studio.l3_interface_adapters.gateways.language.cuda.gemma_3_12b import (
     PROVIDER as gemma3_cuda_language_provider,
 )
@@ -58,7 +57,6 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.construction im
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.construction import (
     PROVIDER as minimax_h3_cuda_provider,
 )
-from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.construction import PROVIDER as ltx23_provider
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.construction import PROVIDER as ltx25_provider
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction import (
     FLASH_PROVIDER as minimax_h3_flash_provider,
@@ -79,7 +77,6 @@ BUILTIN_PROVIDERS = (
     qwen21_provider,
     qwen21_turbo_cuda_provider,
     qwen21_turbo_provider,
-    viggle_turbo_provider,
     flux2_provider,
     flux3_provider,
     krea2_provider,
@@ -87,7 +84,6 @@ BUILTIN_PROVIDERS = (
     minimax_h3_image_cuda_provider,
     ltx25_provider,
     ltx25_cuda_provider,
-    ltx23_provider,
     minimax_h3_provider,
     minimax_h3_flash_provider,
     minimax_h3_cuda_provider,

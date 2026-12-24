@@ -78,8 +78,6 @@ pointers on a client without Xet support, and a run then fails on the first file
 Keep `transformer-dev.safetensors` in the pack. The audio track route uses CFG guidance and fails
 with `Dev transformer not found` when only the distilled transformer is present. A text-only clip
 still runs without it.
-LTX-2.3 keeps a repository id, so its pack downloads on first use.
-The prepare takes only the files the pinned engine opens, 58.0 GB of the repository's 87.5 GB.
 
 To use Video Edit effects, accept each adapter’s terms and either place its file in `[mlx_video].lora_dir`
 or enable `[mlx_video].fetch_loras`. The default leaves adapter downloads disabled and reports the missing path.
@@ -93,7 +91,6 @@ uv run --with huggingface-hub hf download Lightricks/LTX-2.5-22b-IC-LoRA-Layout-
 
 The LTX-2.5 pack must include `spatial_upscaler_x2_v1_0.safetensors` and its `_config.json`.
 Studio checks both before this adapter runs; the pinned engine otherwise silently leaves the upscaler untrained.
-LTX-2.3 requires its own pack and is optional.
 
 ## Default Video: MiniMax H3 Flash, and H3
 
@@ -197,18 +194,9 @@ uv run --with huggingface-hub hf download Qwen/Qwen2.5-Omni-3B \
   --revision f75b40e3da2003cdd6e1829b1f420ca70797c34e
 ```
 
-## Optional Image: Qwen and Viggle Turbo
+## Optional Image: Qwen-Image-2.1
 
 Use `uv run studio --backend qwen_image_2_1` to open on full Qwen-Image-2.1. Its approximately 33 GB weights download when you prepare it into the default Hugging Face cache (`HF_HOME` changes the cache root).
-Viggle Turbo shares that base and needs its separate adapter. Download the file to `[viggle_turbo].lora_path`:
-
-```sh
-uv run hf download Viggle/Qwen-Image-2.1-viggle-turbo \
-  Qwen-Image-2.1-viggle-turbo-v0.3-6step-lora-r256.safetensors \
-  --local-dir ~/Library/Caches/models/viggle-turbo
-```
-
-Then launch with `uv run studio --backend viggle_turbo`.
 
 ## Optional Image: FLUX.2
 

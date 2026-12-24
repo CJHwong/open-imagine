@@ -25,11 +25,10 @@ for shot framing, visible action, characters, camera movement, lighting and audi
 make camera movement relative to the subject explicit, and put spoken dialogue in quotation marks.
 For one take use a flowing present-tense description; match the amount of action to the requested length.
 The guide's multi-shot section is explicitly about LTX-2.5. Use a continuous shot for uninterrupted camera
-movement or dialogue in one framing; do not assume 2.5-specific behavior transfers to 2.3.
+movement or dialogue in one framing.
 
 | Reference | Scope and use |
 |---|---|
-| [LTX-2.3 model card](https://huggingface.co/Lightricks/LTX-2.3) | Version-specific upstream assets and examples. |
 | [LTX-2.5 model card](https://huggingface.co/Lightricks/LTX-2.5) | Version-specific upstream assets and examples. |
 | [Text-to-Video](https://docs.ltx.io/open-source-model/usage-guides/text-to-video) | LTX-2.5 workflow and prompting examples. |
 | [Image-to-Video](https://docs.ltx.io/open-source-model/usage-guides/image-to-video) | LTX-2.5 motion from an opening image; upstream first/last-frame controls are not automatically Studio controls. |

@@ -41,6 +41,13 @@ MOVED_KEYS = {("connect", "settings_path"): "it moved to the top level: put it a
 """Keys an older release read in another place. An upgraded file that still carries one
 gets the new place in its error, not only the refusal."""
 
+REMOVED_MODELS = {
+    "viggle_turbo": "Open Imagine no longer includes Viggle Turbo, so remove this table",
+    "ltx_2_3": "Open Imagine no longer includes LTX-2.3, so remove this table",
+    "model_ltx23": "Open Imagine no longer includes LTX-2.3, so remove this line",
+}
+"""Tables and keys of models an older release had. An upgraded file that still names one says what to do."""
+
 
 @dataclass(frozen=True)
 class Config:
@@ -101,6 +108,8 @@ class Config:
                 or (table == self.default_backend and table not in known)
             ):
                 continue
+            if table in REMOVED_MODELS:
+                raise ConfigError(f"studio.toml has [{table}]; {REMOVED_MODELS[table]}")
             if table not in known:
                 raise ConfigError(
                     f"studio.toml has [{table}], a table that no installed model reads. "
@@ -108,7 +117,9 @@ class Config:
                 )
             for key in settings:
                 if key not in known[table]:
-                    raise ConfigError(f"studio.toml has an unknown key {key} under [{table}]")
+                    removed = REMOVED_MODELS.get(key)
+                    suffix = f"; {removed}" if removed else ""
+                    raise ConfigError(f"studio.toml has an unknown key {key} under [{table}]{suffix}")
 
     def required(self, backend_id: str, key: str):
         settings = self.backend(backend_id)

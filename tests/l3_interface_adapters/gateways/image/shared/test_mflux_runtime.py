@@ -95,17 +95,18 @@ def test_the_mlx_reuse_pool_is_handed_back():
     clear_cache.assert_called_once_with()
 
 
-def test_a_lora_is_passed_unmerged_and_a_backend_without_one_passes_nothing():
+def test_picked_loras_are_passed_unmerged_and_a_run_without_one_passes_nothing():
     """`bake_lora=False` is not a preference: mflux merges an adapter into the base
-    weights by default, and the card for the one this server loads says merging into
-    bf16 drops about 30 percent of the update."""
-    assert lora_kwargs(None) == {}
-    assert lora_kwargs("/adapters/turbo.safetensors") == {
-        "lora_paths": ["/adapters/turbo.safetensors"],
-        "lora_scales": [1.0],
+    weights by default, and an adapter's own model card says merging into bf16 drops
+    about 30 percent of the update."""
+    picked = (("/loras/a.safetensors", 0.7), ("/loras/b.safetensors", 1.2))
+
+    assert lora_kwargs() == {}
+    assert lora_kwargs(picked) == {
+        "lora_paths": ["/loras/a.safetensors", "/loras/b.safetensors"],
+        "lora_scales": [0.7, 1.2],
         "bake_lora": False,
     }
-    assert lora_kwargs("/adapters/turbo.safetensors", 0.5)["lora_scales"] == [0.5]
 
 
 def test_official_turbo_uses_a_copy_of_the_model_config_without_dynamic_shift():
@@ -172,17 +173,6 @@ def test_active_memory_is_bounded_and_restores_the_previous_limit(recommended, f
         ("synchronize",),
         ("wired", previous),
     ]
-
-
-def test_picked_loras_follow_the_backend_s_own_adapter():
-    picked = (("/loras/a.safetensors", 0.7), ("/loras/b.safetensors", 1.2))
-
-    assert lora_kwargs("/adapters/turbo.safetensors", loras=picked) == {
-        "lora_paths": ["/adapters/turbo.safetensors", "/loras/a.safetensors", "/loras/b.safetensors"],
-        "lora_scales": [1.0, 0.7, 1.2],
-        "bake_lora": False,
-    }
-    assert lora_kwargs(None, loras=picked)["lora_paths"] == ["/loras/a.safetensors", "/loras/b.safetensors"]
 
 
 def test_the_base_download_is_what_mflux_itself_fetches_for_qwen_image_2_1():

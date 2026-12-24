@@ -81,18 +81,17 @@ def test_a_table_from_before_the_model_ids_changed_is_refused(tmp_path, table):
 
 
 # The model menus list each family together, its full model first. The image workspace keeps
-# the Qwen models side by side, viggle included, because viggle is a Qwen distill.
+# the Qwen models side by side.
 MENU_ORDER = {
     "image": (
         "qwen_image_2_1",
         "qwen_image_2_1_turbo",
-        "viggle_turbo",
         "flux_2_klein",
         "flux_3_klein",
         "krea_2",
         "minimax_h3_image",
     ),
-    "video": ("ltx_2_5", "ltx_2_3", "minimax_h3", "minimax_h3_flash"),
+    "video": ("ltx_2_5", "minimax_h3", "minimax_h3_flash"),
     "voice": ("auk_base", "auk_flash", "drama_3"),
     "music": ("yue_2", "ace_music_v1_flash"),
 }

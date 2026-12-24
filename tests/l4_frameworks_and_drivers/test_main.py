@@ -103,21 +103,6 @@ def test_a_missing_setting_is_named(tmp_path: Path):
         build_image_backends(config)
 
 
-def test_the_viggle_backend_offers_the_same_prompt_rewriters(tmp_path: Path):
-    """The rewriters are models of their own and do not read the image engine, so a
-    backend that draws the same model family offers them too. Leaving it out hid the
-    toggle on a page that had every other control."""
-    settings_text = (
-        'default_backend = "viggle_turbo"\n'
-        'visible_backends = ["qwen_image_2_1", "viggle_turbo"]\n'
-        "[qwen_image_2_1]\nquantize = 0\n"
-        '[viggle_turbo]\nquantize = 0\nlora_path = "turbo.safetensors"\n'
-        'rewrite_generate_model = "Qwen/PE-T2I"\nrewrite_edit_model = "Qwen/PE-I2I"\n'
-    )
-    built = build_rewriters(settings(tmp_path, settings_text))
-    assert built["viggle_turbo"].modes() == ("generate", "edit")
-
-
 def test_a_converted_rewriter_directory_replaces_the_repo_id(tmp_path: Path):
     """A converted checkpoint on disk is used as it stands, and the repo id stays in
     the map only for a machine that does not hold one."""
@@ -248,27 +233,6 @@ def test_an_unknown_backend_is_named(tmp_path: Path):
         build_image_backends(config)
 
 
-def test_the_viggle_backend_is_built_from_its_own_settings(tmp_path: Path):
-    """The models are built here rather than in the backend package, because one
-    backend package may not import another and Viggle drives qwen21's two models.
-    Building one loads nothing."""
-    config = settings(
-        tmp_path,
-        'default_backend = "viggle_turbo"\n[viggle_turbo]\nquantize = 0\nlora_path = "turbo.safetensors"\n',
-    )
-    backends = build_image_backends(config)
-    assert list(backends) == ["viggle_turbo"]
-    assert backends["viggle_turbo"]._edit._scheduler == "viggle_turbo"
-
-
-def test_the_viggle_backend_cannot_be_built_without_its_adapter_path(tmp_path: Path):
-    """The path is required the way every other backend's settings are, so a file
-    that names the backend and not its adapter says so."""
-    config = settings(tmp_path, 'default_backend = "viggle_turbo"\n[viggle_turbo]\nquantize = 0\n')
-    with pytest.raises(ConfigError, match=r"lora_path under \[viggle_turbo\]"):
-        build_image_backends(config)
-
-
 def test_official_turbo_backend_is_built_from_its_local_weight_directory(tmp_path: Path):
     config = settings(
         tmp_path,
@@ -351,28 +315,6 @@ def test_shutdown_without_a_rewriter_skips_unused_model_adapters(served):
     studio, _, backend, _ = served
     replace(studio, rewriter=None).shutdown()
     assert backend.events == []
-
-
-def test_the_two_mlx_packs_are_separate_video_backends(tmp_path: Path):
-    config = settings(
-        tmp_path,
-        'default_backend = "qwen_image_2_1"\n'
-        'default_video_backend = "ltx_2_5"\n'
-        'visible_video_backends = ["ltx_2_5", "ltx_2_3"]\n'
-        "[qwen_image_2_1]\nquantize = 0\n"
-        '[mlx_video]\ncli_path = "/tmp/ltx-2-mlx"\n'
-        'model_ltx25 = "pack-25"\nmodel_ltx23 = "pack-23"\n',
-    )
-
-    video = build_video_backends(config)
-
-    assert list(video) == ["ltx_2_5", "ltx_2_3"]
-    assert video["ltx_2_5"].capabilities().name == "LTX-2.5"
-    assert video["ltx_2_3"].capabilities().name == "LTX-2.3"
-    assert video["ltx_2_5"]._runner._enhances is True
-    assert video["ltx_2_3"]._runner._enhances is True
-    assert video["ltx_2_5"]._runner._keyframe_two_stage is False
-    assert video["ltx_2_3"]._runner._keyframe_two_stage is True
 
 
 def test_a_pack_without_its_model_setting_fails_when_it_runs(tmp_path: Path):
@@ -689,11 +631,10 @@ def test_each_model_has_its_own_gateway_class_under_its_media_family():
 LORA_TABLE = '[[{id}.loras]]\nid = "example_warm"\nlabel = "Warm"\npath = "warm.safetensors"\n{modes}'
 
 
-@pytest.mark.parametrize("backend_id", ["qwen_image_2_1", "qwen_image_2_1_turbo", "viggle_turbo"])
+@pytest.mark.parametrize("backend_id", ["qwen_image_2_1", "qwen_image_2_1_turbo"])
 def test_a_qwen_backend_offers_the_loras_of_its_section(tmp_path: Path, backend_id):
-    text = (
-        f'default_backend = "{backend_id}"\n[{backend_id}]\nmodel_dir = "turbo"\nlora_path = "speed.safetensors"\n'
-        + LORA_TABLE.format(id=backend_id, modes='modes = ["edit"]\n')
+    text = f'default_backend = "{backend_id}"\n[{backend_id}]\nmodel_dir = "turbo"\n' + LORA_TABLE.format(
+        id=backend_id, modes='modes = ["edit"]\n'
     )
     backend = build_image_backends(settings(tmp_path, text))[backend_id]
 
@@ -768,7 +709,7 @@ def test_minimax_h3_image_names_a_missing_model_dir(tmp_path: Path):
         build_image_backends(settings(tmp_path, text))
 
 
-@pytest.mark.parametrize("backend_id", ["ltx_2_5", "ltx_2_3"])
+@pytest.mark.parametrize("backend_id", ["ltx_2_5"])
 def test_a_video_backend_offers_the_loras_of_its_own_section(tmp_path: Path, backend_id):
     text = (
         f'default_backend = "qwen_image_2_1"\ndefault_video_backend = "{backend_id}"\n[qwen_image_2_1]\n'
@@ -1078,7 +1019,7 @@ def test_an_engine_error_names_the_checkpoint_and_its_lora_by_id_and_never_by_pa
         "example_qwen"
     ]
 
-    def engine(quantize, hook, lora_path=None, model_path=None, loras: tuple = ()):
+    def engine(quantize, hook, model_path=None, loras: tuple = ()):
         raise StudioError(f"cannot open {model_path} | lora {loras[0][0]}")
 
     backend._generator._build = engine

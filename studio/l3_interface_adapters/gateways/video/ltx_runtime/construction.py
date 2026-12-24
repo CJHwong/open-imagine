@@ -13,7 +13,6 @@ MLX_VIDEO_KEYS = frozenset(
         "lora_dir",
         "fetch_loras",
         "model_ltx25",
-        "model_ltx23",
         # Refused by validate_lora_section, whose message names the table a LoRA belongs in.
         "loras",
     }
@@ -30,7 +29,6 @@ def _mlx_video_runner(
     keyframe_two_stage: bool,
     enhanced_prompt=None,
     loras=None,
-    hub_files: tuple[str, ...] = (),
     pack: PackSource | None = None,
 ) -> MlxVideoRunner:
     settings = config.backend("mlx_video")
@@ -43,7 +41,6 @@ def _mlx_video_runner(
         enhanced_prompt=enhanced_prompt,
         execute_process=execute_process,
         lora_files=loras,
-        hub_files=hub_files,
         pack=pack,
     )
 

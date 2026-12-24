@@ -218,20 +218,16 @@ def fetch_document(url: str, *, run: Callable = run_in_group) -> bytes:
         raise StudioError(f"Could not fetch {url}: the download was not readable: {error}") from error
 
 
-def cached_snapshot(repository: str, allow_patterns: Sequence[str] | None = None) -> str:
+def cached_snapshot(repository: str) -> str:
     """The folder of a hub repository that a prepare fetched, found without the network.
 
     An engine handed a repository id lists the whole repository and downloads what is not in
-    the cache, inside the run. Handed this folder, it reads only what is there. Pass the
-    patterns the prepare fetched: without them the hub checks the cache against the whole
-    repository, and a prepare that skipped files on purpose never reads complete.
+    the cache, inside the run. Handed this folder, it reads only what is there.
     """
     from huggingface_hub import snapshot_download
 
     try:
-        return snapshot_download(
-            repository, local_files_only=True, allow_patterns=list(allow_patterns) if allow_patterns else None
-        )
+        return snapshot_download(repository, local_files_only=True)
     except Exception as error:  # the hub raises many types; the person needs the fix
         raise StudioError(
             f"{repository} is not in the hub cache. Prepare the model first: {type(error).__name__}"

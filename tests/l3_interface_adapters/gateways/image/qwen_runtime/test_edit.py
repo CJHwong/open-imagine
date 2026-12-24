@@ -208,10 +208,9 @@ class EngineBuilder:
         self.pending = list(engines)
         self.built = []
 
-    def __call__(self, quantize, hook, lora_path=None):
+    def __call__(self, quantize, hook):
         engine = self.pending.pop(0)
         engine.hook = hook
-        engine.lora_path = lora_path
         self.built.append(engine)
         return engine
 
@@ -230,7 +229,7 @@ def test_edit_passes_a_configured_local_model_path_to_its_builder():
         def __init__(self):
             self.model_path = None
 
-        def __call__(self, quantize, hook, lora_path=None, model_path=None):
+        def __call__(self, quantize, hook, model_path=None):
             self.model_path = model_path
             return FakeEngine(hook=hook)
 
@@ -326,7 +325,7 @@ class LoraBuilder:
     def __init__(self):
         self.built = []
 
-    def __call__(self, quantize, hook, lora_path=None, loras=(), model_path=None):
+    def __call__(self, quantize, hook, loras=(), model_path=None):
         engine = LoraEngine(hook=hook)
         engine.loras = loras
         engine.model_path = model_path
@@ -367,7 +366,7 @@ def test_an_edit_build_error_that_names_a_lora_file_names_its_id_instead(tmp_pat
     files = lora_table(tmp_path)
     path = files.files[0].path
 
-    def broken(quantize, hook, lora_path=None, loras=(), model_path=None):
+    def broken(quantize, hook, loras=(), model_path=None):
         raise ValueError(f"shape mismatch in {path}")
 
     edit = Qwen21Edit(quantize=None, build=broken, lora_files=files)

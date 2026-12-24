@@ -1011,7 +1011,7 @@ def test_a_batch_manifest_holds_engine_arguments_whatever_the_launcher(tmp_path,
     [
         ("auto", "dgrauet/ltx-2.5-mlx-q8", 1920, 1088, "offload"),
         ("enhance_only", "dgrauet/ltx-2.5-mlx-q8", 1920, 1088, "sequential"),
-        ("auto", "dgrauet/ltx-2.3-mlx-q8", 384, 384, "sequential"),
+        ("auto", "someone/another-ltx-pack", 384, 384, "sequential"),
     ],
 )
 def test_enhanced_batches_finish_preparation_before_video_reuse(
@@ -1804,16 +1804,6 @@ def test_a_prepare_builds_the_wrapper_environment_and_fetches_a_hub_model(monkey
     assert calls == [("build", mlx_video_runner.WRAPPER), ("fetch", "dgrauet/ltx-2.5-mlx-q8", None, {})]
 
 
-def test_a_prepare_fetches_only_the_files_the_engine_opens(monkeypatch):
-    """The LTX-2.3 repository holds about 88 GB, and about 30 GB of it is files no run opens."""
-    calls = record_prepare(monkeypatch)
-    files = ("*.json", "transformer-dev.safetensors")
-
-    MlxVideoRunner({}, "dgrauet/ltx-2.3-mlx-q8", False, execute_process=never_run, hub_files=files).prepare()
-
-    assert calls[-1] == ("fetch", "dgrauet/ltx-2.3-mlx-q8", files, {})
-
-
 def test_a_prepare_leaves_an_installed_engine_and_a_local_folder_alone(tmp_path, monkeypatch):
     calls = record_prepare(monkeypatch)
 
@@ -1861,27 +1851,24 @@ def test_a_prepare_leaves_a_complete_pack_folder_offline_even_without_an_optiona
 
 
 def test_a_hub_model_runs_from_its_cached_snapshot_never_by_its_repository_id(tmp_path, monkeypatch):
-    """Handed `owner/name`, the pinned engine lists the repository and downloads what the
-    prepare left out, about 30 GB for LTX-2.3, inside the run. The lookup takes the prepare's
-    own files, or the hub reads a deliberately partial snapshot as incomplete."""
+    """Handed `owner/name`, the pinned engine lists the repository and downloads what is
+    missing, inside the run."""
     commands, looked_up = [], []
     capture_execute(monkeypatch, commands)
-    files = ("*.json", "transformer-dev.safetensors")
 
-    def snapshot(repository, patterns):
-        looked_up.append((repository, patterns))
+    def snapshot(repository):
+        looked_up.append(repository)
         return f"/cache/{repository}/snapshots/abc"
 
     runner = MlxVideoRunner(
         {"cli_path": cli(tmp_path), "ffmpeg_path": "/usr/bin/ffmpeg"},
-        "dgrauet/ltx-2.3-mlx-q8",
+        "dgrauet/ltx-2.5-mlx-q8",
         False,
         execute_process=SubprocessRunner().execute,
-        hub_files=files,
         snapshot=snapshot,
     )
 
     runner.run(VideoJob("a cat", 768, 448, 121, 24, 7))
 
-    assert commands[0][commands[0].index("--model") + 1] == "/cache/dgrauet/ltx-2.3-mlx-q8/snapshots/abc"
-    assert looked_up == [("dgrauet/ltx-2.3-mlx-q8", files)]
+    assert commands[0][commands[0].index("--model") + 1] == "/cache/dgrauet/ltx-2.5-mlx-q8/snapshots/abc"
+    assert looked_up == ["dgrauet/ltx-2.5-mlx-q8"]

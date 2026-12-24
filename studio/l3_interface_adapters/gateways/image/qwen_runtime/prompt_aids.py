@@ -229,10 +229,10 @@ GENERATE_LOOKS = (
 #
 # Sampled twice on 2026-10-10, one seed and 768 on the short side each time, each option
 # beside the bare fixture: on Qwen-Image-2.1 at 20 steps, where 15 of the 18 tried landed,
-# and on Viggle Turbo at its six steps, where all 15 landed. Both models kept the whole set,
-# which is why this is the catalog itself and not a subset a backend picks from. PROMPTS.md
-# holds both tables, the two fixtures, the three options that did not land on the base, and
-# what neither sample settles.
+# and on Viggle Turbo, a six-step model that has since left the studio, where all 15 landed.
+# Both models kept the whole set, which is why this is the catalog itself and not a subset a
+# backend picks from. Qwen-Image-2.1's PROMPT_EVALUATION.md holds its table, the fixtures and
+# the three options that did not land.
 EDIT_LOOKS = (
     LookRow(
         "Exposure",

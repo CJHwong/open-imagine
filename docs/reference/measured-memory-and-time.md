@@ -447,6 +447,8 @@ edit above 768 or with more than one picture keeps the line.
 
 #### Viggle Turbo (`viggle_turbo`)
 
+The studio no longer includes this model. Its measurements stay as a record.
+
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
 | generate, text, requested 512, output 512 × 512, 6 steps | 27.09 | 34.01 | 6.214 | Decoded | 3 |
@@ -687,6 +689,8 @@ The Mac names no memory figure for an edit past 15,464 rows, so admission does n
 1280 × 704 edits. The 175-frame edit is one of them: admission lets it start.
 
 #### LTX-2.3 (`ltx_2_3`)
+
+The studio no longer includes this model. Its measurements stay as a record.
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |

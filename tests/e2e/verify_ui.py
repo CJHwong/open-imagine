@@ -18,11 +18,11 @@ the real backend declares, and a run finishes in seconds instead of minutes:
     uv run --with playwright python tests/e2e/verify_ui.py <port> --headed    # watch it run
     uv run --with playwright python tests/e2e/verify_ui.py <port> --coverage  # and measure
 
-The suite starts on qwen21 and switches to Viggle Turbo, which is the second of
-the two models it measures. `--all-backends` is what puts Viggle in the picker:
+The suite starts on qwen21 and switches to FLUX.2 klein, which is the second of
+the two models it measures. `--all-backends` is what puts FLUX.2 in the picker:
 studio.toml now offers one model, the page draws no picker for one, and the
-suite's whole subject is the picker. Turbo, the configured default, and flux2
-come along in the same menu. The one-model state is the media suite's check to
+suite's whole subject is the picker. Turbo, the configured default, comes
+along in the same menu. The one-model state is the media suite's check to
 make, not this one's.
 """
 
@@ -63,12 +63,10 @@ IDLE = "#go[data-state='idle']"
 VERB_IS_CANCEL = "() => document.getElementById('rewrite-toggle').innerText.trim() === 'Cancel'"
 VERB_IS_REWRITE = "() => document.getElementById('rewrite-toggle').innerText.trim() === 'Rewrite'"
 FRAME = re.compile(r"^(generate|edit), seed ")
-# The base and Viggle models the suite compares. The official Turbo checkpoint is
-# also in the shipping picker, but this suite measures prompt aids only on these.
-# Each name is read exactly: the second carries
-# the first inside it, and a substring match would find both rows.
+# The two models the suite compares. The official Turbo checkpoint is also in the
+# shipping picker, but this suite measures prompt aids only on these.
 FIRST = "Qwen-Image-2.1"
-SECOND = "Qwen-Image-2.1-viggle-turbo"
+SECOND = "FLUX.2 klein 9B"
 # The configured default. Named here because one block reads its form, and because
 # "Qwen-Image-2.1" is a substring of this name, so every role query for the base
 # model also finds this one and only an exact name tells them apart.
@@ -189,8 +187,8 @@ def toggle_reads(name):
     """A wait condition for a switch: the title button names the model asked for.
 
     Read exactly, from the button's own span. A role query is a substring match,
-    and the second model's name carries the first one inside it, so a role query
-    would find the old title and pass before the page had reloaded at all.
+    and Turbo's name carries the base model's inside it, so a role query could
+    find the old title and pass before the page had reloaded at all.
     """
     return (
         "() => { const label = document.querySelector('#backend-toggle .name'); "
@@ -2285,7 +2283,7 @@ with sync_playwright() as playwright:
     # The picker is there only when the page may offer more than one, and a switch
     # reloads the page with the other model's own capabilities. The suite runs on a
     # server that offers every model, so the menu is the studio's whole set and the
-    # rows drawn are read against the list the page was given. Viggle is named here
+    # rows drawn are read against the list the page was given. FLUX.2 is named here
     # as well: a recipe that offers fewer models leaves these checks with nothing to
     # switch to, and the run would fail later on a menu row that was never there.
     tab.click("#backend-toggle")
@@ -2305,7 +2303,7 @@ with sync_playwright() as playwright:
     check(
         "each model says what it is before you switch to it",
         "legible lettering" in tab.get_by_role("menuitemradio", name=FIRST, exact=True).inner_text()
-        and "six-step distill" in tab.get_by_role("menuitemradio", name=SECOND, exact=True).inner_text(),
+        and "widest variety of looks" in tab.get_by_role("menuitemradio", name=SECOND, exact=True).inner_text(),
         tab.get_by_role("menuitemradio", name=SECOND, exact=True).inner_text(),
     )
     tab.get_by_role("menuitemradio", name=SECOND, exact=True).click()
@@ -2322,11 +2320,10 @@ with sync_playwright() as playwright:
         f"{tab.locator('#backend-toggle').inner_text()!r}, named {tab.locator('#backend-toggle').get_attribute('aria-label')!r}, "
         f"{switched.count()} matching buttons",
     )
-    # The aids this model offers are the ones its own six-step sample kept. One row is
-    # open at a time, so each is read on its own. The Medium row carries all six the
-    # sample ran, and the Camera row carries five of its six: Deep focus is the one
-    # that did not visibly work. That name is in the regex, so its absence is a check
-    # that fails rather than one that silently passes.
+    # The aids this model offers are the ones its own sample kept. One row is
+    # open at a time, so each is read on its own. The Medium row carries two of the six
+    # names in the regex, and the Camera row two of its six. The names it dropped are in
+    # the regex, so their absence is a check that fails rather than one that silently passes.
     open_style_section(tab)
     tab.wait_for_timeout(300)
     tab.locator("#look-rows").get_by_role("button", name=re.compile("^Medium")).click()
@@ -2344,9 +2341,9 @@ with sync_playwright() as playwright:
     camera_names = sorted(camera.all_inner_texts())
     tab.keyboard.press("Escape")
     check(
-        "the second model offers the aids its own sample kept, and not the one it dropped",
-        medium_names == ["3D render", "Documentary", "Ink drawing", "Phone snapshot", "Skeleton", "Watercolor"]
-        and camera_names == ["Close-up 85mm", "Low angle", "Telephoto", "Top-down", "Wide 24mm"]
+        "the second model offers the aids its own sample kept, and not the ones it dropped",
+        medium_names == ["3D render", "Watercolor"]
+        and camera_names == ["Top-down", "Wide 24mm"]
         and tab.locator("#templates-toggle").is_visible(),
         f"Medium {medium_names}, Camera {camera_names}",
     )
@@ -2389,9 +2386,7 @@ with sync_playwright() as playwright:
         f"{frames(tab)} images, edge {edge_model(tab)!r}",
     )
 
-    # Six steps and only six: the distilled schedule is the set of nodes the
-    # adapter was trained on, so this model has no other step count to ask for.
-    run_once(tab, "a pear on a wooden table", steps=6)
+    run_once(tab, "a pear on a wooden table")
     tab.wait_for_timeout(600)
     check(
         "a frame made after the switch names the model that made it",
@@ -2411,10 +2406,9 @@ with sync_playwright() as playwright:
         and all(re.fullmatch(r"image-.+-\d{8}-\d{9}-[a-z0-9]+\.png", name) for name in image_names),
         str(downloads),
     )
-    # The region tool is offered here too, on this model's own measurement. Its brush
-    # mounts on a print that is an edit's own reference, so the frame goes through Edit
-    # this and the reference comes back off, which is the path the capabilities suite
-    # uses for the same question.
+    # This model takes no mask, so its page draws no brush. A brush mounts on a print that
+    # is an edit's own reference, so the frame goes through Edit this and the reference
+    # comes back off. The capabilities suite asks the models that do offer the tool.
     tab.locator("label[for=mode-edit]").click()
     tab.wait_for_timeout(300)
     frame_nodes(tab).first.click()
@@ -2422,8 +2416,9 @@ with sync_playwright() as playwright:
     tab.get_by_role("button", name="Edit this", exact=True).click()
     tab.wait_for_timeout(700)
     check(
-        "the second model offers the region tool, so its mark can be drawn",
-        tab.locator("#canvas canvas").count() >= 1,
+        "a model without the region tool takes the reference and draws no brush on it",
+        tab.locator("#canvas canvas").count() == 0
+        and tab.get_by_role("button", name=re.compile("^Remove ")).count() == 1,
         f"{tab.locator('#canvas canvas').count()} canvases on the print",
     )
     for taken in tab.get_by_role("button", name=re.compile("^Remove ")).all():

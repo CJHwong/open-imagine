@@ -18,7 +18,6 @@ from studio.l3_interface_adapters.gateways.image.mlx.krea_2.capabilities import 
 from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.capabilities import minimax_h3_image_capabilities
 from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities import qwen21_capabilities
 from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.capabilities import qwen21_turbo_capabilities
-from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.capabilities import viggle_turbo_capabilities
 from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS as ALL_PROVIDERS
 from studio.l3_interface_adapters.gateways.music.cuda.ace_music_v1_flash.capabilities import (
     ace_music_capabilities as ace_music_cuda_capabilities,
@@ -38,7 +37,6 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities imp
     FLASH_CAPABILITIES as minimax_h3_flash_capabilities,
 )
 from studio.l3_interface_adapters.gateways.video.shared.capabilities import (
-    ltx23_mlx_capabilities,
     ltx25_mlx_capabilities,
 )
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities, auk_cuda_capabilities
@@ -74,10 +72,8 @@ def all_capabilities():
         flux2_capabilities("bf16"),
         flux3_capabilities("int8"),
         krea2_capabilities(),
-        viggle_turbo_capabilities("bf16"),
         minimax_h3_image_capabilities(),
         ltx25_mlx_capabilities(),
-        ltx23_mlx_capabilities(),
         minimax_capabilities,
         minimax_h3_flash_capabilities,
         drama_capabilities(),

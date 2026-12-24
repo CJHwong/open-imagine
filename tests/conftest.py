@@ -33,11 +33,8 @@ MLX_ONLY_TESTS = {
     },
     "test_main.py": {
         "test_a_missing_setting_is_named",
-        "test_the_viggle_backend_is_built_from_its_own_settings",
-        "test_the_viggle_backend_cannot_be_built_without_its_adapter_path",
         "test_official_turbo_backend_is_built_from_its_local_weight_directory",
         "test_official_turbo_needs_a_local_weight_directory_setting",
-        "test_the_two_mlx_packs_are_separate_video_backends",
         "test_a_pack_without_its_model_setting_fails_when_it_runs",
         "test_drama_builder_keeps_the_engine_environment_separate",
         "test_a_qwen_backend_offers_the_loras_of_its_section",
@@ -51,7 +48,6 @@ MLX_ONLY_TESTS = {
         "test_a_video_backend_offers_the_loras_of_its_own_section",
         "test_the_rewriter_is_quantized_as_its_backend_section_says",
         "test_a_rewrite_quantize_mlx_cannot_load_is_named_at_start",
-        "test_the_viggle_backend_offers_the_same_prompt_rewriters",
     },
     "test_music.py": {
         "test_music_config_and_worker_environment",

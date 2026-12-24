@@ -15,7 +15,6 @@ reference transformer has fewer inputs. A model id alone cannot reproduce a run.
 | Image family | Generate / Edit image limit | Steps, default and range | Other distinctions |
 |---|---|---|---|
 | Qwen 2.1 / Turbo | 1 / 10 | 40 (1–100) / 8 fixed | Generate guidance 1 (0–10), starting strength 0.4 (0.05–1). Only Turbo warns about replay |
-| Viggle Turbo | 1 / 10 | 6 fixed | Mac adapter, no guidance slider |
 | FLUX.2 klein | 1 / 4 | 25 (1–50) | Mac, guidance 4 (1–10) |
 | FLUX3 klein | 2 / 2 | 16 (1–50) | Mac, both modes can use two images |
 | Krea 2 | 1 / unavailable | 8 fixed | Mac, starting image only |

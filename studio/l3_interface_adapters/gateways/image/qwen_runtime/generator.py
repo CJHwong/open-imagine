@@ -60,7 +60,6 @@ def generate_kwargs(job: ImageJob, scheduler: str = "linear") -> dict:
 def build_model(
     quantize,
     hook: StepHook,
-    lora_path: str | None = None,
     model_path: str | None = None,
     loras=(),
     *,
@@ -86,7 +85,7 @@ def build_model(
     from mflux.models.qwen21.variants.txt2img.qwen_image_21 import QwenImage21
 
     if model_path is None:
-        model = QwenImage21(quantize=quantize, **lora_kwargs(lora_path, loras=loras))
+        model = QwenImage21(quantize=quantize, **lora_kwargs(loras))
     else:
         from studio.l3_interface_adapters.gateways.image.shared.mflux_runtime import official_turbo_model_config
 
@@ -94,7 +93,7 @@ def build_model(
             quantize=quantize,
             model_path=model_path,
             model_config=(model_config or official_turbo_model_config)(),
-            **lora_kwargs(lora_path, loras=loras),
+            **lora_kwargs(loras),
         )
     model.callbacks.register(MemorySaver(model=model, keep_transformer=True, cache_limit_bytes=None, num_seeds=1))
     for callback in callbacks:
@@ -108,7 +107,6 @@ class Qwen21Generator:
         self,
         quantize: int | None,
         build: Callable = build_model,
-        lora_path: str | None = None,
         scheduler: str = "linear",
         model_path: str | None = None,
         restore_encoder: Callable | None = None,
@@ -120,7 +118,6 @@ class Qwen21Generator:
         self._download = download
         self._quantize = quantize
         self._build = build
-        self._lora_path = lora_path
         self._scheduler = scheduler
         self._model_path = model_path
         self._restore_encoder = restore_encoder
@@ -155,7 +152,7 @@ class Qwen21Generator:
             if self._model_path is not None:
                 extra["model_path"] = self._model_path
             with self._lora_files.hidden():  # an engine error may name a LoRA file
-                self._model = self._build(self._quantize, self._hook, self._lora_path, **extra)
+                self._model = self._build(self._quantize, self._hook, **extra)
             self._built_with = wanted
         return self._model
 

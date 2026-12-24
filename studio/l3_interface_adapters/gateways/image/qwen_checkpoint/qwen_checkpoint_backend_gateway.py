@@ -34,7 +34,7 @@ EDIT_FILES = (
 
 class QwenCheckpointBackendGateway(ImageBackendGateway):
     """A checkpoint in a folder that the plugin's settings name, run by the two models that
-    qwen21 drives. The composition root builds them and hands them in, as for Viggle.
+    qwen21 drives. The composition root builds them and hands them in.
 
     The folder is checked before each load and run, and never at start: the stub builds every
     model, also on a machine that does not hold the weights. A missing folder is refused by the

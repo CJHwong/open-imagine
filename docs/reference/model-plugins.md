@@ -215,7 +215,7 @@ plugin = LtxCheckpointRegistration(backend_id="acme_pack", name="Acme pack", fam
 The host checks the record when the plugin loads. A text field that is not text, or a switch
 that is not `True` or `False`, stops the studio at start with the plugin's name.
 
-The host builds the model as it builds `ltx_2_5` and `ltx_2_3`. The model uses the same
+The host builds the model as it builds `ltx_2_5`. The model uses the same
 runner, prompt enhancement, Rewrite and LoRA tables. Its settings go in its own section, and the
 engine settings, such as `cli_path`, stay under `[mlx_video]`:
 
