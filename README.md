@@ -13,7 +13,7 @@ Both platforms share the page and API. The available modes depend on the backend
 
 Run ordered batches through the API. The page at `/` shows that another job runs, and the old page at `/old` shows its progress and results.
 
-![Image editing in Open Imagine, with a before-and-after comparison](docs/images/hero.jpg)
+![Words typed into the box become a picture in the gallery, which then opens](docs/images/demo.webp)
 
 ## Quick start
 
