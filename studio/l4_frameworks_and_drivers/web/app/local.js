@@ -5,6 +5,9 @@ import {prepare} from './import.js';
 import {waveStrip} from './sound.js';
 import * as store from './store.js';
 
+const MUSIC = 60;   // seconds
+/** Until 2026-12-24 every sound that came as a file was kept as a voice. The music behind an earlier cover, or a long file, is a song, unless a person sorted it or spoke it here. */
+const isMusic = row => row.kind === 'voice' && !row.sorted && !row.recipe && (row.id.startsWith('earlier-source-') || row.seconds > MUSIC && !/^Recording \d/.test(row.text || ''));
 const KINDS = ['picture', 'clip', 'voice', 'song'];
 const rows = new Map(), links = new Map();
 function link(id, name, blob) {   // one address per file, made when first shown
@@ -27,12 +30,16 @@ export const local = {
   models, ask, stop,
   plan: wish => plan(wish, (wish.media || []).map(one => ({...one, item: rows.get(one.id)}))),
   dismiss: id => store.drop('jobs', id),
-  async upload(given) {
+  /** `making` is what the box is set to make. Without that hint a long sound is taken for music, and the person can say otherwise. */
+  async upload(given, making) {
     const file = await prepare(given);
     if (!file) return null;   // they chose Cancel
     const kind = KIND[file.type];
     if (!kind) throw new Error('Use a picture (PNG, JPEG, WebP), a clip (MP4) or a sound (WAV).');
-    return (await keep(file, kind, {text: file.name.replace(/\.\w+$/, ''), recipe: null})).id;
+    const row = await keep(file, kind, {text: file.name.replace(/\.\w+$/, ''), recipe: null});
+    if (kind === 'voice' && (making === 'song' || making === 'voice')) await store.put('items', {...row, kind: making, sorted: true});
+    else if (isMusic(row)) await store.put('items', {...row, kind: 'song'});
+    return row.id;
   },
   async remove(id, removed) { const row = await store.get('items', id); await store.put('items', {...row, removed}); },
   async edit(id, facts) { await store.put('items', {...await store.get('items', id), ...facts}); },
@@ -43,7 +50,8 @@ export const local = {
     if (!facts.id || !KINDS.includes(facts.kind)) throw new Error('Not an item of this page.');
     if (await store.get('items', facts.id)) return 0;
     const type = {png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', mp4: 'video/mp4', wav: 'audio/wav'}[facts.name.split('.').pop()] || blob.type;
-    await keep(new Blob([blob], {type}), facts.kind, facts);
+    const row = await keep(new Blob([blob], {type}), facts.kind, facts);
+    if (isMusic(row)) await store.put('items', {...row, kind: 'song'});
     return 1;
   },
   async size() { return [...rows.values()].reduce((sum, row) => sum + row.blob.size, 0); },
@@ -57,6 +65,7 @@ export const local = {
   },
   async clear() { await store.clear('items'); for (const url of links.values()) URL.revokeObjectURL(url); links.clear(); },
 };
+for (const row of await store.all('items')) if (isMusic(row)) await store.put('items', {...row, kind: 'song'});
 // What was removed last time is erased now, once its Undo is long gone.
 for (const row of await store.all('items')) if (row.removed) await store.drop('items', row.id);
 for (const job of await store.all('jobs')) if (job.state === 'done' || job.state === 'cancelled') await store.drop('jobs', job.id);

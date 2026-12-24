@@ -3,11 +3,11 @@ import {listed} from './i18n.js';
 import {$, KIND_ICON, attempt, clock, describe, el, icon, isSound, local, span, src, state, toast} from './base.js';
 import {WORDS} from './models.js';
 import {putBack, stopMark} from './marks.js';
-import {quiet} from './listen.js';
+import {playOn, quiet, takeBack} from './listen.js';
 import {boxOf, calm, fly, land, move, stillOf, unfold} from './motion.js';
 import {dress} from './picture.js';
 import {bring, faceOf, stacks, wave} from './wall.js';
-import {artOf, drawSheet, hush, songStory} from './song.js';
+import {artOf, drawSheet, hush, offCard, songStory} from './song.js';
 import {lyrics, sungOf} from './sung.js';
 import {tagged} from './typed.js';
 
@@ -17,6 +17,7 @@ export function show(given) {
   const item = state.items.find(one => one.id === given.id) || given;   // a tile can hold the copy from before it was starred
   land();
   const first = !state.open, node = first && faceOf(item), tile = node && {node, box: boxOf(node), face: stillOf(node.querySelector('video.in')) || stillOf(node.querySelector('.open img'))}, before = !first && stacks();
+  const going = takeBack(item.id) || (state.open?.id === item.id && isSound(item) && playing && !playing.paused ? playing : null);
   quiet();
   state.open = item;
   const again = state.used.length === 1 && state.used[0].id === item.id;
@@ -29,7 +30,7 @@ export function show(given) {
   $('player').hidden = item.kind === 'picture';
   $('player').dataset.kind = item.kind;
   drawTakes(takes, item);
-  drawMedia(item);
+  drawMedia(item, going);
   dress(item);
   drawStory(item, takes);
   $('where').textContent = describe(item);
@@ -62,7 +63,8 @@ function framed({kind, width, height}, media) {
   frame.style.setProperty('--wide', kind === 'clip' ? '100cqw' : `${width}px`);   // a picture is never blown up past its own size
   return frame;
 }
-function drawMedia(item) {
+/** `going` is the player of a sound that already plays: it moves in here and plays on. */
+function drawMedia(item, going) {
   if (item.kind === 'picture') { $('show').replaceChildren(framed(item, el('img', {src: src('media', item), alt: describe(item)}))); return; }
   if (item.kind === 'clip') {
     const film = el('video', {src: src('media', item), loop: true, playsInline: true, onclick: () => playKey(' ')});
@@ -73,10 +75,11 @@ function drawMedia(item) {
     return;
   }
   if (item.sheet) { $('player').hidden = true; drawSheet($('show'), item); return; }
-  const player = el('audio', {src: src('media', item), autoplay: localStorage.autoplay !== 'off'}), card = el('div', {className: 'listen', data: {kind: item.kind}}, el('p', {textContent: describe(item)}), player);
+  const player = going || el('audio', {src: src('media', item), autoplay: localStorage.autoplay !== 'off'}), card = el('div', {className: 'listen', data: {kind: item.kind}}, el('p', {textContent: describe(item)}), player);
   $('show').replaceChildren(card);
   if (artOf(item)) card.prepend(el('img', {className: 'art', src: src('media', artOf(item)), alt: 'Cover art'}));
   drive(player, item);
+  if (going) player.dispatchEvent(new Event('play'));   // it starts no more, and the speed is set at a start
   const words = sungOf(item) && lyrics(item);
   if (words) {   // the words are the page: the slider below already shows how far it is
     card.classList.add('sings');
@@ -159,10 +162,16 @@ function drawStory(item, takes) {
     from.length && chapter('Made from', 'layers', el('div', {className: 'from'}, ...from.map(one => el('button', {type: 'button', data: {kind: one.kind}, title: describe(one), onclick: () => show(one)}, isSound(one) ? icon(KIND_ICON[one.kind]) : el('img', {src: src('thumb', one), alt: describe(one)}))))),
     uses && chapter('Score and cover', 'score', ...uses),
     save && chapter('Save as', 'download', save),
-    chapter(asked ? 'How it was made' : 'About this file', 'info', el('dl', {}, ...facts.flatMap(([name, value]) => [el('dt', {textContent: name}), el('dd', {textContent: value})]))),
+    chapter(asked ? 'How it was made' : 'About this file', 'info', !asked && isSound(item) && !item.sheet && sorter(item), el('dl', {}, ...facts.flatMap(([name, value]) => [el('dt', {textContent: name}), el('dd', {textContent: value})]))),
     sung && chapter('Lyrics as written', 'music', el('p', {className: 'sung', textContent: sung})),
   ].filter(Boolean));
 }
+/** Nobody but a person can tell for sure whether a file is music, so this says it in one press. */
+const sorter = item => el('div', {className: 'buttons'}, el('button', {type: 'button', id: 'sort-sound', className: 'ghost', onclick: () => attempt(async () => {
+  await local.edit(item.id, {kind: item.kind === 'song' ? 'voice' : 'song', sorted: true});
+  await acts.load();
+  show(state.items.find(one => one.id === item.id));
+})}, item.kind === 'song' ? 'This is a voice' : 'This is a song'));
 /** One titled card. It stays open or folded for the next thing you look at. */
 const folds = JSON.parse(localStorage.storyFolds || '{"Lyrics as written": false}');
 function chapter(name, sign, ...parts) {
@@ -244,6 +253,8 @@ export function close() {
   state.open = state.mask = null;
   state.used = state.used.filter(item => item.id !== last.id);
   $('stage').hidden = true;
+  const going = isSound(last) && playing && !playing.paused && !playing.ended ? playing : null;
+  if (going) { document.body.append(going); going.onplay = going.onpause = going.moved = null; }   // moved in one step it plays on; taken out of the page it would stop
   playing = null;
   $('show').replaceChildren();
   document.body.classList.add('sizing');   // the wall takes its place at once: a tile that still glides cannot be landed on
@@ -252,6 +263,7 @@ export function close() {
   veil();
   acts.redraw();
   bring(last);
+  if (going) playOn(last.id, faceOf(last)?.querySelector('.hear'), going, offCard);
   if (page) { page.querySelectorAll('audio').forEach(one => one.remove()); Object.assign(page.style, held); }
   leaveTo(last, from, face, page);
   faceOf(last)?.querySelector('.open').focus({preventScroll: true});

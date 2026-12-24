@@ -1,21 +1,22 @@
 // Hearing a sound where it lies, in the gallery or among the examples. One at a time.
-import {icon, el, toast} from './base.js';
+import {icon, el, state, toast} from './base.js';
 let now = null;
 const starters = new WeakMap();   // what a play button plays, for a sound that is carried on in its card
-function stop() { if (!now) return; const {sound, button, draw, away} = now; now = null; sound.pause(); button.replaceChildren(icon('play')); button.classList.remove('on'); button.title = 'Listen'; away?.(false); draw(-1); }
+const removed = id => id && !state.items.some(item => item.id === id);
+function stop() { if (!now) return; const {sound, button, draw, away} = now; now = null; sound.pause(); sound.remove(); button.replaceChildren(icon('play')); button.classList.remove('on'); button.title = 'Listen'; away?.(false); draw(-1); }
 export {stop as quiet};
 /** The card of a carried sound may leave the page (another result covers it, or a filter hides it). It plays on, and `away` says so. */
 function follow(mine) {
   if (now !== mine) return;
   const {sound, button, draw, away} = mine, gone = !button.isConnected;
-  if (gone && !away) { stop(); return; }
+  if (gone && (!away || removed(mine.id))) { stop(); return; }
   if (gone !== !!mine.gone) { mine.gone = gone; away(gone); }
   if (sound.duration) draw(sound.currentTime / sound.duration);
   requestAnimationFrame(() => follow(mine));
 }
-function begin(button, draw, sound, away) {
+function begin(button, draw, sound, away, id = button.closest('[data-id]')?.dataset.id) {
   stop();
-  const mine = now = {sound, button, draw, away};
+  const mine = now = {sound, button, draw, away, id};
   button.replaceChildren(icon('pause')); button.classList.add('on'); button.title = 'Pause';
   sound.onended = () => { if (now === mine) stop(); };
   return mine;
@@ -29,6 +30,21 @@ export function hearButton(label, source, draw) {
   }}, icon('play'));
   starters.set(button, {source, draw});
   return button;
+}
+/** The viewer closes and its sound goes on in the card. It is the same player, so nothing is heard of it. A card that is not in the page gets `away`. */
+export function playOn(id, button, sound, away) {
+  const mine = begin(button || el('button'), starters.get(button)?.draw || (() => {}), sound, away, id);
+  follow(mine);
+}
+/** Its card is opened: the viewer takes the player back and the sound never stops. Null when something else, or nothing, plays. */
+export function takeBack(id) {
+  if (!now || now.id !== id) return null;
+  const {sound, button, draw, away} = now;
+  now = null;
+  sound.onended = null;
+  button.replaceChildren(icon('play')); button.classList.remove('on'); button.title = 'Listen';
+  away?.(false); draw(-1);
+  return sound;
 }
 const once = (node, name) => new Promise((good, bad) => { node.addEventListener(name, good, {once: true}); node.addEventListener('error', () => bad(node.error), {once: true}); });
 /**

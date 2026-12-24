@@ -38,7 +38,7 @@ const TURN = {
     const asked = record.settings || {}, score = record.score || '', id = idOf('music', record.id), title = NAMELESS.has(record.title) ? '' : record.title, rows = [];
     const settings = Object.fromEntries(Object.entries(asked).filter(([name, value]) => !APART.has(name) && ['string', 'number', 'boolean'].includes(typeof value)));
     if (cover) rows.push([cover, 'picture', {id: `${id}-cover`, text: title || asked.style || ''}]);
-    if (source) rows.push([source, 'voice', {id: idOf('source', record.sourceId), text: asked.reference_name || 'Recording'}]);
+    if (source) rows.push([source, 'song', {id: idOf('source', record.sourceId), text: asked.reference_name || 'Recording'}]);
     const blob = audio || score && new Blob([score], {type: SHEET});
     if (blob) rows.push([blob, 'song', {...some({title, score, session: record.session_id, plan: record.plan}), text: asked.style || title || '', took: record.generationSeconds, ...cover && {art: `${id}-cover`},
       recipe: recipeOf('music', 'song', asked.mode, {text: asked.style, lyrics: asked.lyrics, model: asked.backend, seed: record.seed ?? asked.seed, settings, ...source && {media: [{id: idOf('source', record.sourceId)}]}})}]);

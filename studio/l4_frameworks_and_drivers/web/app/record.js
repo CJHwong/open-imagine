@@ -1,5 +1,6 @@
 // One take from the microphone. Every way out of here also lets the microphone go.
 import {$, attempt, clock, el, icon, toast} from './base.js';
+import {quiet} from './listen.js';
 
 const LONGEST = 120, ENOUGH = 7, FLOOR = .01;   // a voice copy wants seven seconds of real sound; the floor is about -40 dBFS
 let take = null;
@@ -13,6 +14,7 @@ function letGo() {
   context.close().catch(error => console.warn('The meter did not close:', error));
 }
 async function start(finish) {
+  quiet();   // or the microphone hears the song too
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('Open this page over HTTPS or on this machine to use the microphone.');
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
