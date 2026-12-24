@@ -1,5 +1,5 @@
 // Settings: how the page looks and speaks, what this browser keeps, the shared Studio, the phone app, and help.
-import {about, add, waits} from './setup.js';
+import {terms, about, add, waits} from './setup.js';
 import {USUAL} from './models.js';
 import {wake} from './alive.js';
 import {installer} from './desk.js';
@@ -102,7 +102,7 @@ async function storage(box) {
       el('p', {textContent: 'This cannot be undone. A removed model has to be downloaded again before it can run.'}), el('div', {className: 'buttons'}, go, button('Keep everything', plain)));
   }
   const absent = offered.filter(model => KINDS[model.workspace] && model.state !== 'ready').sort((a, b) => USUAL.includes(b.id) - USUAL.includes(a.id));
-  const fetchable = absent.length ? [el('h3', {textContent: 'Not downloaded yet'}), ...absent.map(model => el('div', {className: 'stored absent', data: {kind: KIND_OF[model.workspace]}}, icon(KIND_ICON[KIND_OF[model.workspace]]), el('span', {}, el('b', {textContent: model.name, translate: false}), el('small', {}, el('span', {textContent: KINDS[model.workspace]}), about(model.id) && !byHand(model) ? el('span', {textContent: about(model.id)}) : null, USUAL.includes(model.id) ? el('em', {textContent: 'Default'}) : null)),
+  const fetchable = absent.length ? [el('h3', {textContent: 'Not downloaded yet'}), ...absent.map(model => el('div', {className: 'stored absent', data: {kind: KIND_OF[model.workspace]}}, icon(KIND_ICON[KIND_OF[model.workspace]]), el('span', {}, el('b', {textContent: model.name, translate: false}), el('small', {}, el('span', {textContent: KINDS[model.workspace]}), about(model.id) && !byHand(model) ? el('span', {textContent: about(model.id)}) : null, USUAL.includes(model.id) ? el('em', {textContent: 'Default'}) : null), terms(model.id) ? el('small', {textContent: terms(model.id)}) : null),
     button(model.state === 'preparing' ? 'Downloading' : waits(model.id) ? 'In line' : byHand(model) ? 'By hand' : 'Download', () => { add([model.id]); dialog.close(); }, {disabled: waits(model.id) || model.state === 'preparing' || byHand(model), title: byHand(model) ? model.setup : ''})))] : [];
   installed.sort((a, b) => USUAL.includes(b.id) - USUAL.includes(a.id));
   box.replaceChildren(el('h3', {textContent: 'Models on this server'}), el('p', {textContent: SHARED}), ...!stored.available ? [el('p', {textContent: 'This is a test server. It does not look at real model files.'})] : !installed.length ? [el('p', {textContent: 'No downloaded models.'})] : [

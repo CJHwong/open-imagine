@@ -7,13 +7,15 @@ import {USUAL} from './models.js';
 
 // About how many GB each model downloads, as measured on both machines. The server knows no total before a download.
 const SIZES = {
-  mlx: {qwen_image_2_1_turbo: 32.5, minimax_h3_flash: 20.3, auk_flash: 8.3, ace_music_v1_flash: 10.9, minimax_h3: 135, ltx_2_5: 82.8, drama_3: 42.2, yue_2: 13.2, qwen_image_2_1: 33, flux_3_klein: 20, krea_2: 22, minimax_h3_image: 49},
+  mlx: {qwen_image_2_1_turbo: 32.5, minimax_h3_flash: 50, auk_flash: 8.3, ace_music_v1_flash: 10.9, minimax_h3: 69.3, ltx_2_5: 82.8, drama_3: 42.2, yue_2: 13.2, qwen_image_2_1: 33, flux_3_klein: 20, krea_2: 22, minimax_h3_image: 49},
   cuda: {qwen_image_2_1_turbo: 32.5, minimax_h3_flash: 133, auk_flash: 18.8, ace_music_v1_flash: 17.1, minimax_h3: 210.3, drama_3: 41.5, yue_2: 10},
 };
 const KIND = {image: 'picture', video: 'clip', voice: 'voice', music: 'song'};
 const FACE = {picture: 'fox.jpg', clip: 'boat.mp4', voice: 'voice.m4a', song: 'song.m4a'}, NAME = {picture: 'Pictures', clip: 'Clips', voice: 'Voices', song: 'Songs'}, MODEL = {picture: 'Downloading the picture model', clip: 'Downloading the clip model', voice: 'Downloading the voice model', song: 'Downloading the song model'};
 let engine = 'mlx', listed = [];
 export const sizeOf = id => SIZES[engine][id] || 0;
+/** What a person must know before the files come. */
+export const terms = id => /^minimax_h3(_flash)?$/.test(id) ? 'MiniMax H3 is not licensed for use in the EU, the UK, South Korea or the USA.' : '';
 const gigabytes = size => `${Number(size.toFixed(1))} GB`;
 export const about = id => sizeOf(id) ? gigabytes(sizeOf(id)) : '';
 async function look() {
@@ -93,10 +95,12 @@ export async function ask() {
   const offered = USUAL.map(id => listed.find(model => model.id === id)).filter(Boolean), chosen = new Set();
   const first = offered.find(model => model.state !== 'ready' && !byHand(model));
   if (first) chosen.add(first.id);
-  const sum = el('div', {id: 'setup-sum', role: 'status'}, el('b'), el('span')), start = el('button', {type: 'button', id: 'setup-go', textContent: 'Start the download', onclick() { dialog.close(); add([...chosen]); }});
+  const law = el('p', {id: 'setup-terms', role: 'status'}), sum = el('div', {id: 'setup-sum', role: 'status'}, el('b'), el('span')), start = el('button', {type: 'button', id: 'setup-go', textContent: 'Start the download', onclick() { dialog.close(); add([...chosen]); }});
   const count = () => {
     const need = offered.filter(model => chosen.has(model.id)), files = need.filter(model => !onlySetup(model)), known = files.reduce((all, model) => all + sizeOf(model.id), 0);
     start.disabled = !need.length;
+    put(law, need.map(model => terms(model.id)).find(Boolean) || '');
+    law.hidden = !law.textContent;
     const [much, note] = !need.length ? ['Choose at least one', first ? 'You can add more later.' : 'Everything is ready.'] : !files.length ? ['Nothing to download', 'Only a setup is left.'] : files.some(model => !sizeOf(model.id)) ? ['A large download', 'Its size is not known.'] : [`About ${gigabytes(known)}`, 'You download it only once.'];
     put(sum.firstChild, much); put(sum.lastChild, note);
   };
@@ -105,7 +109,7 @@ export async function ask() {
     return el('label', {data: {kind}, title: byHand(model) ? BY_HAND : ''}, box, face(kind), el('b', {}, icon(KIND_ICON[kind]), el('span', {textContent: NAME[kind]}), el('small', {textContent: ready ? 'Ready' : byHand(model) ? 'By hand' : onlySetup(model) ? 'Setup only' : about(model.id)})), el('span', {className: 'model', textContent: model.name, translate: false}), el('span', {className: 'pickmark', 'aria-hidden': 'true'}, icon('check')));
   };
   dialog.replaceChildren(el('h2', {id: 'setup-title', tabIndex: -1, autofocus: true, textContent: 'What do you want to make?'}), el('p', {textContent: 'Each one needs its own model. Start with one and add the rest whenever you like.'}),
-    el('div', {className: 'kinds'}, ...offered.map(card)), el('footer', {}, sum, el('button', {type: 'button', className: 'ghost', textContent: 'Look around first', onclick: () => dialog.close()}), start));
+    el('div', {className: 'kinds'}, ...offered.map(card)), law, el('footer', {}, sum, el('button', {type: 'button', className: 'ghost', textContent: 'Look around first', onclick: () => dialog.close()}), start));
   count();
   dialog.showModal();
 }

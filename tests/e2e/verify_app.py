@@ -124,12 +124,13 @@ def check_private():
 def check_first_run(browser, problems):
     """An empty server asks what to make. A model that no prepare can fetch is not offered."""
     context = browser.new_context(viewport={"width": 1180, "height": 800}, locale="en-US")
+    by_hand = True
 
     def empty(route):
         body = route.fetch().json()
         for model in body["models"]:
             model.update(state="missing", missing=["Weights"], bytes=0)
-            if model["id"].startswith("minimax_h3"):
+            if by_hand and model["id"].startswith("minimax_h3"):
                 model["setup"] = "Install the pack by hand."
         route.fulfill(json=body)
 
@@ -143,6 +144,14 @@ def check_first_run(browser, problems):
     page.keyboard.press("Escape")
     page.locator("#actions [data-kind=clip]").first.click()
     expect(page.locator("#model")).to_contain_text("LTX")
+    context.close()
+    context = browser.new_context(viewport={"width": 1180, "height": 800}, locale="en-US")
+    by_hand = False
+    context.route("**/api/v1/models", empty)
+    page = opened(context, "/", problems)
+    expect(page.locator("#setup-terms")).to_be_hidden()
+    page.locator("#setup label[data-kind=clip]").click()
+    expect(page.locator("#setup-terms")).to_contain_text("not licensed for use in the EU")
     context.close()
     print("PASS an empty server asks what to make, and offers only what it can fetch")
 
