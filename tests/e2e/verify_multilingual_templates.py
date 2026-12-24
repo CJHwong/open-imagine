@@ -15,7 +15,7 @@ def main():
         page = context.new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(BASE + "/?lang=zh-TW")
+        page.goto(BASE + "/old?lang=zh-TW")
         page.locator("#templates-toggle").click()
         page.get_by_role("menuitem", name=re.compile("^人像照")).click()
         prompt = page.locator("#prompt")
@@ -30,7 +30,7 @@ def main():
 
         # Video templates belong to LTX-2.5. The shipped H3 Flash default offers none.
         context.request.post(BASE + "/api/v1/videos/backend", data={"backend": "ltx_2_5"})
-        page.goto(BASE + "/?lang=zh-TW&workspace=video")
+        page.goto(BASE + "/old?lang=zh-TW&workspace=video")
         page.wait_for_function("STUDIO.video.backend.id === 'ltx_2_5'")
         page.locator("#video-templates-toggle").click()
         expect(page.get_by_role("menuitem", name="第一格", exact=True)).to_have_count(0)
@@ -39,7 +39,7 @@ def main():
         print("PASS Video template text is localized and reference-only templates stay hidden", flush=True)
 
         context.request.post(BASE + "/api/v1/voice/backend", data={"backend": "auk_base"})
-        page.goto(BASE + "/?lang=zh-TW&workspace=voice")
+        page.goto(BASE + "/old?lang=zh-TW&workspace=voice")
         page.wait_for_function("document.getElementById('voice-studio').capabilities.backend_id === 'auk_base'")
         page.locator("#voice-templates-toggle").click()
         page.get_by_role("menuitem", name="聲音輪廓", exact=True).click()
@@ -60,7 +60,7 @@ def main():
             "PASS Voice translates text, field labels and defaults while submitting canonical template IDs", flush=True
         )
 
-        page.goto(BASE + "/?lang=en&workspace=image")
+        page.goto(BASE + "/old?lang=en&workspace=image")
         page.locator("#templates-toggle").click()
         page.get_by_role("menuitem", name=re.compile("^Portrait photo")).click()
         assert (

@@ -46,7 +46,7 @@ with sync_playwright() as tool:
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(URL, wait_until="domcontentloaded")
+    page.goto(URL + "/old", wait_until="domcontentloaded")
     page.wait_for_function("typeof busy === 'function'")
     expect(page.locator("#backend-toggle .name")).to_have_text("Example Image")
     expect(page.locator("#rewrite-toggle")).to_be_hidden()

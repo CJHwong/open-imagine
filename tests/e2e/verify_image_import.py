@@ -86,7 +86,7 @@ def check_workspace(browser, base, workspace, width):
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(base + "/?workspace=" + workspace)
+    page.goto(base + "/old?workspace=" + workspace)
     expect(page.locator("body")).to_have_attribute("data-media", workspace)
     if page.locator(".pane-switch").is_visible():
         page.locator('.pane-switch [data-pane="controls"]').click()

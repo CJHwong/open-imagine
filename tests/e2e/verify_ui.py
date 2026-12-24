@@ -280,7 +280,7 @@ def verify_settings_frame(browser):
     context = browser.new_context(viewport={"width": 1440, "height": 900})
     page = context.new_page()
     page.on("dialog", lambda dialog: dialog.accept())
-    page.goto(URL)
+    page.goto(URL + "old")
     page.locator("#go").wait_for(state="attached", timeout=60000)
 
     # SH-21: no eyebrow, sidebar line or footer line, and every language in view at 1440 x 900.
@@ -426,7 +426,7 @@ def broken_store_page(browser, fault):
     context = browser.new_context(viewport={"width": 1440, "height": 900})
     context.add_init_script(fault)
     broken = context.new_page()
-    broken.goto(URL)
+    broken.goto(URL + "old")
     return context, broken
 
 
@@ -475,7 +475,7 @@ with sync_playwright() as playwright:
     watch_runs(page, posted)
     rewrites = []
     watch_rewrites(page, rewrites)
-    page.goto(URL)
+    page.goto(URL + "old")
 
     # The page keeps its CSS in a file of its own. No other check in this suite
     # reads a style, so this is the one that names a stylesheet which failed to
@@ -515,7 +515,7 @@ with sync_playwright() as playwright:
     # wherever it stopped, which is why a guard on it skipped silently once already.
     default_context = browser.new_context(viewport={"width": 1440, "height": 900})
     default = default_context.new_page()
-    default.goto(URL)
+    default.goto(URL + "old")
     started_on = default.evaluate("() => STUDIO.backend.name")
     default.click("#backend-toggle")
     default.get_by_role("menuitemradio", name=TURBO, exact=True).click()
@@ -1065,7 +1065,7 @@ with sync_playwright() as playwright:
     # document the pick itself painted. A fresh page in this context can.
     fresh = page.context.new_page()
     fresh.on("pageerror", lambda error: errors.append("theme page: " + str(error)))
-    fresh.goto(URL)
+    fresh.goto(URL + "old")
     check(
         "a fresh page opens on the saved theme",
         fresh.evaluate("() => document.documentElement.getAttribute('data-theme')") == "leica",
@@ -1368,7 +1368,7 @@ with sync_playwright() as playwright:
     # below set up.
     other_context = browser.new_context(viewport={"width": 1440, "height": 900})
     other = other_context.new_page()
-    other.goto(URL)
+    other.goto(URL + "old")
     other.set_input_files("#reference", str(SCRATCH / "reference-a.png"))
     other.get_by_role("img", name="reference-a.png").wait_for(state="visible", timeout=10000)
     check(
@@ -2037,7 +2037,7 @@ with sync_playwright() as playwright:
     tab = page.context.new_page()
     tab.on("pageerror", lambda error: errors.append("second tab: " + str(error)))
     tab.on("dialog", lambda dialog: dialog.accept())
-    tab.goto(URL)
+    tab.goto(URL + "old")
     frame_nodes(tab).first.wait_for(state="visible", timeout=30000)
     check(
         "a second tab shows the images the first one kept",
@@ -2605,7 +2605,7 @@ with sync_playwright() as playwright:
     rewrites_here, runs_here = [], []
     watch_rewrites(written, rewrites_here)
     watch_runs(written, runs_here)
-    written.goto(URL)
+    written.goto(URL + "old")
     open_style_section(written)
     written.locator("#look-rows").get_by_role("button", name=re.compile("^Medium")).click()
     written.locator("#look-rows").get_by_role("menuitemradio", name="Watercolor", exact=True).click()
@@ -2815,7 +2815,7 @@ with sync_playwright() as playwright:
     batched.on("pageerror", lambda error: errors.append("the batch page: " + str(error)))
     runs_here = []
     watch_runs(batched, runs_here)
-    batched.goto(URL)
+    batched.goto(URL + "old")
     set_steps(batched, 1)
     batched.click("#count-toggle")
     batched.wait_for_timeout(250)
@@ -2961,7 +2961,7 @@ with sync_playwright() as playwright:
     # both say what a press was asked and what it wrote back.
     instructions = browser.new_context(viewport={"width": 1440, "height": 900})
     per_image = instructions.new_page()
-    per_image.goto(URL)
+    per_image.goto(URL + "old")
     set_steps(per_image, 1)
     per_image.locator("label[for=mode-edit]").click()
     per_image.set_input_files("#reference", [str(SCRATCH / "reference-a.png"), str(SCRATCH / "reference-b.png")])
@@ -3179,7 +3179,7 @@ with sync_playwright() as playwright:
     plain_context = browser.new_context(viewport={"width": 1440, "height": 900})
     plain_context.route("**/page/page.css", lambda route: route.abort())
     plain = plain_context.new_page()
-    plain.goto(URL)
+    plain.goto(URL + "old")
     set_steps(plain, 1)
     plain.fill("#prompt", "a pear on a table")
     plain.dispatch_event("#prompt", "input")
@@ -3226,7 +3226,7 @@ with sync_playwright() as playwright:
     # "reference-b.png", "reference-a.png", "reference-a.png"]. Against this tree, 0 of 12.
     order_context = browser.new_context(viewport={"width": 1440, "height": 900})
     picked_in_order = order_context.new_page()
-    picked_in_order.goto(URL)
+    picked_in_order.goto(URL + "old")
     picked_in_order.locator(IDLE).wait_for(state="visible", timeout=60000)
     picked_in_order.locator("label[for=mode-edit]").click()
     wanted = ["reference-a.png", "reference-b.png", "reference-a.png", "reference-b.png"]
@@ -3256,7 +3256,7 @@ with sync_playwright() as playwright:
     # when it opened: a prompt that kept its focus came back with the keyboard over the page.
     picker_context = browser.new_context(viewport={"width": 1440, "height": 900})
     picker_page = picker_context.new_page()
-    picker_page.goto(URL)
+    picker_page.goto(URL + "old")
     picker_page.locator(IDLE).wait_for(state="visible", timeout=60000)
     picker_page.locator("#prompt").focus()
     with picker_page.expect_file_chooser():
@@ -3288,7 +3288,7 @@ with sync_playwright() as playwright:
             json={**route.fetch().json(), "memory": {"policy": "immediate", "resident": ["qwen_image_2_1"]}}
         ),
     )
-    release_page.goto(URL)
+    release_page.goto(URL + "old")
     release_page.locator("#go").wait_for(state="attached", timeout=60000)
     release_page.click("#theme-toggle")
     release_page.click("#settings-tab-generation")
@@ -3309,7 +3309,7 @@ with sync_playwright() as playwright:
             }
         ),
     )
-    rewriter_page.goto(URL)
+    rewriter_page.goto(URL + "old")
     rewriter_page.locator("#go").wait_for(state="attached", timeout=60000)
     rewriter_page.click("#theme-toggle")
     rewriter_page.click("#settings-tab-generation")
@@ -3352,7 +3352,7 @@ with sync_playwright() as playwright:
     for width, offered in ((390, False), (860, True), (1440, False)):
         layout_context = browser.new_context(viewport={"width": width, "height": 900})
         layout_page = layout_context.new_page()
-        layout_page.goto(URL)
+        layout_page.goto(URL + "old")
         layout_page.locator("#go").wait_for(state="attached", timeout=60000)
         check(
             f"the controls button shows only in the middle layout ({width} px)",
@@ -3380,11 +3380,11 @@ with sync_playwright() as playwright:
     keys_page = browser.new_page(viewport={"width": 1440, "height": 1000})
     sent = []
     keys_page.on("request", lambda request: request.method == "POST" and sent.append(request.url.split("/", 3)[-1]))
-    keys_page.goto(URL + "?workspace=image")
+    keys_page.goto(URL + "old?workspace=image")
     keys_page.wait_for_function('typeof kept !== "undefined" && Boolean(kept)')
     keys_page.fill("#prompt", "an image prompt left behind")
     keys_page.dispatch_event("#prompt", "input")
-    keys_page.goto(URL + "?workspace=video")
+    keys_page.goto(URL + "old?workspace=video")
     keys_page.wait_for_function('typeof kept !== "undefined" && Boolean(kept)')
     keys_page.fill("#video-prompt", "a paper boat on a pond")
     keys_page.dispatch_event("#video-prompt", "input")
@@ -3438,7 +3438,7 @@ with sync_playwright() as playwright:
         modes = json.load(answer)["modes"]
     offered = [mode["id"] for mode in modes]
     on_form = [mode["id"] for mode in modes if mode.get("page_form", True)]
-    source_page.goto(URL + "?workspace=video")
+    source_page.goto(URL + "old?workspace=video")
     source_page.wait_for_timeout(1500)
     drawn = source_page.locator("#video-modes input").evaluate_all("inputs => inputs.map(input => input.value)")
     check(
@@ -3496,7 +3496,7 @@ with sync_playwright() as playwright:
                 else None
             ),
         )
-        sized_page.goto(URL + "?workspace=video")
+        sized_page.goto(URL + "old?workspace=video")
         sized_page.wait_for_timeout(1500)
         sized_page.locator(f'label[for="video-mode-{sized[0]["id"]}"]').click()
         sized_page.wait_for_timeout(500)
@@ -3540,7 +3540,7 @@ with sync_playwright() as playwright:
         # narrowest phone this suite opens.
         for width in (1440, 280):
             narrow = browser.new_context(viewport={"width": width, "height": 900}).new_page()
-            narrow.goto(URL + "?workspace=video")
+            narrow.goto(URL + "old?workspace=video")
             if narrow.locator(".pane-switch").is_visible():
                 narrow.locator('.pane-switch [data-pane="controls"]').click()
             narrow.wait_for_timeout(1200)

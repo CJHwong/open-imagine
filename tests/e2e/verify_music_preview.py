@@ -26,7 +26,7 @@ def main():
             route.fulfill(response=answer, json=body)
 
         page.route("**/operations/*/metadata", score_metadata)
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         # Parser fixtures run against the module actually served to the browser.
         page.evaluate("""async () => {
           const {musicScore, musicCoverPrompt} = await import('/page/lib/music-score.js');

@@ -41,7 +41,7 @@ with sync_playwright() as tool:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk_base"})
-    page.goto(URL + "/?workspace=voice")
+    page.goto(URL + "/old?workspace=voice")
     page.wait_for_function("document.getElementById('voice-studio').capabilities.modes.length === 3")
     choose_voice_profile(page)
     page.locator("#voice-text").fill("Keep this voice take for the audio handoff.")

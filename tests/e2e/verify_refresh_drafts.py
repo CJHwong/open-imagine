@@ -45,7 +45,7 @@ with sync_playwright() as tool:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     assert page.request.post(URL + "/video/backend", form={"backend": "ltx_2_5"}).ok
-    page.goto(URL)
+    page.goto(URL + "/old")
     ready(page)
     page.fill("#prompt", "Keep the image draft")
     value(page, "#steps", "7")

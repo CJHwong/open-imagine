@@ -46,7 +46,7 @@ def make_clip(folder):
 def open_clip(browser, width, clip):
     page = browser.new_page(viewport={"width": width, "height": 844 if width < 600 else 900})
     page.on("pageerror", lambda error: errors.append(f"{width}: {error}"))
-    page.goto(f"{BASE}/?lang=en&workspace=video")
+    page.goto(f"{BASE}/old?lang=en&workspace=video")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     if page.locator("#backend-toggle .name").inner_text().strip() != "MiniMax H3":
         page.click("#backend-toggle")

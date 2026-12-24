@@ -100,7 +100,7 @@ with stub() as base, sync_playwright() as playwright:
         "the published rate is the engine's own length rule",
         all(rate.seconds(text) == estimate_seconds(text) for text in (ENGLISH, CHINESE, "Hi")),
     )
-    page.goto(base + "/?workspace=voice")
+    page.goto(base + "/old?workspace=voice")
     page.wait_for_selector("#voice-text")
     page.fill("#voice-description", VOICE)
 

@@ -11,7 +11,7 @@ def check_case(browser, base, locale, failures):
     context = browser.new_context(viewport={"width": 1440, "height": 1000})
     context.add_init_script("localStorage.setItem('studio-keep','off');localStorage.setItem('studio-autoplay','off')")
     page = context.new_page()
-    page.goto(base + "/?workspace=music&lang=" + locale)
+    page.goto(base + "/old?workspace=music&lang=" + locale)
     page.locator("#music-style").fill("A gentle acoustic song.")
     page.locator("#music-lyrics").fill("[Verse]\nMorning light returns.")
     page.locator("#music-generate").click()
@@ -34,7 +34,7 @@ def check_case(browser, base, locale, failures):
     expected = "Test preview" if locale == "en" else "測試預覽"
     if any(value != expected for value in labels.values()):
         failures.append({"case": locale + "/music-test-badge", "labels": labels})
-    page.goto(base + "/?workspace=voice&lang=" + locale)
+    page.goto(base + "/old?workspace=voice&lang=" + locale)
     page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
     page.locator("#voice-templates-toggle").click()
     page.get_by_role("menuitem", name="Whisper" if locale == "en" else "耳語", exact=True).click()

@@ -48,7 +48,7 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
 
         # Music: a real stub run keeps the generating card up while the sheet opens.
-        page.goto(BASE + "/?workspace=music")
+        page.goto(BASE + "/old?workspace=music")
         page.wait_for_selector("#music-style", timeout=20000)
         page.fill("#music-style", "Progressive house EDM, 126 BPM")
         page.fill("#music-lyrics", "[Verse]\nMidnight on the wire")
@@ -75,7 +75,7 @@ def main():
             ),
             headers={"Content-Type": "application/json"},
         )
-        page.goto(BASE + "/?workspace=image")
+        page.goto(BASE + "/old?workspace=image")
         page.wait_for_selector("#shared-operation-details", state="visible", timeout=20000)
         page.click("#shared-operation-details")
         shared_image = sheet(page)
@@ -106,7 +106,7 @@ def main():
         # Video: the monitor state is driven, as the media suite does, because the stub
         # clip returns before a render can be watched. The settings travel the way the
         # shared operation sends them, so this covers that path too.
-        page.goto(BASE + "/?workspace=video")
+        page.goto(BASE + "/old?workspace=video")
         page.wait_for_selector("#video-prompt", timeout=20000)
         page.evaluate("""() => {
           const studio = document.getElementById('video-studio');
@@ -134,7 +134,7 @@ def main():
 
         # Voice: a real stub run, started from the form.
         context.request.post(BASE + "/api/v1/voice/backend", data={"backend": "auk_base"})
-        page.goto(BASE + "/?workspace=voice")
+        page.goto(BASE + "/old?workspace=voice")
         page.wait_for_function("document.getElementById('voice-studio')?.ready")
         page.locator("#voice-text").fill("A calm narrator with a warm, clear voice.")
         # Design mode needs a voice description as well as the script, or Generate stays disabled.

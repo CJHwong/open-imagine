@@ -15,7 +15,7 @@ URL = f"http://127.0.0.1:{sys.argv[1]}"
 
 
 def ready(page):
-    page.goto(URL)
+    page.goto(URL + "/old")
     page.wait_for_function("Boolean(formApi) && Boolean(run)")
 
 

@@ -31,7 +31,7 @@ def main():
             route.fulfill(response=response, json=body)
 
         page.route("**/operations/*/metadata", chord_metadata)
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         expect(page.locator("#media-music-mode")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#music-generate")).to_be_disabled()
         expect(page.get_by_role("heading", name="Songs", exact=True)).to_be_hidden()
@@ -170,7 +170,7 @@ def main():
         }, true);""")
         delayed = []
         other.route("**/operations/*/metadata", lambda route: delayed.append(route))
-        other.goto(base + "/?workspace=music")
+        other.goto(base + "/old?workspace=music")
         # The draft arrives with the words the last run kept; the fill sets the same ones.
         other.locator("#music-style").fill("English, warm piano pop, 88 BPM")
         expect(other.locator("#music-generate")).to_be_enabled()

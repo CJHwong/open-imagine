@@ -59,6 +59,16 @@
       "note": "",
       "sha256": "4f76417253f37d7fe5aab8d69beaf3017570e2ab611289c504968b2078a07236",
       "bytes": 154994
+    },
+    {
+      "name": "mediabunny",
+      "version": "1.66.8",
+      "file": "mediabunny.js",
+      "license": "MPL-2.0",
+      "source": "https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs",
+      "note": "Loaded only when a clip is cut, joined, imported or exported.",
+      "sha256": "e3792bdb58f6ea8de3d74a30b380057661a7621447a54df21090a0b3c8da8d8b",
+      "bytes": 767157
     }
   ]
 }

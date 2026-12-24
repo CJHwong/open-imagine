@@ -26,7 +26,7 @@ def voice_page(context):
     page = context.new_page()
     page.on("dialog", lambda dialog: dialog.accept())
     context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk_base"})
-    page.goto(URL + "/?workspace=voice")
+    page.goto(URL + "/old?workspace=voice")
     page.wait_for_function("document.getElementById('voice-studio').capabilities.modes.length === 3")
     page.wait_for_function("document.getElementById('media-voice-mode').getAttribute('aria-pressed') === 'true'")
     return page

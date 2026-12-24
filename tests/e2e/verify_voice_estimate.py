@@ -62,7 +62,7 @@ with stub() as base, sync_playwright() as playwright:
     page = browser.new_context(viewport={"width": 1440, "height": 1000}, locale="en-US").new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(base + "/?workspace=voice")
+    page.goto(base + "/old?workspace=voice")
     page.wait_for_selector("#voice-text")
 
     check(

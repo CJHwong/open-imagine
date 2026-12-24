@@ -149,7 +149,7 @@ def check_group(page, selector, case, failures):
 
 
 def check_workspace(page, base, workspace, width, locale, failures):
-    page.goto(base + "/?workspace=" + workspace + "&lang=" + locale)
+    page.goto(base + "/old?workspace=" + workspace + "&lang=" + locale)
     expect(page.locator("body")).to_have_attribute("data-media", workspace)
     show_controls(page)
     look = page.locator("#look" if workspace == "image" else "#video-look")
@@ -194,7 +194,7 @@ def check_case(browser, base, width, locale, failures):
     page = context.new_page()
     check_workspace(page, base, "image", width, locale, failures)
     assert context.request.post(base + "/video/backend", form={"backend": "minimax_h3_flash"}).ok
-    page.goto(base + "/?workspace=video&lang=" + locale)
+    page.goto(base + "/old?workspace=video&lang=" + locale)
     show_controls(page)
     expect(page.locator("#video-look")).to_be_hidden()
     assert page.evaluate("videoModeInForce().looks.length === 0")

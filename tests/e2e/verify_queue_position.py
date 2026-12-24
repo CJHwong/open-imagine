@@ -31,7 +31,7 @@ with sync_playwright() as playwright:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
 
-    page.goto(URL + "/?workspace=image")
+    page.goto(URL + "/old?workspace=image")
     page.wait_for_function('typeof kept !== "undefined" && Boolean(kept)')
 
     image_batch = {"queued": True}
@@ -94,7 +94,7 @@ with sync_playwright() as playwright:
     assert image_cancel["calls"] == 1, "a second press sent a second cancel"
     print("PASS a queued image batch can be cancelled from the strip", flush=True)
 
-    page.goto(URL + "/?workspace=video")
+    page.goto(URL + "/old?workspace=video")
     page.wait_for_function('typeof videoStudio !== "undefined" && Boolean(videoStudio)')
     page.evaluate("setPane('preview')")
     video_cancel = {"called": False}
@@ -121,7 +121,7 @@ with sync_playwright() as playwright:
     page.evaluate("videoStudio.setGenerationProgress(null, 0)")
     expect(page.locator("#video-render-status")).to_have_count(0)
 
-    page.goto(URL + "/?workspace=voice")
+    page.goto(URL + "/old?workspace=voice")
     page.wait_for_function(
         "() => typeof voiceStudio !== 'undefined' && Boolean(voiceStudio) && voiceStudio.ready",
         timeout=30000,

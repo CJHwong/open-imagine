@@ -448,6 +448,11 @@ directory therefore shows every script engine as `missing` until someone prepare
 
 `state` is `ready`, `missing` or `preparing`. `bytes` counts the declared downloads already on
 disk, and it grows while a prepare downloads. The server knows no total before the download.
+A model that is not ready carries `setup` when a prepare does not fetch its weights, such as
+MiniMax H3 on the Mac. It is the sentence that says how to install it. A prepare still builds
+the engine of such a model.
+A model with a prompt rewriter of its own carries `rewrite_modes`, the modes it rewrites. Without
+the field, a `rewrite` operation on that model is refused.
 A `preparing` model carries the `operation` id of its prepare. A model is ready when every
 file it declares is on disk, however it got there: no prepare is needed for files that are
 already in place. A cached hub snapshot with a link to a removed file, or one that lacks a

@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     page = browser.new_page()
-    page.goto(f"http://127.0.0.1:{sys.argv[1]}/?workspace=video")
+    page.goto(f"http://127.0.0.1:{sys.argv[1]}/old?workspace=video")
     # The edit effects below belong to LTX-2.5. The shipped video default is H3 Flash, which
     # has no adapter table, so the check names the model whose Edit it exercises.
     page.request.post(f"http://127.0.0.1:{sys.argv[1]}/api/v1/videos/backend", data={"backend": "ltx_2_5"})

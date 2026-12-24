@@ -25,7 +25,7 @@ with sync_playwright() as playwright:
         "progress": {"stage": "running", "step": 1, "total": 1},
     }
     page.route("**/api/v1/state*", lambda route: route.fulfill(json={**state, "active": operation}))
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     percent = page.locator("#shared-operation-percent")
     detail = page.locator(".music-generation-detail")
     label = page.locator("#shared-operation-label")

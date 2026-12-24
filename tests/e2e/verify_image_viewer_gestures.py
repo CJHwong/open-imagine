@@ -13,7 +13,7 @@ from style_controls import show_controls
 
 
 def prepare_image(page, base):
-    page.goto(base)
+    page.goto(base + "/old")
     show_controls(page)
     page.locator("#prompt").fill("A synthetic gesture test image.")
     page.locator("#advanced > summary").click()

@@ -128,7 +128,7 @@ def open_page(browser, record=None):
 
     page.route("**/api/v1/videos/plan", plan)
     page.route("**/video/operations", run)
-    page.goto(BASE + "/?lang=en")
+    page.goto(BASE + "/old?lang=en")
     page.evaluate("() => document.getElementById('media-video-mode').click()")
     page.wait_for_function(
         "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
@@ -166,7 +166,7 @@ def record_page(browser, capabilities, plan=None, run=None):
         page.route("**/api/v1/videos/plan", plan)
     if run is not None:
         page.route("**/video/operations", run)
-    page.goto(BASE + "/?lang=en")
+    page.goto(BASE + "/old?lang=en")
     page.evaluate("() => document.getElementById('media-video-mode').click()")
     page.wait_for_function(
         "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
@@ -608,7 +608,7 @@ def check_plan_before_submit(browser, files):
 
     page.route("**/api/v1/videos/plan", plan)
     page.route("**/video/operations", run)
-    page.goto(BASE + "/?lang=en")
+    page.goto(BASE + "/old?lang=en")
     page.evaluate("() => document.getElementById('media-video-mode').click()")
     page.wait_for_function(
         "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
@@ -728,7 +728,7 @@ def check_plan_held_past_wait(browser, files):
 
     page.route("**/api/v1/videos/plan", plan)
     page.route("**/video/operations", run)
-    page.goto(BASE + "/?lang=en")
+    page.goto(BASE + "/old?lang=en")
     page.evaluate("() => document.getElementById('media-video-mode').click()")
     page.wait_for_function(
         "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
@@ -1352,7 +1352,7 @@ def check_reorder_during_settle(browser, files):
 
     page.route("**/api/v1/videos/plan", plan)
     page.route("**/video/operations", run)
-    page.goto(BASE + "/?lang=en")
+    page.goto(BASE + "/old?lang=en")
     page.evaluate("() => document.getElementById('media-video-mode').click()")
     page.wait_for_function(
         "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
@@ -1433,7 +1433,7 @@ def check_media_size_caps(browser, files, folder):
         "**/video/operations",
         lambda route: route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held"})),
     )
-    page.goto(BASE + "/?lang=en")
+    page.goto(BASE + "/old?lang=en")
     page.evaluate("() => document.getElementById('media-video-mode').click()")
     page.wait_for_function(
         "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
@@ -1525,7 +1525,7 @@ def check_stale_plan_is_dropped(browser, files):
         route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
 
     page.route("**/api/v1/videos/plan", plan)
-    page.goto(BASE + "/?lang=en")
+    page.goto(BASE + "/old?lang=en")
     page.evaluate("() => document.getElementById('media-video-mode').click()")
     page.wait_for_function(
         "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
@@ -1721,7 +1721,7 @@ def check_gallery_doors(browser, files):
     voice_errors = []
     voice.on("pageerror", lambda error: voice_errors.append(str(error)))
     context.request.post(BASE + "/api/v1/voice/backend", data={"backend": "auk_base"})
-    voice.goto(BASE + "/?workspace=voice&lang=en")
+    voice.goto(BASE + "/old?workspace=voice&lang=en")
     voice.wait_for_function("document.getElementById('voice-studio').capabilities.modes.length === 3")
     choose_voice_profile(voice)
     voice.locator("#voice-text").fill("A take for the tray.")
@@ -1757,7 +1757,7 @@ def check_gallery_doors(browser, files):
         route.fulfill(response=answer, json={**answer.json(), "stub": False})
 
     music.route("**/operations/*/metadata", real_song)
-    music.goto(BASE + "/?workspace=music&lang=en")
+    music.goto(BASE + "/old?workspace=music&lang=en")
     music.locator("#music-style").fill("English, warm piano pop, 88 BPM")
     music.locator("#music-generate").click()
     music.locator(".music-song").first.wait_for(timeout=60000)
@@ -1779,7 +1779,7 @@ def check_gallery_doors(browser, files):
     image = context.new_page()
     image_errors = []
     image.on("pageerror", lambda error: image_errors.append(str(error)))
-    image.goto(BASE + "/?lang=en")
+    image.goto(BASE + "/old?lang=en")
     image.locator("#prompt").fill("A blue ceramic cup on a table")
     image.locator("#go").click()
     # The stage draws its menu again when the run settles, so the press waits for that.

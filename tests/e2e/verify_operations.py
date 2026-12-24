@@ -65,7 +65,7 @@ with sync_playwright() as tool:
     for tab in tabs:
         tab.on("pageerror", lambda error: errors.append(str(error)))
         tab.on("dialog", lambda dialog: dialog.accept())
-        tab.goto(URL)
+        tab.goto(URL + "/old")
         tab.locator("#go").wait_for()
     tabs[1].fill("#prompt", "Keep this unfinished draft")
     request = context.request
@@ -92,7 +92,7 @@ with sync_playwright() as tool:
     third = context.new_page()
     third.on("pageerror", lambda error: errors.append(str(error)))
     third.on("dialog", lambda dialog: dialog.accept())
-    third.goto(URL)
+    third.goto(URL + "/old")
     third.locator('#shared-operation[data-operation-id="' + operation_id + '"]:not([hidden])').wait_for()
     tabs.append(third)
     check("a new tab adopts the active operation", True)

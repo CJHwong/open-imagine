@@ -18,7 +18,7 @@ def verify_internal_brief(browser, base):
         window.artShowRewrite=helpers.showRewrite;return configure(helpers);
       };
     });""")
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.wait_for_function("()=>typeof window.artShowRewrite==='function'")
     page.evaluate("""()=>{
       const studio=document.querySelector('#music-studio');
@@ -110,7 +110,7 @@ def verify_artwork_workflow(browser, base, outcome):
     page.route("**/api/v1/operations", operation)
     page.route("**/api/v1/operations/fixture-brief", status)
     page.route("**/api/v1/operations/fixture-brief/result", result)
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.locator("#music-style").fill("Warm acoustic folk")
     page.locator("#music-lyrics").fill("" if outcome == "instrumental" else "[Verse]\nThe bird leaves its cage")
     page.locator("#music-generate").click()
@@ -176,7 +176,7 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page()
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         page.evaluate("""async () => {
           const {musicCoverPrompt, musicCoverNeedsRewrite, musicCoverImagePrompt} = await import('/page/lib/music-score.js');
           const fail = message => { throw Error(message); };

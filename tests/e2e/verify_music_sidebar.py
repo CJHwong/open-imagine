@@ -22,7 +22,7 @@ def main():
                     else None
                 ),
             )
-            page.goto(base + "/?workspace=music")
+            page.goto(base + "/old?workspace=music")
             show_controls(page)
             lyrics = page.locator("#music-lyrics")
             expect(lyrics).to_be_visible()

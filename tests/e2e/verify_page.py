@@ -372,7 +372,7 @@ with sync_playwright() as playwright:
     page.on("console", lambda message: message.type == "error" and errors.append(message.text))
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
-    page.goto(f"http://127.0.0.1:{PORT}/")
+    page.goto(f"http://127.0.0.1:{PORT}/old")
     page.screenshot(path=OUT + "0-empty.png")
 
     check(
@@ -1539,14 +1539,14 @@ with sync_playwright() as playwright:
         check(f"{name} makes the photo by a {expected}", shape["kind"] == expected, str(shape))
     page.evaluate("document.documentElement.dataset.theme = 'polaroid'")
     fresh = page.context.new_page()
-    fresh.goto(f"http://127.0.0.1:{PORT}/")
+    fresh.goto(f"http://127.0.0.1:{PORT}/old")
     check("a new tab keeps the theme", fresh.evaluate("document.documentElement.dataset.theme") == "polaroid")
     fresh.close()
     open_settings(page, "appearance")
     page.get_by_role("radio", name="Darkroom").click()
     page.keyboard.press("Escape")
     fresh = page.context.new_page()
-    fresh.goto(f"http://127.0.0.1:{PORT}/")
+    fresh.goto(f"http://127.0.0.1:{PORT}/old")
     check("a new tab keeps Darkroom", fresh.evaluate("document.documentElement.dataset.theme") is None)
     fresh.close()
     # Read the published gallery to choose the original short prompt, then wait

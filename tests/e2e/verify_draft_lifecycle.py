@@ -34,7 +34,7 @@ with sync_playwright() as tool:
     # The bracket migration below needs the templates of LTX.
     switched = context.request.post(URL + "/api/v1/videos/backend", data={"backend": "ltx_2_5"})
     assert switched.ok, switched.text()
-    page.goto(URL)
+    page.goto(URL + "/old")
     ready(page)
     page.fill("#prompt", "A blue ceramic bowl")
     page.locator("#steps").evaluate(
@@ -128,7 +128,7 @@ with sync_playwright() as tool:
     other = context.new_page()
     idle = context.request.get(URL + "/api/v1/state").json()
     other.route("**/api/v1/state*", lambda route: route.fulfill(json=idle))
-    other.goto(URL)
+    other.goto(URL + "/old")
     ready(other)
     page.fill("#prompt", "An earlier submission")
     page.click("#go")

@@ -271,7 +271,7 @@ with sync_playwright() as playwright:
     errors = []
     page.on("console", lambda message: message.type == "error" and errors.append(message.text))
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(f"http://127.0.0.1:{PORT}/")
+    page.goto(f"http://127.0.0.1:{PORT}/old")
     page.locator(RUN_IDLE).wait_for(state="visible", timeout=120000)
 
     # The smallest shape the form offers: this check is about which picture each result came

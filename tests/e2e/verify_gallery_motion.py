@@ -73,7 +73,7 @@ with sync_playwright() as playwright:
             else None
         ),
     )
-    page.goto("http://127.0.0.1:" + sys.argv[1], wait_until="domcontentloaded")
+    page.goto("http://127.0.0.1:" + sys.argv[1] + "/old", wait_until="domcontentloaded")
     page.wait_for_function("Boolean(customElements.get('video-gallery-preview'))")
     page.evaluate(
         """encoded => {

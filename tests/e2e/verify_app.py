@@ -1,0 +1,269 @@
+"""The page makes, keeps and shows work, and the old page stands at /old.
+
+Usage: uv run --with playwright python tests/e2e/verify_app.py <port> [chrome|chromium|firefox|webkit]
+
+Start the server with `uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>`.
+It needs no GPU. Chromium, Firefox and WebKit
+run with the builds that `playwright install` fetched.
+
+The check proves the parts that only a browser on the real server can prove: every module
+loads from its own address, a run goes through the API and stays in this browser, a picture
+that the old page keeps comes over, and each page leads to the other. The Studio must never see the
+prompt of a run from this page, so the check also reads the public state.
+"""
+
+import json
+import sys
+import tempfile
+import urllib.request
+
+from playwright.sync_api import expect, sync_playwright
+
+URL = f"http://127.0.0.1:{sys.argv[1]}"
+BROWSER = sys.argv[2] if len(sys.argv) > 2 else "chrome"
+FINISHED = "#wall .tile[data-id]:not(.waiting)"
+PROMPT = "A lighthouse made of folded paper"
+EARLIER = "A red kite over a grey sea"
+# One row as the old page's `keepImage` writes it, in the old page's own database.
+KEEP_EARLIER = """async prompt => {
+  const canvas = new OffscreenCanvas(64, 64);
+  canvas.getContext('2d').fillRect(0, 0, 64, 64);
+  const png = await canvas.convertToBlob();
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open('studio', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('images', {keyPath: 'id'});
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const write = db.transaction('images', 'readwrite');
+  write.objectStore('images').put({id: 'verify-earlier', at: Date.now(), prompt, png, width: 64, height: 64});
+  await new Promise(resolve => { write.oncomplete = resolve; });
+  db.close();
+}"""
+
+
+def launch(playwright):
+    if BROWSER == "webkit":
+        return playwright.webkit.launch()
+    if BROWSER == "firefox":
+        return playwright.firefox.launch()
+    return playwright.chromium.launch(channel="chrome" if BROWSER == "chrome" else None)
+
+
+def opened(context, path, problems):
+    page = context.new_page()
+    page.set_default_timeout(15000)
+    page.on("pageerror", lambda error: problems.append(f"{path}: {error}"))
+    page.on(
+        "response",
+        lambda answer: (
+            problems.append(f"{answer.status} {answer.url}")
+            if answer.status >= 400 and not answer.url.endswith("/api/v1/prompts")
+            else None
+        ),
+    )
+    page.goto(URL + path)
+    return page
+
+
+REFUSE_FILES = """const put = IDBObjectStore.prototype.put;
+IDBObjectStore.prototype.put = function (row, ...rest) {
+  const request = put.call(this, row, ...rest);
+  if (row?.blob instanceof Blob) this.transaction.abort();
+  return request;
+};"""
+
+
+def check_private_window(browser, problems):
+    """A private Safari window refuses every file in its database, and a finished picture never showed."""
+    context = browser.new_context(viewport={"width": 1180, "height": 800}, locale="en-US")
+    if BROWSER != "webkit":
+        context.add_init_script(REFUSE_FILES)
+    page = opened(context, "/", problems)
+    expect(page.locator("#toast")).to_contain_text("This private window cannot keep files")
+    expect(page.locator("#model")).to_contain_text("Qwen")
+    page.fill("#text", PROMPT)
+    page.click("#make")
+    expect(page.locator(FINISHED)).to_have_count(1, timeout=30000)
+    page.click("#prefs-open")
+    page.click("#prefs-browser")
+    expect(page.get_by_role("switch", name="Forget everything when I close this page")).to_be_disabled()
+    context.close()
+    print("PASS a window that keeps no files says so, and still shows what is made")
+
+
+def check_make(page):
+    expect(page.locator("#model")).to_contain_text("Qwen", timeout=15000)
+    page.fill("#text", PROMPT)
+    page.click("#make")
+    expect(page.locator(FINISHED)).to_have_count(1, timeout=30000)
+    page.reload()
+    expect(page.locator(FINISHED)).to_have_count(1)
+    print("PASS a picture is made and still there after a reload")
+
+
+def check_earlier_works(context, problems):
+    """Both pages share an address, so the works of the old page come over by themselves."""
+    page = opened(context, "/old", problems)
+    page.evaluate(KEEP_EARLIER, EARLIER)
+    page.close()
+    page = opened(context, "/", problems)
+    expect(page.locator(FINISHED)).to_have_count(2)
+    page.reload()
+    expect(page.locator(FINISHED)).to_have_count(2)
+    page.close()
+    print("PASS a work of the old page comes over, once")
+
+
+def check_private():
+    with urllib.request.urlopen(URL + "/api/v1/state") as answer:
+        assert PROMPT not in json.dumps(json.load(answer))
+    print("PASS the public state never names the prompt")
+
+
+def check_first_run(browser, problems):
+    """An empty server asks what to make. A model that no prepare can fetch is not offered."""
+    context = browser.new_context(viewport={"width": 1180, "height": 800}, locale="en-US")
+    by_hand = True
+
+    def empty(route):
+        body = route.fetch().json()
+        for model in body["models"]:
+            model.update(state="missing", missing=["Weights"], bytes=0)
+            if by_hand and model["id"].startswith("minimax_h3"):
+                model["setup"] = "Install the pack by hand."
+        route.fulfill(json=body)
+
+    context.route("**/api/v1/models", empty)
+    page = opened(context, "/", problems)
+    expect(page.locator("#setup[open]")).to_be_visible()
+    expect(page.locator("#setup label[data-kind=clip] input")).to_be_disabled()
+    expect(page.locator("#setup label[data-kind=clip]")).to_contain_text("By hand")
+    expect(page.locator("#setup label[data-kind=picture] input")).to_be_checked()
+    page.screenshot(path=f"/tmp/verify-app-setup-{BROWSER}.png")
+    page.keyboard.press("Escape")
+    page.locator("#actions [data-kind=clip]").first.click()
+    expect(page.locator("#model")).to_contain_text("LTX")
+    context.close()
+    context = browser.new_context(viewport={"width": 1180, "height": 800}, locale="en-US")
+    by_hand = False
+    context.route("**/api/v1/models", empty)
+    page = opened(context, "/", problems)
+    expect(page.locator("#setup-terms")).to_be_hidden()
+    page.locator("#setup label[data-kind=clip]").click()
+    expect(page.locator("#setup-terms")).to_contain_text("not licensed for use in the EU")
+    context.close()
+    print("PASS an empty server asks what to make, and offers only what it can fetch")
+
+
+def check_libraries(page):
+    """These load on demand, so a wrong address would show only when a person cuts a clip."""
+    for file, name in (("mediabunny.js", "Conversion"), ("abcjs.js", "default")):
+        assert page.evaluate("async ([file, name]) => name in await import(`/page/vendor/${file}`)", [file, name]), file
+    print("PASS the media and score libraries load")
+
+
+def check_stop_other(page):
+    """One GPU serves every caller, so a person at the page can stop a run that is not theirs."""
+    for headers in ({}, {"X-Studio-Private-Key": "somebody-else-0123456789abcdef-0123456789"}):
+        body = {"kind": "image", "backend": "qwen_image_2_1", "mode": "generate", "prompt": "Not yours to read"}
+        body |= {"size": "1024x1024", "steps": 40}
+        sent = page.request.post(URL + "/api/v1/operations", data=body, headers=headers)
+        assert sent.ok, sent.text()
+        card = page.locator(".theirs")
+        expect(card).to_contain_text("Another job is running", timeout=15000)  # an idle page looks every 5 seconds
+        assert "Not yours" not in page.content()
+        card.get_by_role("button", name="Stop", exact=True).click()
+        card.get_by_role("button", name="Stop it for everyone?").click()
+        expect(card).to_have_count(0)
+        for _ in range(20):
+            record = page.request.get(f"{URL}/api/v1/operations/{sent.json()['id']}", headers=headers).json()
+            if record["status"] != "stopping":
+                break
+            page.wait_for_timeout(500)
+        assert record["status"] == "cancelled", record["status"]
+    print("PASS a run from elsewhere can be stopped, private or not, and its words never show")
+
+
+def check_kinds(page):
+    """H3 Flash has no rewriter of its own, so only the Prompt Assistant can offer it one."""
+    page.route("**/api/v1/prompts", lambda route: route.fulfill(status=503, json={"error": "No language model."}))
+    for kind, model in (("clip", "H3"), ("voice", "AuK"), ("song", "ACE")):
+        page.locator(f"#actions [data-kind={kind}]").first.click()
+        expect(page.locator("#model")).to_contain_text(model)
+        expect(page.locator("#help-words")).to_be_hidden()
+    page.locator("#actions [data-kind=picture]").first.click()
+    expect(page.locator("#help-words")).to_be_visible()
+    page.unroute("**/api/v1/prompts")
+    page.reload()
+    page.locator("#actions [data-kind=clip]").first.click()
+    expect(page.locator("#help-words")).to_be_visible()
+    print("PASS each kind opens on its default model, and a rewrite shows only where there is one")
+
+
+def check_way_back(page):
+    page.click("#prefs-open")
+    page.click("#prefs-browser")
+    page.get_by_role("button", name="Open the old page").click()
+    page.wait_for_url(URL + "/old")
+    page.locator("[aria-controls=settings-dialog]").first.click()
+    page.locator("#settings-tab-appearance").click()
+    page.get_by_role("link", name="Open the new page").click()
+    page.wait_for_url(URL + "/")
+    expect(page.locator(FINISHED)).to_have_count(2)
+    print("PASS a person can go to the old page and come back")
+
+
+def check_phone_app(browser, problems):
+    """The phone app adds these three to the page. Its own listener refuses the pairing routes."""
+    context = browser.new_context(viewport={"width": 390, "height": 800}, locale="en-US")
+    context.add_init_script("window.told = []; window.PhoneBridge = {postMessage: word => told.push(word)};")
+    context.route("**/connect/**", lambda route: route.fulfill(status=403, body="forbidden"))
+    page = opened(context, "/", problems)
+    page.evaluate("document.documentElement.dataset.phoneApp = 'reachable'")
+    page.evaluate("""() => {
+      window.StudioClipboard = {read: async () => [{name: 'dot.png', mime: 'image/png', base64:
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='}]};
+      dispatchEvent(new Event('studio-clipboard-changed'));
+      dispatchEvent(new Event('studio-clipboard-changed'));
+    }""")
+    expect(page.locator("#paste")).to_have_count(1)
+    assert page.evaluate("async () => (await (await import('./import.js')).pasted())[0].size") > 60
+    page.evaluate("async () => (await import('./settings.js')).open('phone')")
+    page.get_by_role("button", name="Connection options").click()
+    assert page.evaluate("told") == ["connection"]
+    context.close()
+    print("PASS the phone app gets its connection button and its paste")
+
+
+def main():
+    problems: list[str] = []
+    with sync_playwright() as playwright:
+        browser = launch(playwright)
+        view = {"viewport": {"width": 1180, "height": 800}, "locale": "en-US"}
+        if BROWSER == "webkit":  # its other windows are private ones
+            context = playwright.webkit.launch_persistent_context(tempfile.mkdtemp(), **view)
+        else:
+            context = browser.new_context(**view)
+        page = opened(context, "/", problems)
+        check_make(page)
+        check_private_window(browser, problems)
+        check_private()
+        check_earlier_works(context, problems)
+        check_stop_other(page)
+        check_kinds(page)
+        check_libraries(page)
+        check_way_back(page)
+        check_phone_app(browser, problems)
+        check_first_run(browser, problems)
+        chinese = browser.new_context(viewport={"width": 390, "height": 800}, locale="zh-TW")
+        phone = opened(chinese, "/", problems)
+        expect(phone.locator("#places")).to_contain_text("製作")
+        assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        print("PASS a phone gets the Chinese page, and nothing is wider than the screen")
+        browser.close()
+    assert not problems, problems
+    print("PASS no page error and no missing file")
+
+
+main()

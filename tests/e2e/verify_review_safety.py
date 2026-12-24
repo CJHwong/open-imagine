@@ -94,7 +94,7 @@ failures = []
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     page = browser.new_page()
-    page.goto(f"http://127.0.0.1:{sys.argv[1]}/")
+    page.goto(f"http://127.0.0.1:{sys.argv[1]}/old")
     page.wait_for_function("typeof window.restoreStudioBundle === 'function'")
     for name, (content, rejected) in cases.items():
         outcome = page.evaluate(

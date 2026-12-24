@@ -22,7 +22,7 @@ with sync_playwright() as p:
     page = b.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto("http://127.0.0.1:" + sys.argv[1] + "/?workspace=video")
+    page.goto("http://127.0.0.1:" + sys.argv[1] + "/old?workspace=video")
 
     def edit():
         page.locator("#media-video-mode").click()

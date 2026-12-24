@@ -59,7 +59,7 @@ def swipe(page, direction, center=(195, 350)):
 
 
 def open_workspace(page, name):
-    page.goto(BASE + "/?workspace=" + name)
+    page.goto(BASE + "/old?workspace=" + name)
     expect(page.locator("#media-" + name + "-mode")).to_have_attribute("aria-pressed", "true")
     pane(page, "preview")
 
@@ -328,7 +328,7 @@ def check_rejected_starts(page):
 
 def check_picker_locks(page):
     other = page.context.new_page()
-    other.goto(BASE + "/?workspace=image")
+    other.goto(BASE + "/old?workspace=image")
     controls(other)
     # The default Turbo model pins eight steps, a run about as long as the page's idle poll,
     # so the page could miss the whole run. Qwen-Image-2.1 takes 40.

@@ -8,6 +8,7 @@ build cannot change under it, and an offline machine still runs the whole studio
 | `lit.js` | lit | 3.2.1 | BSD-3-Clause |
 | `abcjs.js` | abcjs | 6.6.1 | MIT |
 | `lame.min.js` | lamejs | 1.2.1 | LGPL-3.0 |
+| `mediabunny.js` | mediabunny | 1.66.8 | MPL-2.0 |
 | `htmx.min.js` | htmx.org | 2.0.4 | BSD-2-Clause |
 | `swagger-ui-bundle.js` | swagger-ui-dist | 5.25.3 | Apache-2.0 |
 | `swagger-ui.css` | swagger-ui-dist | 5.25.3 | Apache-2.0 |

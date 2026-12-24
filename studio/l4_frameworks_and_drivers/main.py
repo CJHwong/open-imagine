@@ -763,6 +763,7 @@ def assemble_studio(
             rewriter_slot=rewriter_slot,
         ),
         readiness=readiness,
+        rewriters={**rewriters, **(video_rewriters or {})},
     )
     return Studio(
         handler=make_handler(

@@ -15,7 +15,7 @@ URL = "http://127.0.0.1:" + sys.argv[1]
 def open_page(context):
     page = context.new_page()
     page.on("dialog", lambda dialog: dialog.accept())
-    page.goto(URL)
+    page.goto(URL + "/old")
     page.wait_for_function("typeof kept !== 'undefined' && Boolean(kept)")
     return page
 

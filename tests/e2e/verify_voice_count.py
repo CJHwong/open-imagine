@@ -29,7 +29,7 @@ def open_voice(browser, backend):
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.context.request.post(URL + "/api/v1/voice/backend", data={"backend": backend})
-    page.goto(URL + "/?lang=en&workspace=voice")
+    page.goto(URL + "/old?lang=en&workspace=voice")
     page.wait_for_function(
         "(id) => document.getElementById('voice-studio')?.capabilities?.backend_id === id", arg=backend
     )

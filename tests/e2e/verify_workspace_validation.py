@@ -14,7 +14,7 @@ pin_voice_backend(URL, "drama_3")
 with sync_playwright() as p:
     browser = p.chromium.launch()
     page = browser.new_page()
-    page.goto(URL + "/?workspace=voice")
+    page.goto(URL + "/old?workspace=voice")
     page.locator("details.voice-advanced").evaluate("(el) => el.open = true")
     limit = page.locator("#voice-param-max_tokens")
     limit.fill("4096")

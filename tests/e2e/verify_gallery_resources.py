@@ -104,7 +104,7 @@ with sync_playwright() as playwright:
         return lock;
       }}});
     """)
-    page.goto(URL)
+    page.goto(URL + "/old")
     page.wait_for_function(
         "typeof kept !== 'undefined' && kept && gallery.length === 256 && videoStudio.clips.length === 256 && voiceStudio.takesCount === 256"
     )
@@ -218,7 +218,7 @@ with sync_playwright() as playwright:
         }, ...rest);
       };
     """)
-    second.goto(URL)
+    second.goto(URL + "/old")
     second.wait_for_function(
         "typeof kept !== 'undefined' && kept && gallery.length === 256 && videoStudio.clips.length === 255 && voiceStudio.takesCount === 256"
     )

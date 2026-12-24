@@ -18,7 +18,7 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page()
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
         page.route("**/test-song/result", lambda route: route.fulfill(content_type="audio/wav", body=source.getvalue()))
         page.route(

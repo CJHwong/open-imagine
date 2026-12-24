@@ -24,7 +24,7 @@ def main():
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
         page.evaluate(
             """async encoded => {

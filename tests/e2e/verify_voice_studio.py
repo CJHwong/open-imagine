@@ -28,7 +28,7 @@ with sync_playwright() as tool:
         lambda route: route.fulfill(status=503, json={"error": "Status is temporarily unavailable."}),
     )
     context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk_base"})
-    page.goto(URL + "/?workspace=voice")
+    page.goto(URL + "/old?workspace=voice")
     page.locator("#voice-text").fill("This draft waits for the shared server state.")
     check("Voice waits for capabilities before generation", page.locator("#voice-generate").is_disabled())
     page.unroute("**/api/v1/state*")

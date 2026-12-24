@@ -78,7 +78,7 @@ with sync_playwright() as playwright:
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(URL)
+    page.goto(URL + "/old")
     page.wait_for_function(
         'typeof kept !== "undefined" && Boolean(kept) && Boolean(customElements.get("gallery-browser"))'
     )
@@ -266,7 +266,7 @@ with sync_playwright() as playwright:
         # Bulk download and deletion use existing owner actions and existing cross-tab stores.
         other = context.new_page()
         other.on("pageerror", lambda error: errors.append(str(error)))
-        other.goto(URL + "/?workspace=" + workspace)
+        other.goto(URL + "/old?workspace=" + workspace)
         other.wait_for_function(
             "workspace => document.querySelector(`gallery-browser[workspace=${workspace}]`)?.items.length === 16",
             arg=workspace,
@@ -404,7 +404,7 @@ with sync_playwright() as playwright:
     # It empties the video store, so it goes after every check that needs those clips.
     video_page = context.new_page()
     video_page.on("pageerror", lambda error: errors.append(str(error)))
-    video_page.goto(URL + "/?workspace=video")
+    video_page.goto(URL + "/old?workspace=video")
     video_page.wait_for_function(
         "() => videoStudio.clips.filter(clip => clip.kind === 'generated').length === 14", timeout=30000
     )

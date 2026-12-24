@@ -1,0 +1,79 @@
+/* Songs and sounds: the score window, ideas, lyrics help and the extra player keys. */
+#song-help { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+#song-help[hidden] { display: none; }
+#song-help select { width: auto; height: 28px; background-color: transparent; color: var(--soft); }
+#song-help .count { color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.window { width: min(960px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 0; border: 0; border-radius: var(--r12); background: var(--float); color: var(--text); box-shadow: var(--shadow); }
+.window[open] { display: flex; flex-direction: column; }
+.window::backdrop { background: rgb(0 0 0 / .55); }
+.window header, .window footer { display: flex; align-items: center; gap: 4px; padding: 10px 12px 10px 16px; }
+.window header b { flex: 1; font-weight: 600; }
+.window footer { flex-wrap: wrap; padding-left: 8px; }
+.window footer .main { margin-left: auto; height: 32px; padding: 0 14px; border: 0; border-radius: 6px; font-weight: 600; background: var(--text); color: var(--ground); }
+.window footer .main:disabled { opacity: .4; }
+.window .body { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 4px; display: grid; gap: 12px; align-content: start; }
+.window textarea.code { width: 100%; height: 220px; resize: vertical; }
+.score-page { display: grid; gap: 8px; width: 100%; }
+.said { margin: 0; color: var(--soft); font-size: 12px; }
+.paper { min-height: 96px; max-height: 52vh; overflow: auto; padding: 12px; border-radius: 6px; background: #fff; color: #111; }
+.paper svg { display: block; max-width: 100%; }
+.paper .lit, .paper .lit path { fill: #9b2f72; }
+#show:has(> .score-page) { place-items: stretch; } #show > .score-page { justify-self: center; height: 100cqh; max-width: 892px; padding: 12px 16px; grid-template-rows: auto minmax(0, 1fr) auto; }
+#show > .score-page .paper { min-height: 0; max-height: none; padding: 20px; border-radius: 12px; overscroll-behavior: contain; box-shadow: 0 0 0 1px var(--edge); }
+.paper .silent { fill-opacity: .3; stroke-opacity: .3; transition: fill-opacity 180ms, stroke-opacity 180ms; } .paper :is(.abcjs-chord, .abcjs-tempo, .abcjs-tempo *) { fill-opacity: 1; stroke-opacity: 1; }
+.filters { display: flex; gap: 8px; }
+.filters > * { flex: 1; min-width: 0; }
+.ideas { display: grid; gap: 2px; margin: 0 -8px; }
+.ideas button { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ideas button:hover { background: rgb(128 128 128 / .15); }
+.ideas b { font-weight: 600; }
+.ideas small { color: var(--soft); font-size: 12px; }
+.ideas span { grid-column: 1 / -1; color: var(--soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.lyrics { padding: 4px 0 8px; user-select: text; }
+.lyrics p { margin: 0; min-height: .6em; }
+.lyrics b { display: block; margin-top: 8px; color: var(--soft); font-size: 12px; font-weight: 500; }
+#story .slide { display: flex; align-items: center; gap: 8px; }
+#story .slide input { flex: 1; min-width: 0; }
+#story input[type=text] { width: 100%; height: 36px; margin-bottom: 10px; }
+#player .jump { flex: none; height: 28px; min-width: 28px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--soft); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
+#player .jump:hover { color: var(--text); background: rgb(128 128 128 / .15); }
+#speed { flex: none; width: auto; height: 28px; background-color: transparent; color: var(--soft); font-size: 12px; }
+.listen .art { width: min(240px, 34vh); aspect-ratio: 1; margin: 0 auto 12px; border-radius: 6px; object-fit: cover; display: block; }
+.tile.sound > .art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .38; border-radius: inherit; pointer-events: none; }
+#story .buttons { flex-wrap: wrap; }
+#hear { position: absolute; right: 0; bottom: -28px; font-size: 12px; }
+.window :is(textarea, input[type=search]), #story input[type=text], #story textarea { min-height: 28px; padding: 4px 8px; border: 0; border-radius: 6px; background: var(--field); color: var(--text); }
+.window textarea.code, #story textarea.code { padding: 8px; font: 12px/18px ui-monospace, Menlo, monospace; }
+#story textarea.code { width: 100%; resize: vertical; }
+.window .body { width: 100%; }
+#stop-live { position: fixed; left: 16px; bottom: 16px; z-index: 5; height: 32px; padding: 0 12px; background: var(--float); color: var(--text); box-shadow: var(--shadow); }
+#stop-live[hidden] { display: none; }
+.window .body { grid-template-columns: minmax(0, 1fr); }
+.ideas button { grid-template-columns: minmax(0, 1fr) auto; }
+.filters { flex-wrap: wrap; } .filters > * { flex: 1 1 140px; }
+
+/* ---- The player under a score ---- */
+.paper { position: relative; isolation: isolate; } .paper svg { cursor: pointer; user-select: none; } .band { position: absolute; z-index: -1; border-radius: 7px; background: #9b2f7224; box-shadow: inset 0 0 0 1.5px #9b2f7280; pointer-events: none; } .band.hint { background: #0000000a; box-shadow: none; } .band[hidden] { display: none; }
+.paper.no-chords .abcjs-chord { fill-opacity: .3; }
+.sheet-play { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--rim), 0 2px 6px light-dark(#0000000f, #00000059); color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+.sheet-play .go { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: #9b2f72; color: #fff; } .sheet-play .go:hover { background: #86265f; } .sheet-play .go:disabled { opacity: .4; } .sheet-play .go .i { width: 19px; height: 19px; --solid: 1; }
+.sheet-play input[type=range] { flex: 1; min-width: 60px; } .sheet-play output { flex: none; color: var(--text); } .sheet-play select { flex: none; width: auto; }
+.tracks { display: flex; gap: 6px; flex: none; } .tracks[hidden] { display: none; } :is(.tracks, .pace) .ghost { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px 0 10px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--rim); } :is(.tracks, .pace) .ghost[aria-pressed=true] { background: light-dark(#9b2f7217, #ec93c624); box-shadow: inset 0 0 0 1px light-dark(#9b2f7240, #ec93c640); color: light-dark(#7a245a, #f3b3d6); font-weight: 600; } .tracks .ghost[aria-pressed=false] { text-decoration: line-through; }
+@media (max-width: 599px) { .sheet-play { flex-wrap: wrap; gap: 8px 10px; } .sheet-play input[type=range] { flex: 1 1 90px; } .tracks { flex: 1; } :is(.tracks, .pace) .ghost { flex: 1; justify-content: center; padding: 0 8px; } #show > .score-page { padding: 8px 10px; } #show > .score-page .paper { padding: 12px; } }
+.band.span { background: #9b2f7212; box-shadow: inset 0 0 0 1.5px #9b2f7255; } .sheet-facts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; } .pace { display: flex; align-items: center; gap: 6px; flex: none; } .which { font-variant-numeric: tabular-nums; } .which:empty { display: none; } .pace .ghost:disabled { opacity: .4; }
+@media (max-width: 599px) { .sheet-play .ghost { min-width: 0; padding: 0 8px !important; } .pace .ghost { font-size: 0; gap: 0 !important; } .pace .which { font-size: 13px; margin-left: 5px; } }
+
+/* ---- The box for a song: its style and its lyrics are two fields, each with its name ---- */
+#words, #style-part, #lyrics-part { display: contents; } .part-head { display: none; }
+#words:has(#lyrics:not([hidden])) { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 10px; margin-top: 6px; }
+#words:has(#lyrics:not([hidden])) > div { display: flex; flex-direction: column; min-width: 0;  border-radius: 12px; background: light-dark(#00000006, #ffffff08); box-shadow: inset 0 0 0 1px light-dark(#0000001a, #ffffff1f); transition: box-shadow var(--quick), background var(--quick); } #words:has(#lyrics:not([hidden])) > div:focus-within { background: none; box-shadow: inset 0 0 0 1.5px light-dark(#9b2f72, #ec93c6); }
+#words:has(#lyrics:not([hidden])) .part-head { display: flex; align-items: center; gap: 8px; height: 27px; box-sizing: border-box; padding: 3px 6px 0 14px; } .part-head label { font-size: 13px; font-weight: 600; } .part-head .ghost { height: 24px; } #style-part .part-head .ghost { margin-left: auto; }
+#words:has(#lyrics:not([hidden])) :is(#text, #lyrics) { flex: 1 0 auto; box-sizing: border-box; min-height: 41px; max-height: clamp(96px, 24vh, 212px); padding: 1px 14px 5px; font-size: 16px; line-height: 25px; }
+/* Narrow: each field is one line beside its name. Only words that need more room get lines of their own below it. */
+@container main (max-width: 640px) {
+  #words:has(#lyrics:not([hidden])) { grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: 2px; } #words:has(#lyrics:not([hidden])) > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; } #words:has(#lyrics:not([hidden])) .part-head { display: contents; }
+  .part-head label { grid-area: 1 / 1; padding-left: 12px; } .part-head > :is(.ghost, #song-help) { grid-area: 1 / 3; margin-right: 4px; } #words:has(#lyrics:not([hidden])) #typed, #words:has(#lyrics:not([hidden])) :is(#style-part, #lyrics-part) > textarea { grid-area: 1 / 2; }
+  #words:has(#lyrics:not([hidden])) :is(#text, #lyrics) { min-height: 34px; padding: 4px 10px 5px; } #words > div:not(.long) .count { display: none; }
+  #words > .long label { padding-top: 8px; padding-bottom: 4px; } #words:has(#lyrics:not([hidden])) > .long > :is(#typed, textarea) { grid-area: 2 / 1 / 3 / -1; } #words:has(#lyrics:not([hidden])) .long :is(#text, #lyrics) { padding: 1px 12px 8px; }
+}
+@media (max-width: 599px) { #words:has(#lyrics:not([hidden])) { margin: 4px 0 !important; } }

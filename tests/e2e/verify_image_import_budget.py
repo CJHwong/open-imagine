@@ -43,7 +43,7 @@ def main():
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": 1280, "height": 1000})
         page.add_init_script("localStorage.setItem('studio-keep','off')")
-        page.goto("http://127.0.0.1:" + sys.argv[1] + "/?workspace=video")
+        page.goto("http://127.0.0.1:" + sys.argv[1] + "/old?workspace=video")
         submissions = []
         page.on(
             "request",

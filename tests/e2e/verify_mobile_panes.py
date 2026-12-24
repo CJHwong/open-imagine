@@ -20,7 +20,7 @@ def check(name, passed, detail=""):
 
 def check_intermediate_layout(browser, lang):
     page = browser.new_page(viewport={"width": 935, "height": 1094})
-    page.goto(f"{BASE}/?workspace=image&lang={lang}")
+    page.goto(f"{BASE}/old?workspace=image&lang={lang}")
     page.locator("label[for=mode-edit]").click()
     sizes = page.locator("#edit-sizes")
     sizes.locator("button").first.wait_for()
@@ -53,7 +53,7 @@ def check_intermediate_layout(browser, lang):
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     page = browser.new_page(viewport={"width": 390, "height": 844})
-    page.goto(BASE + "/?workspace=image")
+    page.goto(BASE + "/old?workspace=image")
     page.wait_for_function("Boolean(formApi)")
     page.wait_for_timeout(400)
 
@@ -92,7 +92,7 @@ with sync_playwright() as tool:
     check("the preview closes the controls", page.locator("#form").evaluate("node => !node.getClientRects().length"))
     check("the stage is back", page.locator("#image-stage").is_visible())
 
-    page.goto(BASE + "/?workspace=music")
+    page.goto(BASE + "/old?workspace=music")
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
     page.locator('.pane-switch [data-pane="gallery"]').click()
     page.wait_for_timeout(400)
@@ -109,7 +109,7 @@ with sync_playwright() as tool:
     # Touch browsers can leave :hover on the last button tapped.
     for width, touch in ((600, True), (800, False), (900, True)):
         middle = browser.new_page(viewport={"width": width, "height": 900}, has_touch=touch)
-        middle.goto(BASE + "/?workspace=video")
+        middle.goto(BASE + "/old?workspace=video")
         toggle = middle.locator("#controls-toggle")
         toggle.wait_for()
         panel = middle.locator("#controls-panel")

@@ -17,7 +17,7 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
         page.evaluate(
             """async encoded => {

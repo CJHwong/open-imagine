@@ -37,7 +37,7 @@ def main():
             page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
             if workspace == "voice":
                 context.request.post(BASE + "/api/v1/voice/backend", data={"backend": "auk_base"})
-            page.goto(BASE + "/?lang=en&workspace=" + workspace)
+            page.goto(BASE + "/old?lang=en&workspace=" + workspace)
             if workspace == "image":
                 field, button, selector = "#prompt", "#go", "#strip .frame"
             elif workspace == "video":

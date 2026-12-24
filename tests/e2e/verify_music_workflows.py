@@ -73,7 +73,7 @@ def verify_automatic_instrumental(browser, base):
         )
 
     page.route("**/operations/*/metadata", metadata)
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.locator("#music-style").fill("Gentle acoustic piano")
     expect(page.locator("#music-instrumental")).to_have_count(0)
     expect(page.locator("#music-lyrics")).to_be_visible()
@@ -136,7 +136,7 @@ def verify_automatic_instrumental(browser, base):
 def verify_cancel_restores_words(browser, base):
     """Run keeps the words it sent and resets the count, and Cancel puts the count back."""
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
     page.evaluate("document.querySelector('music-studio').setKeeping(false)")
     page.locator("#music-style").fill("Gentle acoustic piano")
@@ -168,7 +168,7 @@ def verify_failure_restores_inputs(browser, base, audio):
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
     page.evaluate("document.querySelector('music-studio').setKeeping(false)")
     page.locator("#music-style").fill("Gentle acoustic piano")
@@ -223,7 +223,7 @@ def verify_score_sheet(browser, base):
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
     page.locator("#music-style").fill("Warm piano pop")
     page.locator('label[for="music-mode-plan"]').click()
@@ -258,7 +258,7 @@ def verify_reload_cancel_restores(browser, base, audio):
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
     page.locator("#music-style").fill("Warm piano pop")
     page.locator("#music-lyrics").fill("[Verse]\nA long morning")
@@ -333,7 +333,7 @@ def verify_source_across_tabs(browser, base, audio):
     errors = []
     for page in (first, second):
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
     try:
         # A run's link claims its recording before the song imports, and the form may drop the
@@ -417,7 +417,7 @@ def verify_source_survives_sweep(browser, base, audio):
     context.add_init_script(SWEEP_AFTER_SOURCE_WRITE)
     page = context.new_page()
     try:
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
         page.evaluate(
             "async () => { window.musicStore = await import('/page/lib/music-store.js'); window.sweepNext = true; }"
@@ -468,7 +468,7 @@ def verify_reset(browser, base):
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     dialogs = []
     page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.accept()))
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
     page.locator("#music-style").fill("Reset probe")
     page.locator("#music-lyrics").fill("[Verse]\nA line to reset")
@@ -543,7 +543,7 @@ def main():
             route.fulfill(response=answer, json=body)
 
         page.route("**/operations/*/metadata", metadata)
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         expect(page.locator("#workspace-tabs button")).to_have_text(["Image", "Video", "Voice", "Music"])
         expect(page.locator("#backend-toggle .name")).to_have_text("YuE2")
         expect(page.locator("#music-empty-hint")).to_have_text(

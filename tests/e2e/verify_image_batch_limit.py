@@ -19,7 +19,7 @@ with sync_playwright() as tool:
     for reference_count, count in ((10, 1), (8, 2)):
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         page.add_init_script("localStorage.setItem('studio-keep','off')")
-        page.goto(URL)
+        page.goto(URL + "/old")
         page.wait_for_function("Boolean(formApi && run)")
         page.locator("label[for=mode-edit]").click()
         files = []

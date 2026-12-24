@@ -47,7 +47,7 @@ with sync_playwright() as playwright:
     errors = []
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(URL)
+    page.goto(URL + "old")
     # The settings menu also carries the language entries; the themes carry data-theme.
     expect(page.locator("#settings-dialog [role=radio][data-theme]")).to_have_count(8)
     # Populate real components through the stub, so media styles are checked too.
@@ -133,7 +133,7 @@ with sync_playwright() as playwright:
         page.reload()
         expect(page.locator("html")).to_have_attribute("data-theme", theme)
         fresh = context.new_page()
-        fresh.goto(URL)
+        fresh.goto(URL + "old")
         expect(fresh.locator("html")).to_have_attribute("data-theme", theme)
         fresh.close()
         page.locator("#theme-toggle").focus()

@@ -20,7 +20,7 @@ with sync_playwright() as tool:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk_base"})
-    page.goto(URL + "/?workspace=voice")
+    page.goto(URL + "/old?workspace=voice")
     page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'auk_base'")
     check("Voice starts with AuK", page.locator("#backend-toggle .name").inner_text().strip() == "AuK")
     check("Design starts with no invented voice", page.locator("#voice-description").input_value() == "")

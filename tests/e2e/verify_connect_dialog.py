@@ -78,7 +78,7 @@ def verify_first_pairing(browser):
     context.route("**/connect/**", PairingFixture())
     page = context.new_page()
     try:
-        page.goto(URL + "/?lang=en")
+        page.goto(URL + "/old?lang=en")
         open_settings(page, "phone")
         page.locator("#settings-phone-open").click()
         page.locator("#connect-pair").click()
@@ -126,7 +126,7 @@ def verify_case(browser, width, locale):
     page.on("pageerror", lambda error: errors.append(str(error)))
     case = f"{width}px {locale}"
     try:
-        page.goto(URL + "/?lang=" + locale)
+        page.goto(URL + "/old?lang=" + locale)
         expect(page.locator("html")).to_have_attribute("lang", locale)
         open_pairing(page)
         bounds = geometry(page)
@@ -185,7 +185,7 @@ def verify_phone_app(browser, width, locale, in_app, touch=None):
     page = context.new_page()
     case = f"{width}px {locale} {'in the app' if in_app else 'in a browser'}{'' if touch == (width < 600) else ', no touch'}"
     try:
-        page.goto(URL + "/?lang=" + locale)
+        page.goto(URL + "/old?lang=" + locale)
         page.wait_for_function("!document.querySelector('#backend-toggle').disabled")
         if in_app:
             page.evaluate("document.documentElement.dataset.phoneApp = 'reachable'")

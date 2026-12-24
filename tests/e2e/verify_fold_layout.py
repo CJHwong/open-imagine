@@ -195,7 +195,7 @@ def check_workspace(browser, base, spec, failures):
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(base + "/?workspace=" + workspace)
+    page.goto(base + "/old?workspace=" + workspace)
     expect(page.locator("body")).to_have_attribute("data-media", workspace)
     seed_result(page, workspace, field, generate, result)
     chosen = selected_result(page, workspace)
@@ -233,7 +233,7 @@ def check_long_picker(browser, base, failures):
     context = browser.new_context(viewport={"width": 344, "height": 882}, is_mobile=True, has_touch=True)
     context.add_init_script("localStorage.setItem('studio-keep', 'off')")
     page = context.new_page()
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.locator('.pane-switch [data-pane="controls"]').tap()
     style = page.locator("#music-style")
     draft = "pop, Keep a foldable picker draft."
@@ -310,7 +310,7 @@ def check_mouse_picker(browser, base, failures):
     context = browser.new_context(viewport={"width": 768, "height": 748})
     context.add_init_script("localStorage.setItem('studio-keep', 'off')")
     page = context.new_page()
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.locator(".music-advanced-fields > summary").click()
     native = page.locator("#music-count")
     native.click()

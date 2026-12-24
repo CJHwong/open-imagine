@@ -51,7 +51,7 @@ with stub() as base, sync_playwright() as playwright:
     page = browser.new_context(viewport={"width": 1520, "height": 1150}, locale="en-US").new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.wait_for_selector("#music-generate")
     page.fill("#music-style", "warm acoustic folk")
     page.wait_for_timeout(300)

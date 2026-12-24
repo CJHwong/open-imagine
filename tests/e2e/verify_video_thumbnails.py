@@ -74,7 +74,7 @@ def main():
             }""",
                 {"encoded": encoded, "poster": poster_data if stored else ""},
             )
-            page.goto(BASE + "/?workspace=video&lang=en")
+            page.goto(BASE + "/old?workspace=video&lang=en")
             strip = "#video-gallery .video-clip video-gallery-preview"
             page.locator(strip).wait_for(state="visible")
             if motion == "no-preference":

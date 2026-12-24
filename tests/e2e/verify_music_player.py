@@ -24,7 +24,7 @@ def main():
         page.route(
             "**/operations/*/result", lambda route: route.fulfill(content_type="audio/wav", body=fixture.getvalue())
         )
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         # A song this tab started plays on arrival by design. This suite drives the
         # transport from a stopped song, so the preference starts off.
         page.evaluate("localStorage.setItem('studio-autoplay', 'off')")

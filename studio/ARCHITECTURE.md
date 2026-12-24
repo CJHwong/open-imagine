@@ -313,6 +313,11 @@ H3-Image on CUDA and YuE2 on CUDA build a quantized pack on the first start and 
 
 ## The page
 
+`web/app/` is the page, served from the root. It is plain modules with no bundler, and it shares the API and
+`web/vendor/` with the old page, and nothing else. [The page](../docs/explanation/page.md) records its rules.
+
+The rest of this section describes the old page, which stands at `/old` for a while and then goes away.
+
 `web/page.html` holds the layout and workspace wiring. The other page logic lives in modules under `web/lib/` and `web/components/`,
 which the static route serves. `web/PAGE-REFACTOR.md` is the design for taking it apart into Lit components, light DOM, with no bundler. Read it before you change how the page is built. It also lists the ids, roles and attributes that the e2e checks pin, and those must not move: `tests/e2e/verify_ui.py` is the executable version of that contract.
 

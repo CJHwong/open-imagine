@@ -73,7 +73,7 @@ with stub() as url, sync_playwright() as playwright:
     page.on("pageerror", lambda error: errors.append(str(error)))
     plans = []
     page.on("request", lambda request: plans.append(request.url) if request.url.endswith("/videos/plan") else None)
-    page.goto(url)
+    page.goto(url + "/old")
     page.click("#media-video-mode")
     page.wait_for_selector("#video-prompt")
 

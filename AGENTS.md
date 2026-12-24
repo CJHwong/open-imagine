@@ -109,6 +109,7 @@ Run this flow when you add a backend. Also run it when you change one: its capab
    - `tests/e2e/verify_backends.py`, against `uv run studio --port <port> --backend <id>`.
    - `tests/e2e/verify_page.py` and `tests/e2e/verify_storage.py`, if the page changed.
    - `tests/e2e/verify_ui.py`, against `uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>`, if a control on the page changed. It needs no GPU, but it switches models, so the server has to offer more than one.
+   - `tests/e2e/verify_app.py`, against `uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>`, if a file in `web/app/` changed. It needs no GPU.
    - `tests/e2e/verify_batch.py`, if a batch changed. It makes four pictures of four subjects and edits them twice, once without a press and once with one, so it needs the GPU and about twenty minutes.
    - In the browser, one generate, one edit, and one cancel during a run.
 10. **Get a review.** Get an independent code review of the change. Fix each finding the way step 7 says, then run steps 8 and 9 again.

@@ -23,7 +23,7 @@ with sync_playwright() as tool:
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(URL + "/?workspace=music")
+    page.goto(URL + "/old?workspace=music")
     page.wait_for_function("document.getElementById('music-studio')?.capabilities")
     page.fill("#music-style", "warm analog synth")
     check("the reference head offers the recorder", page.locator("#music-reference-record").is_visible())

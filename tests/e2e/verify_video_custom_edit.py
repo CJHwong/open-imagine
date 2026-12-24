@@ -10,7 +10,7 @@ with sync_playwright() as playwright:
     page = browser.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(f"http://127.0.0.1:{sys.argv[1]}/?workspace=video")
+    page.goto(f"http://127.0.0.1:{sys.argv[1]}/old?workspace=video")
     expect(page.locator("#video-adapters-toggle")).to_be_hidden()
     page.locator("label[for=video-mode-edit]").click()
 

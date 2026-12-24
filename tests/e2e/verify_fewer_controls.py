@@ -68,7 +68,7 @@ def fixtures(folder):
 def open_page(context, workspace):
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(f"{workspace}: {error}"))
-    page.goto(f"{BASE}/?lang=en&workspace={workspace}")
+    page.goto(f"{BASE}/old?lang=en&workspace={workspace}")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     return page
 

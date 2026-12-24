@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     page = browser.new_page(reduced_motion="no-preference")
-    page.goto(f"http://127.0.0.1:{sys.argv[1]}/")
+    page.goto(f"http://127.0.0.1:{sys.argv[1]}/old")
     page.wait_for_function("Boolean(stage && strip && drafts && !drafts.loading())")
     # Reproduce a result arriving and being rendered again before the next paint.
     page.evaluate("""async () => {

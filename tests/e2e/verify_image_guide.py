@@ -70,7 +70,7 @@ with sync_playwright() as tool:
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(URL + "/?lang=en&workspace=image")
+    page.goto(URL + "/old?lang=en&workspace=image")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     offered = {model["id"] for model in page.request.get(URL + "/api/v1/studio").json()["image"]["backends"]}
     check("the server offers both models", {"krea_2", "qwen_image_2_1"} <= offered, sorted(offered))

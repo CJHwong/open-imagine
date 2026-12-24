@@ -9,7 +9,7 @@ base = f"http://127.0.0.1:{int(sys.argv[1])}"
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     page = browser.new_page()
-    page.goto(base)
+    page.goto(base + "/old")
     page.locator("#prompt").fill("A red apple")
     advanced = page.locator("#advanced > summary")
     advanced.click()
@@ -111,7 +111,7 @@ with sync_playwright() as tool:
     expect(warning).to_be_visible()
     page.evaluate("strip.drop(gallery[0].id)")
     page.evaluate("drafts.flushed()")
-    page.goto(base + "/?lang=zh-TW")
+    page.goto(base + "/old?lang=zh-TW")
     expect(page.locator("#thumbs .thumb")).to_have_count(1)
     assert page.evaluate("imageDraft().references.map(r=>[r.sourceBackend,r.sourceSeed])") == [
         ["qwen_image_2_1_turbo", large]
