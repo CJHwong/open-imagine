@@ -1295,6 +1295,8 @@ See [docs/reference/prompt-assistant.md](docs/reference/prompt-assistant.md).
 
 ## Installed model plugins
 
+A model plugin is a Python package that adds models. The agent skills in `plugins/open-imagine` are something else.
+
 Installed and enabled model plugins appear in `/api/v1/studio` with their own capabilities.
 Their IDs work with the existing Image, Video, Voice and batch operation endpoints. Always read
 the selected model's modes, parameters, sizes and limits; built-in model recipes do not apply
@@ -1711,15 +1713,14 @@ A rewriter with no measured footprint cannot be checked, so its rewrite frees th
 first, as under `immediate`.
 
 `POST /api/v1/memory/release` frees every model under either policy. The page's
-workspace switch follows the policy. Settings > Generation lists the resident models by
+workspace switch follows the policy. **Settings → Memory** lists the loaded models by
 name and has a Release button that calls this route; during a run the route answers `409`
 and the button says to wait for the run to end.
 
 ## Model storage and cleanup
 
-Settings is a modal with Appearance, Generation, Library and Model storage sections.
-Appearance and Library preferences belong to the browser; Generation policy and model
-files are shared by everyone using the server.
+In the page, **Settings → Model storage** uses these routes. The model files and the memory
+policy are shared by everyone who uses the server.
 
 `GET /api/v1/model-storage` lists provider-declared installed assets, including optional
 models hidden from the model picker. It returns `available`, an inventory `revision`,

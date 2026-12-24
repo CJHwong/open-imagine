@@ -45,11 +45,18 @@ Phone access starts off. Open **Settings → Phone → Pair a phone**, scan the 
 
 The app source lives in `apps/phone`. Its Flutter and Rust builds run separately from the Python studio.
 
+## Settings and model storage
+
+The gear in the page opens **Settings**: the theme and language, what this browser keeps, the memory of the server, the phone app, licenses and help.
+**Model storage** lists the models on the server. Select models, press **Review what goes**, and check the list before you remove anything.
+Files that another model needs stay. The studio must be idle, and a removed model downloads again on its next run.
+See [API.md](API.md#model-storage-and-cleanup) for what cleanup never touches.
+
 ## Documentation
 
 | I want to… | Read |
 |---|---|
-| Learn the workflow | [Generate and edit a first image](docs/tutorials/first-image.md) |
+| Learn the workflow | [Make and change a first picture](docs/tutorials/first-image.md) |
 | Complete a task | [Set up models](docs/how-to/set-up-models.md) · [Work with media](docs/how-to/work-with-media.md) · [Use the API](docs/how-to/use-the-api.md) · [Open from another device](docs/how-to/open-from-another-device.md) · [Add a model plugin](docs/how-to/add-a-model-plugin.md) |
 | Look up a setting or contract | [CLI and configuration](docs/reference/configuration.md) · [Models](docs/reference/models.md) · [API](API.md) |
 | Understand the design | [Shared operations](docs/explanation/operations-and-storage.md) · [Measurements](docs/explanation/design-decisions.md) · [Architecture](studio/ARCHITECTURE.md) |
@@ -61,14 +68,3 @@ The rendered API reference with request examples is at **http://127.0.0.1:8765/a
 ## License
 
 The code is under the [MIT License](LICENSE). Each model's weights have their own license: see [model licenses](docs/reference/model-licenses.md).
-
-### Settings and model storage
-
-Open **Settings** in the header for theme previews and language, shared generation policy,
-and browser gallery preferences. **Model storage** lists downloaded built-in models,
-including optional models hidden from the picker. Select models, review the files and
-estimated space to reclaim, then choose **Remove files**. Dedicated runtimes are opt-in;
-shared assets stay until every owning model is selected. Studio must be idle to remove
-files. Generated results and configured user LoRAs are preserved. Downloads can be restored
-by running the model again or following its weight setup recipe. See [API.md](API.md#model-storage-and-cleanup)
-for cleanup scope and protected locations.

@@ -125,6 +125,17 @@ prevents framework drivers from reaching model gateways outside the composition 
 Tests mirror the same media/model paths. Add a new model as a new package, including
 when it shares an engine or publisher with an existing model.
 
+## Names that look alike
+
+| Name | What it is |
+|---|---|
+| `studio/plugins/` | The public toolkit that a model plugin imports. Other packages depend on this path, so it does not move |
+| Model plugin | A Python package, installed beside the studio, that adds models to the server |
+| `examples/sample_models/` | A model plugin to copy. Its models draw on the CPU and hold no weights |
+| `plugins/open-imagine/` | The agent skills for Claude Code and Codex. They add no model |
+| `gateways/<workspace>/<platform>/<model>/` | One built-in model |
+| `gateways/**/*_runtime/` and `shared/` | An engine or code that several models use. Not a model |
+
 ## External model plugins
 
 Installed entry points under `open_imagine.models.image`, `.video`, and `.voice` extend
@@ -319,7 +330,7 @@ H3-Image on CUDA and YuE2 on CUDA build a quantized pack on the first start and 
 The rest of this section describes the old page, which stands at `/old` for a while and then goes away.
 
 `web/page.html` holds the layout and workspace wiring. The other page logic lives in modules under `web/lib/` and `web/components/`,
-which the static route serves. `web/PAGE-REFACTOR.md` is the design for taking it apart into Lit components, light DOM, with no bundler. Read it before you change how the page is built. It also lists the ids, roles and attributes that the e2e checks pin, and those must not move: `tests/e2e/verify_ui.py` is the executable version of that contract.
+which the static route serves. `web/PAGE-REFACTOR.md` (which goes away with the old page) is the design for taking it apart into Lit components, light DOM, with no bundler. Read it before you change how the page is built. It also lists the ids, roles and attributes that the e2e checks pin, and those must not move: `tests/e2e/verify_ui.py` is the executable version of that contract.
 
 A model switch reloads the page. `web/lib/switch-carry.js` holds the inputs the next model
 shares across that reload, and the next page reads them once. Each workspace names what it

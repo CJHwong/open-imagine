@@ -32,8 +32,8 @@ trigger = "film still"
 
 The tested file's SHA-256 is
 `ad4812903c6f6b8966885d09dff23344422d0d1f8b2bebad038f8a802f55e30a`.
-Studio offers the adapter in Generate and Edit. The page's Add-ons slider starts at
-zero; move it to select the adapter. API requests select it explicitly:
+Studio offers the adapter for new pictures and for changes. In the page it stands under
+**Settings → LoRAs**. Its slider starts at zero; move it to select the adapter. API requests select it explicitly:
 
 ```json
 {

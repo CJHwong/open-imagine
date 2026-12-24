@@ -24,7 +24,7 @@ updates:
       - '*'
 - package-ecosystem: pip
   directories:
-  - /examples/model_plugin
+  - /examples/sample_models
   - /studio/l3_interface_adapters/gateways/video/mlx/minimax_h3
   schedule:
     interval: weekly

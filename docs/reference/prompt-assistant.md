@@ -13,13 +13,13 @@ fetches the guide and the weights that list names. A prompt route answers 503 un
 on disk. The section [What is proven](#what-is-proven) separates what is built, what a
 real-model run verified, and what is not verified.
 
-The page offers **Enhance** and **Refine** beside the image and video prompt boxes when a
-Prompt Profile covers the current target model. The answer opens as a preview: Apply writes
-the draft, and nothing writes it before Apply. Refine opens a short instruction input. A
+The page offers both under **Add detail** when a Prompt Profile covers the current model.
+Enhance writes the words again, and Refine changes them as a short instruction says. The answer
+opens as a preview, and nothing reaches the box before **Use these words**. A
 chooser names the writing model when the studio offers more than one. The page sends the
 request's `profile`, `target_mode`, `duration_seconds`, `reference_labels`, and, when the
-tray knows them, `image_labels`. A request whose prompt, references, plan labels, mode,
-duration or target model changed while it ran is marked stale and is not applied.
+tray knows them, `image_labels`. When the words in the box change while a request runs, the page drops the
+answer.
 
 On CUDA each model runs in a PEP 723 child with pinned torch, transformers and accelerate.
 The child streams the answer, keeps the last text prompt's KV cache, and reports its tokens,
@@ -77,7 +77,7 @@ as they are.
 | Synchronous HTTP routes, no operation record. | A prompt takes seconds. The caller waits for the text. | Closing the connection cancels the request. There is no cancel route and no progress poll. The request still takes the queue's one slot and answers 409 while a queued or running operation owns it. |
 | Refuse unsupported input before the lock. | An unknown model, an operation the model does not serve, pictures for a text-only model, a mode that takes no pictures: each costs nothing and frees no other model. | None. |
 
-## Plugin contract
+## Model plugin contract
 
 Entry point group: `open_imagine.models.language`. The name of the entry point is the model ID.
 Two records are accepted.

@@ -1,10 +1,7 @@
 # Generate music with YuE2
 
-> The steps below name the controls of the old page, at **http://127.0.0.1:8765/old**.
-
-Music offers two outputs: **Generate** makes a song, and **Compose** makes sheet music.
-A reference recording is the source, so it turns Generate into a cover and Compose into
-a transcription. Songs remain 48 kHz stereo; score-only results can be inspected, edited,
+Music has two outputs: a song, or only its score. In the API these are the modes `generate` and `plan`.
+With a reference recording they become `cover` and `transcribe`. Songs remain 48 kHz stereo; score-only results can be inspected, edited,
 downloaded and rendered later. MLX Q8 remains the single generation engine.
 
 Put genre, instruments, language, vocal character and tempo in Style. Put the words to
@@ -50,9 +47,9 @@ acoustic synthesis reports solver steps. Neither is a whole-song percentage or E
 
 ## ACE Music v1 Flash (MLX and CUDA)
 
-ACE Music v1 Flash is a second Music model on MLX and CUDA. It offers **Generate** and
-**Compose**. With a SheetSage2 folder it also offers **Cover** and **Transcribe**, which
-transcribe a reference recording to an ABC score first. It takes Style, Lyrics, the seed,
+ACE Music v1 Flash is a second Music model on MLX and CUDA. It makes songs and
+scores. With a SheetSage2 folder it also makes covers and writes out recordings. Both
+transcribe the recording to an ABC score first. It takes Style, Lyrics, the seed,
 an optional ABC score, steps, guidance, target and maximum length, BPM, key, time
 signature, language and a plan description. Its Style and Lyrics share one limit of 4,096
 characters.
@@ -89,8 +86,8 @@ child attaches automatically when present.
 16, defaults to 8 and vLLM, and defaults `gpu_memory_utilization` to 0.35 so vLLM leaves
 room for the audio models and other work on the card. The shipped Mac and CUDA pickers
 include `ace_music_v1_flash`; remove it from `visible_music_backends` to hide it. The default
-is midpoint with 16 steps and guidance 1. Guidance accepts 1 to 20, and the Advanced sampling
-fields show the engine's ranges. Target and maximum length accept up to 600 seconds; blank
+is midpoint with 16 steps and guidance 1. Guidance accepts 1 to 20, and the settings
+on the page show the engine's ranges. Target and maximum length accept up to 600 seconds; blank
 lets the model choose. BPM, key, time signature, language and plan description are optional.
 The worker keeps the language-model-only pipeline for Compose and does not load the audio
 models for a plan. A mode change closes the old pipeline, so the first request of a new mode
@@ -99,24 +96,23 @@ loads its pipeline again: on the DGX Spark this took 37 to 41 s for generate, co
 ACE Music also supports:
 
 - **Live stream preview.** Generate, Cover and Retake emit 48 kHz stereo PCM chunks while the
-  song renders. When the page's autoplay setting is on, this tab plays them through WebAudio as
-  they arrive. When the song finishes, playback continues from the preview position in the
-  finished song's player without a restart. Turning autoplay off stops the live stream. The
+  song renders. The page can play them as they arrive, and playback goes on in
+  the finished song without a restart. The
   final WAV, MP3 and FLAC bytes are unaffected by preview volume. Private operations hide their
   stream from any caller without the key.
 - **Retake.** A finished audio song keeps its session in worker memory, up to the two most
   recent songs. Retake from a time point regenerates the rest with a new seed. Retake from a
   complete ABC score prefix regenerates from that score boundary. Release or restart drops
   the source session and asks for a new generation.
-- **FLAC export.** The details sheet downloads a 24-bit FLAC beside WAV and MP3.
-- **Score tools.** The ABC editor moves the whole score by semitones or the vocal voice by
-  octaves. Two scores can be combined into a two-voice mashup preview. Same-melody remix
-  loads a song's score and settings back into Generate.
-- **Example prompts.** The Examples button opens the pinned 200-prompt ACE library, with
-  language, family and text filters. Choosing one changes Style and Lyrics only.
-- **Plan JSON.** Save the current form, download a finished song's plan, and load a saved
-  plan into the form. Compose results also load their plan fields and score into Generate.
-- **Loop depth.** Advanced selects 1, 2 or 3 core-layer passes. The default is 2; changing
+- **FLAC export.** The page saves a song as WAV, MP3 or 24-bit FLAC.
+- **Score tools.** The score window moves the whole score by semitones or the vocal voice by
+  octaves. **Mash them up** combines two scores into one. **New song from its notes** plays a
+  song's score in another style.
+- **Example prompts.** **Ideas** opens the pinned 200-prompt ACE library, with a search and filters.
+  A choice changes Style and Lyrics only, and offers your own words back.
+- **Plan JSON.** Save the words, settings and notes of the box as a plan, and open that file again
+  later.
+- **Loop depth.** **Settings** selects 1, 2 or 3 core-layer passes. The default is 2; changing
   depth reloads the language-model pipeline. Only depth 2 has calibrated time and memory
   estimates.
 
@@ -141,11 +137,10 @@ Lyrics use section tags such as `[Intro]`, `[Verse 1]`, `[Pre-Chorus]`, `[Chorus
 passage. Write each repeated chorus out; the model does not repeat one automatically. Put
 backing vocals in parentheses. Leave Lyrics blank for an instrumental. The
 [ACE prompting guide](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/PROMPTING.md)
-has the full patterns. The Music form's section-tag buttons insert the same tags. The
-model picker shows the required "ACE Music" link to `https://acemusic.ai` in its model
-description. The weights use the [ACE Music v1 Flash Community License](../reference/model-licenses.md#ace-music-v1-flash).
+has the full patterns. The page's section buttons insert the same tags. The
+page shows the required "ACE Music" link to `https://acemusic.ai` beside the box. The weights use the [ACE Music v1 Flash Community License](../reference/model-licenses.md#ace-music-v1-flash).
 The engine code is Apache-2.0. Style and Lyrics together are limited to 4,096 characters in
-the form and the API. Time estimates use the M5 Pro measurements for MLX 4-bit and the
+the page and the API. Time estimates use the M5 Pro measurements for MLX 4-bit and the
 DGX Spark measurements for CUDA INT8 vLLM; the MLX 8-bit, CUDA INT4 and CUDA BF16 builds
 show no estimate. The memory check covers the measured MLX 4-bit and CUDA INT8 vLLM builds.
 Other builds, a supplied ABC score, guidance other than 1, a reference above 63 s, an
@@ -155,77 +150,44 @@ unmeasured. The full tables are in
 
 ## Make a song
 
-Start `uv run studio`, choose **Music → Generate**, enter Style and Lyrics, then choose **Generate music**. For an instrumental, leave Lyrics blank and describe the arrangement in Style.
-Open **Genre** to browse 59 choices in eight families. Common styles appear first, followed by specialized styles and regional inspirations.
-The section starts closed and shows your selected genre in its summary. Browse the groups directly; there is no search field.
-Choose one genre. A new choice replaces the previous genre. Select the active choice again to clear it.
+1. Choose **Song** above the box.
+2. Describe the sound under **Style**: the genre, the instruments and the mood.
+3. Write the words under **Lyrics**. Leave it empty for music without singing.
+4. Press **Make**.
 
-Open **Style presets** for Mood, Instruments, Vocals, Tempo, Production, and Language.
-These six rows remain available for every genre and use the same rows and chips as Image Look.
-Each row permits one preset. A new choice replaces that row’s previous choice. Select the active choice again to clear it.
-Each preset adds a detailed sentence to Style. You can edit or remove it before generating.
-The compact labels stay unchanged. Older drafts with preset keywords remain supported.
-A note under Style names a Language preset on a song with no lyrics, and two presets that ask for opposite things, such as Plainchant and Drums. Style keeps the text as you wrote it.
-Generation duration follows the composition. Planning and token generation have unknown lengths;
-progress becomes determinate during acoustic synthesis. Finishing includes decoding the audio.
-A model that hits a token cap fails the job instead of publishing an incomplete song as success.
+**Settings** holds the rest. Genre, Mood, Instruments, Vocals, Tempo, Production and Language each take one pick, and
+a pick adds words about the sound. **Ideas** starts from a finished example when the model brings some.
 
-Each song offers playback, WAV download, **Edit score**, generation details, and **Send to Video**.
-The Music gallery shows the song count and album artwork.
-A record player follows generation and playback: vinyl spins at 33⅓ RPM and the
-tonearm engages while active, then rests on pause. These animations respect the
-browser's reduced-motion preference.
-The output remains 48 kHz stereo. Keep in this browser stores recordings and drafts locally;
-turning it off removes their persistent copies. Delete removes a saved recording.
-Stub recordings are explicitly labeled silent test previews and cannot be sent to Video.
+The length follows the composition unless the model takes one. The first part of a run has no known
+length, so the bar starts to move when the sound is made. A model that reaches a token limit
+fails the job. It never publishes half a song as a success.
+The result is 48 kHz stereo. The stub makes a silent test recording and says so.
 
-The mode picker offers two outputs: **Generate** and **Compose**. Add a recording in
-**Reference audio** and the same choice becomes **Cover** for Generate or **Transcribe**
-for Compose; the caption under the run button names the result. The form then shows only
-the fields that result reads. Generate keeps Style, Lyrics, the reference recording and the
-seed, so the next song is one press. It puts the rest of Advanced back to its defaults:
-planning, score, synthesis steps, guidance and variations. Cancel or a failed run puts them back.
-**Advanced** holds the seed, planning, synthesis quality and variations.
-Planning offers melody-and-chord planning (the default), melody planning, or direct generation.
-An optional ABC score requires melody or full planning. Advanced shows the score read only.
-**Edit score** opens the editor: the ABC text beside a sheet that follows it as you type.
-Esc or Close returns to the form and keeps the edits. Rendering an edited score makes a new
-recording; it does not preserve waveform regions. Non-instrumental rendering preserves the supplied ABC text. Instrumental rendering can move vocal melody into instrumental parts.
-Direct generation is not an instrumental switch; instrumentals need melody or full planning.
+**Plan first** writes the melody and chords before the sound. Music without lyrics needs a plan.
+YuE2 offers 32 steps (standard), 16 or 8 (fast), and style guidance from 0 to 5 with 1 as the default.
+Fewer steps trade quality for speed. Several results run one after another, and a seed you set goes up by one for each.
 
-Advanced offers 32 synthesis steps (standard), 16 (balanced), or 8
-(fast), and style guidance from 0 to 5 with 1 as the model default. Fewer steps trade
-synthesis quality for speed. Variations run serially; a supplied seed increases by
-one for each result. All modes continue to share Studio’s single GPU operation slot.
+## Write, read and play a score
 
-## Compose, inspect and render a score
+Choose **Score only** in Settings to get the notes without a recording. A score is quick to make.
+Open it to see the sheet and the ABC text behind it, and change the text in the score window.
+Then choose **New song from its notes** to play it in a style you describe.
 
-Choose **Compose** to write sheet music without producing audio. Inspect its complete
-sheet music and ABC source in the same gallery as recordings. **Edit score** opens the
-editor with that exact score; the details sheet holds the ABC source and its download.
-The editor loads the score into Generate, so you can edit its notation, style, or lyrics,
-then press Generate to render it.
+A new song from an edited score is a new recording. It does not keep parts of an old one.
+A song with singing keeps your ABC text as it is. Music without singing can move the vocal melody into an instrument.
+**Save notes** gives the ABC text, and **Save MIDI** gives a MIDI file made from it.
 
-Compose score supports instrumental output and serial variations. Score-only items
-have ABC downloads and no audio playback or Send to Video action.
+## Write out the notes of a recording
 
-## Transcribe a reference recording
-
-Choose **Compose** and upload or drop an audio recording of up to 32 MiB.
-Use **Keep from reference** to choose vocal and instrumental melody, vocal melody only,
-or melody and chords. This runs SheetSage2/MERT2 and returns a score rather than a
-new song. When returned by the transcription engine, MIDI and LAB exports appear
-beside the sheet music, labeled by their contents: vocal or instrumental melody,
-key, beats, section structure, or chords. The score can then be edited and rendered through Create song.
-
-The reference remains in the current draft and, when Keep is enabled, survives a
-reload in this browser. It is sent only for Transcribe audio or Cover song, and its
-binary content is excluded from public operation settings.
+Add a recording, open it and choose **Write out the notes**. The model reads up to 32 MiB of audio.
+**Notes to keep** selects the vocal and instrumental melody, the vocal melody only, or the melody and chords.
+SheetSage2 and MERT2 then return a score, not a new song. The recording is sent only for this job or a cover,
+and it never shows in the public settings of the job.
 
 ## Cover a reference song
 
-Choose **Generate** and add reference audio. Use **Keep from reference** beside the attachment to choose the melody or harmony scope,
-then provide a new style and the lyrics to sing. Leave Lyrics blank for a version
+Open a song or a recording and choose **Cover it**. **Notes to keep** selects what stays: the melody, or also the harmony.
+Then describe the new style and write the lyrics to sing. Leave Lyrics empty for a version
 without vocals. YuE2 transcribes the source composition and generates a complete
 new performance from that score. It does not clone the original singer, preserve
 source waveform regions, or automatically transcribe lyrics. Transcription errors
@@ -352,38 +314,17 @@ The production file digests were recorded before the live measurement and
 checked afterwards. These short-song figures do not establish full-song timing
 or an audio quality comparison with another precision.
 
-## Music player and artwork
+## Play a song and give it a cover
 
-Select a recording in the filmstrip or open Browse to search and sort the gallery.
-Songs start as **Untitled**. Click the title to rename it; Enter saves and Escape
-cancels. Names are saved with the recording and appear in the gallery.
-Selecting another gallery item keeps the current song playing. Playing another song stops the previous one.
-Use **Pause** in the gallery header to stop a song that plays in the background.
-A **Playing** badge marks the audible song in the strip and Browse gallery.
-Its bars animate during playback and stay still when reduced motion is enabled.
-Leaving Music or deleting the playing song also stops playback.
-Generation time shows processing duration when the operation supplies its timestamps.
-Older songs and batch items omit this value when their individual timing is unavailable.
+Open a song to see its cover, its lyrics and its score. A closed song plays on until you pause it or
+open another work with sound.
 
-The player shows artwork, a seek bar, elapsed and remaining time, play/pause, and
-**Back 5 seconds / Forward 5 seconds** controls.
-**Edit score** opens the ABC editor: the text beside a live sheet. The sheet renders the
-complete score, including vocal and instrumental voices and their chord symbols.
-Scroll over the white sheet to read it; focus it and use arrow keys or Page Up/Page Down,
-or swipe on a touchscreen. The sheet does not follow playback timing. Esc or Close keeps
-the edits. If engraving is unavailable, the text stays editable and the details sheet keeps
-the full ABC source.
+The score follows the engine's ABC text. It does not follow the playback. If the sheet cannot be drawn, the text stays editable.
 
-The bar immediately above the gallery holds the style and key generation facts on
-the left. On the right, the **Edit score** action, **More actions**, separator, download and remove controls match the other modes. Artwork, Send to Video and style reuse live in More actions.
-Click the style caption to open the full metadata sheet. Escape
-closes it and returns focus. The action bar stays visible while the preview scrolls.
-
-Choose **More actions → Generate artwork** on a recording (or press **Alt+C**) to make and attach square artwork
-from the selected song’s title, style and lyrics using the active Image model. For songs with lyrics, Studio first prepares a concrete visual concept from their imagery and emotions, then renders that concept with strict instructions forbidding words, letters, titles, logos and other visible writing. Lyrics are thematic source material, not text to typeset; section markers are removed and lyric context is limited to 6,000 characters. Instrumentals use the title/style scene template directly. The prompt follows the repo’s [studio-image prompt craft](../../plugins/open-imagine/skills/studio-image/references/prompt-craft.md). A real lyric-driven test produced the intended bird/cage metaphor without visible text; this does not guarantee every future image will follow the instruction. Concept preparation adds time before image rendering. This artwork action is separate from the **Cover song** audio workflow. Music stays
-open while the cover runs. **Regenerate artwork** keeps the previous artwork until
-the replacement finishes. Keeping the gallery saves both audio and artwork locally.
-Abandoned requests become retryable after two minutes.
+**Make cover art** paints a square cover with the default picture model, from the title, style and lyrics.
+For a song with lyrics the prompt asks for one concrete scene and forbids writing in the picture. Lyrics are the theme, not text to print.
+A real test gave the intended bird and cage without visible text. This does not prove that every cover follows it.
+**New cover art** makes another one, and the old cover stays until the new one is ready.
 
 ## Verify the workflows locally
 
@@ -406,12 +347,4 @@ functional checks, not full-song performance or audio-quality benchmarks.
 
 ## Read lyrics
 
-The preview shows Style in the fixed area beside the cover by default.
-Use the **Lyrics** icon button beside **Forward 5 seconds** to show the supplied words in that same area.
-Use it again to return to Style. The icon stays pressed while lyrics are visible.
-Long text scrolls inside the area, so the title and playback controls stay in place.
-
-Studio receives no lyric timestamps, so lines do not follow playback or seek when selected.
-Section headings separate verses and choruses. Scroll with a pointer, touch, or keyboard.
-Switching views does not interrupt playback or open a modal.
-The Lyrics icon is disabled for instrumentals or songs without supplied words. Score-only entries keep their Style text.
+The page shows the words as you wrote them. The engines return no times for the lines, so the words do not follow the song.
