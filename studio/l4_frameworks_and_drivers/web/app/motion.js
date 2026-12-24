@@ -116,7 +116,7 @@ export function unfold(card, page, small, big, {closing, after} = {}) {
   if (still.matches || !small?.width || !big?.width) { after?.(); return; }
   const copy = document.createElement('div'), paper = document.createElement('i'), left = small.left - big.left, top = small.top - big.top;
   const x = left + small.width / 2 - big.width / 2, y = top + small.height / 2 - big.height / 2, grown = Math.min(1.5, big.width / small.width), shrunk = Math.min(small.width / big.width, small.height / big.height);
-  copy.className = 'flying unfolding'; paper.className = 'paper-out';
+  copy.className = `flying unfolding${closing ? ' folding' : ''}`; paper.className = 'paper-out';
   Object.assign(copy.style, {left: `${big.left}px`, top: `${big.top}px`, width: `${big.width}px`, height: `${big.height}px`});
   card.removeAttribute('data-id'); card.classList.remove('used', 'chosen');
   Object.assign(card.style, {left: `${left}px`, top: `${top}px`, width: `${small.width}px`, height: `${small.height}px`, transform: 'none', opacity: '', transition: 'none'});

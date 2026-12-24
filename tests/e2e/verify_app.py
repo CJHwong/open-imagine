@@ -286,6 +286,36 @@ def check_way_back(page):
     print("PASS a person can go to the old page and come back")
 
 
+def check_open_song(browser, problems):
+    """Long lyrics stay in their page as it folds, and the panel beside a work has two even tabs and no cross."""
+    context = browser.new_context(viewport={"width": 1180, "height": 800}, locale="en-US")
+    first_line = "Paper boats on Harbour Street"
+
+    def longer(route):
+        route.fulfill(
+            content_type="text/javascript", body=route.fetch().text().replace(first_line, "\\n".join([first_line] * 60))
+        )
+
+    context.route("**/examples/list.js", longer)
+    page = opened(context, "/?full=12", problems)
+    page.locator(f"{FINISHED}[data-kind=song] .open").first.click()
+    page.wait_for_timeout(500)
+    tabs = [page.locator(f"#tab-{name}").bounding_box()["width"] for name in ("settings", "details")]
+    assert abs(tabs[0] - tabs[1]) < 2 and sum(tabs) > 300, tabs
+    expect(page.locator("#panel-close")).to_be_hidden()
+    page.click("#about")
+    expect(page.locator("#panel")).to_be_hidden()
+    top, tall, whole = page.evaluate("""() => {
+      document.querySelector('#show .lyrics').scrollTop = 400;
+      document.getElementById('close').click();
+      const list = document.querySelector('.unfolding .lyrics');
+      return [list.scrollTop, list.offsetHeight, list.scrollHeight];
+    }""")
+    assert top == 400 and tall < 800 < whole, (top, tall, whole)
+    context.close()
+    print("PASS long lyrics fold with their page, and the panel's tabs are even")
+
+
 def check_moving_examples(browser, problems):
     context = browser.new_context(viewport={"width": 1180, "height": 900}, locale="en-US")
     page = opened(context, "/", problems)
@@ -341,6 +371,7 @@ def main():
         check_way_back(page)
         check_sounds(context, problems)
         check_phone_app(browser, problems)
+        check_open_song(browser, problems)
         check_moving_examples(browser, problems)
         check_first_run(browser, problems)
         chinese = browser.new_context(viewport={"width": 390, "height": 800}, locale="zh-TW")
