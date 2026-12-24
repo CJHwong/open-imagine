@@ -1,5 +1,5 @@
 // Works kept by the earlier page of this Studio, as rows of this library. It reads the four databases that page keeps in this browser
-// (served from the same address), or the backup file it saves. It only reads: the earlier page keeps everything it has.
+// (served from the same address), or the backup file it saves. Bringing over only reads. `eraseEarlier` is the one thing here that takes something away.
 import {alone} from './alone.js';
 import {keep} from './make.js';
 import {SHEET} from './score.js';
@@ -105,6 +105,33 @@ const SHELVES = [
     return (project?.segments || []).flatMap(segment => (segment.takes || []).map(take => ({id: take.id, load: async () => ({at: take.createdAt, record: {...take, segmentText: segment.text || ''}, media: [{role: 'audio', blob: take.blob || await ask(read(db, 'media').get(take.id))}]})})));
   }},
 ];
+const DRAFTS = 'studio-drafts';
+/** Runs `act` on each database the earlier page left here. */
+async function each(names, act) {
+  for (const name of names) {
+    const db = await open(name);
+    if (!db) continue;
+    try { await act(db); } finally { db.close(); }
+  }
+}
+/** Whether the earlier page still keeps works in this browser. */
+export async function hasEarlier() {
+  let found = false;
+  for (const shelf of SHELVES) await each([shelf.name], async db => { found ||= (await shelf.list(db)).length > 0; });
+  return found;
+}
+/** Empties what the earlier page keeps: works, projects and drafts. The databases stay, since that page may be open in another tab and would block their removal. */
+export async function eraseEarlier() {
+  await each([...SHELVES.map(shelf => shelf.name), DRAFTS], db => new Promise((good, bad) => {
+    const names = [...db.objectStoreNames];
+    if (!names.length) { good(); return; }
+    const work = db.transaction(names, 'readwrite');
+    work.oncomplete = good;
+    work.onerror = work.onabort = () => bad(work.error || new Error('The old page\'s works could not be erased.'));
+    for (const name of names) work.objectStore(name).clear();
+  }));
+  for (const key of Object.keys(sessionStorage)) if (key.startsWith('studio-switch-carry:')) sessionStorage.removeItem(key);   // words on their way from one model to another
+}
 // What was brought once stays noted, so a work removed here does not come back.
 const noted = () => new Set(JSON.parse(localStorage.brought || '[]'));
 const note = done => { localStorage.brought = JSON.stringify([...done]); };
