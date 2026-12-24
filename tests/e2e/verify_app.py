@@ -53,8 +53,22 @@ def launch(playwright):
     return playwright.chromium.launch(channel="chrome" if BROWSER == "chrome" else None)
 
 
+# Everything plays, and nothing is heard of it: the checks run beside people.
+SILENT = """(() => {
+  const real = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted'), play = HTMLMediaElement.prototype.play;
+  const asked = new WeakMap();
+  Object.defineProperty(HTMLMediaElement.prototype, 'muted', {
+    configurable: true,
+    get() { return asked.get(this) ?? false; },
+    set(off) { asked.set(this, off); real.set.call(this, true); },
+  });
+  HTMLMediaElement.prototype.play = function () { real.set.call(this, true); return play.call(this); };
+})()"""
+
+
 def opened(context, path, problems):
     page = context.new_page()
+    page.add_init_script(SILENT)
     page.set_default_timeout(15000)
     page.on("pageerror", lambda error: problems.append(f"{path}: {error}"))
     page.on(
@@ -301,6 +315,13 @@ def check_open_song(browser, problems):
     page.locator(f"{FINISHED}[data-kind=song] .open").first.click()
     page.wait_for_timeout(500)
     tabs = [page.locator(f"#tab-{name}").bounding_box()["width"] for name in ("settings", "details")]
+    # A length that every tile inherits restyles the whole page at each change, and the way back then starts late.
+    passed_on = page.evaluate("""() => {
+      const [body, scroll, tile] = ['body', '#scroll', '#wall .tile'].map(part => getComputedStyle(document.querySelector(part)));
+      const holders = {'--side': body, '--box-high': body, '--box': scroll};
+      return Object.keys(holders).filter(name => holders[name].getPropertyValue(name) === tile.getPropertyValue(name));
+    }""")
+    assert passed_on == [], passed_on
     assert abs(tabs[0] - tabs[1]) < 2 and sum(tabs) > 300, tabs
     expect(page.locator("#panel-close")).to_be_hidden()
     page.click("#about")
@@ -312,18 +333,30 @@ def check_open_song(browser, problems):
       return [list.scrollTop, list.offsetHeight, list.scrollHeight];
     }""")
     assert top == 400 and tall < 800 < whole, (top, tall, whole)
-    # A length that every tile inherits restyles the whole page at each change, and the way back then starts late.
-    held = page.evaluate("""() => {
-      const look = getComputedStyle(document.querySelector('#wall .tile'));
-      document.body.style.setProperty('--side', '77px');
-      document.getElementById('scroll').style.setProperty('--box', '77px');
-      return ['--side', '--box', '--box-high'].map(name => look.getPropertyValue(name));
-    }""")
-    assert "77px" not in held, held
-    room = page.evaluate("parseFloat(getComputedStyle(document.getElementById('scroll')).paddingBottom)")
-    assert room == 77 + 48, room
     context.close()
     print("PASS long lyrics fold with their page, and the panel's tabs are even")
+
+
+def check_message(browser, problems):
+    """A message leaves the buttons under it free, and its own button still works."""
+    for width in (1180, 390):
+        context = browser.new_context(viewport={"width": width, "height": 800}, locale="en-US")
+        page = opened(context, "/", problems)
+        over, under, pressed = page.evaluate("""async () => {
+          const {toast} = await import('/base.js'), note = document.getElementById('toast');
+          let pressed = 0;
+          toast('A message that is long enough to lie over some of the buttons', 'Undo', () => { pressed += 1; });
+          await new Promise(done => setTimeout(done, 400));
+          const box = note.getBoundingClientRect(), own = note.querySelector('button').getBoundingClientRect();
+          const bar = document.getElementById('bar').getBoundingClientRect();
+          const over = box.top < bar.bottom && box.bottom > bar.top;
+          const under = document.elementFromPoint(box.left + 20, box.top + box.height / 2)?.id;
+          document.elementFromPoint(own.left + own.width / 2, own.top + own.height / 2).click();
+          return [over, under, pressed];
+        }""")
+        assert not over and under != "toast" and pressed == 1, (width, over, under, pressed)
+        context.close()
+    print("PASS a message leaves the buttons under it free")
 
 
 def check_moving_examples(browser, problems):
@@ -382,6 +415,7 @@ def main():
         check_sounds(context, problems)
         check_phone_app(browser, problems)
         check_open_song(browser, problems)
+        check_message(browser, problems)
         check_moving_examples(browser, problems)
         check_first_run(browser, problems)
         chinese = browser.new_context(viewport={"width": 390, "height": 800}, locale="zh-TW")

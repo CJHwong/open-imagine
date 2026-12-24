@@ -373,3 +373,6 @@ body.other-shown:not(.staged) #studio-note[data-other] { display: none; } @media
   body:not([data-place=make]) #panel-top:has(#tab-details:not([hidden])) [role=tablist], .staged #panel-top:has(#tab-details:not([hidden])) [role=tablist] { max-width: none; margin-left: 0; }
 }
 .folding { z-index: 4; }   /* a page folds behind the box, which is back in its place at once */
+/* A message hangs under the top bar, and a press goes through it to what it lies on. Only its own button takes one. */
+#toast { top: 64px; pointer-events: none; }
+#toast:not([hidden]) button { pointer-events: auto; }
