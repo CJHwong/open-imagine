@@ -111,8 +111,8 @@ def test_a_video_table_refuses_modes_because_one_set_serves_every_mode(tmp_path)
 
 def test_a_video_table_under_the_engine_section_points_to_the_model_s_own(tmp_path):
     config = settings(tmp_path, '[[mlx_video.loras]]\nid = "example_warm"\nlabel = "W"\npath = "/w"\n')
-    with pytest.raises(ConfigError, match=r"Put LoRA tables under \[ltx_2_3\], not \[mlx_video\]"):
-        validate_lora_section(config, "ltx_2_3")
+    with pytest.raises(ConfigError, match=r"Put LoRA tables under \[ltx_2_5\], not \[mlx_video\]"):
+        validate_lora_section(config, "ltx_2_5")
 
 
 def test_a_path_that_links_to_a_cache_blob_keeps_its_own_name(tmp_path):

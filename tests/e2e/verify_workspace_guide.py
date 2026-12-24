@@ -109,17 +109,16 @@ with sync_playwright() as p:
     page.keyboard.press("Escape")
     print("PASS a model change reaches its own help", flush=True)
     catalog = page.request.get(URL + "/api/v1/studio").json()["video"]["backends"]
-    if any(model["id"] == "ltx_2_3" for model in catalog):
+    if any(model["id"] == "minimax_h3_flash" for model in catalog):
         switch_workspace(page, "video")
         page.wait_for_function('document.querySelector("#media-video-mode").getAttribute("aria-pressed") === "true"')
         page.locator("#backend-toggle").click()
-        page.get_by_role("menuitemradio", name="LTX-2.3", exact=True).click()
-        page.wait_for_function('STUDIO.video.backend.id === "ltx_2_3"')
+        page.get_by_role("menuitemradio", name="HyperFlow H3 Flash", exact=True).click()
+        page.wait_for_function('STUDIO.video.backend.id === "minimax_h3_flash"')
         toggle.click()
         entries = sheet.locator("dt").all_inner_texts()
-        assert "Generate or Edit" not in entries and "Fast mode" not in entries
-        assert "edit" not in sheet.inner_text().lower()
-        print("PASS LTX-2.3 hides unsupported Edit and Fast mode instructions", flush=True)
+        assert "Fast mode" not in entries
+        print("PASS H3 Flash hides the Fast mode instructions it does not support", flush=True)
     assert not errors, errors
     print("PASS no browser errors", flush=True)
     browser.close()

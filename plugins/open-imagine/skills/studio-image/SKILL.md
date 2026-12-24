@@ -44,7 +44,6 @@ image on an M5 Pro unless marked.
 | Combine two pictures into one, or restore an old photo | FLUX3 Image Klein (`flux_3_klein`) | Mac only, 2 references, about 37 to 54 s. Its restore LoRA improved one damaged portrait. No prompt evaluation yet. |
 | The widest range of looks | FLUX.2 klein 9B (`flux_2_klein`) | Mac only, 25 steps, 244 s. Non-commercial license. |
 | Style exploration from a prompt or one picture | Krea 2 Turbo (`krea_2`) | Mac only, no edit. It calls itself fast, but measured 65 to 90 s. No prompt evaluation yet. |
-| Another six-step Qwen distill | Qwen-Image-2.1-viggle-turbo (`viggle_turbo`) | Mac only, 27 s. Region edits held less well than Turbo. |
 
 The Qwen models carry a research-use license. Name a model's license in the brief when the user's
 work is commercial. A model without a prompt evaluation is untested here: read its own guidance

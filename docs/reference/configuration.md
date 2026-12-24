@@ -59,7 +59,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `[minimax_h3_image].rewrite_model_dir`, `rewrite_prompt_dir` | The model's own 27B prompt enhancer, as a converted MLX pack, and its prompt templates, which default to `<pack>/prompt`. Without the pack the page does not offer Add detail for this model. The setup recipe is in [Set up models](../how-to/set-up-models.md#optional-the-models-own-prompt-enhancer). |
 | Image backend `rewrite_generate_local`, `rewrite_edit_local` | A converted rewriter checkpoint on disk, such as a 4-bit MLX directory. When the directory exists it is used instead of the repo id, and its own quantization is kept. When it does not, the repo id above is downloaded and quantized at load, so a fresh machine needs no conversion. |
 | `[mlx_video].cli_path`, `ffmpeg_path` | Optional Video engine executable, and the media tool. Empty `cli_path` runs the wrapper the studio ships with `uv run --script`. The prompt enhancer ignores `cli_path` and runs its own `uv` script. |
-| `[mlx_video].model_ltx25`, `model_ltx23` | Video pack identifiers. |
+| `[mlx_video].model_ltx25` | Video pack identifier. |
 | `[mlx_video].lora_dir`, `fetch_loras` | Effect adapter directory and opt-in download policy. |
 | `[mlx_video].batch_policy` | `auto`, `enhance_only`, or `sequential`. |
 | Backend `max_loras`, `[[<backend>.loras]]` | The LoRAs a model offers. See [LoRAs](#loras). |
@@ -95,10 +95,9 @@ each file under the model's section. These models take them:
 
 | Section | Engine | Modes |
 |---|---|---|
-| `qwen_image_2_1`, `qwen_image_2_1_turbo`, `viggle_turbo` | mflux | Generate and Edit; `modes` limits a LoRA to some of them |
+| `qwen_image_2_1`, `qwen_image_2_1_turbo` | mflux | Generate and Edit; `modes` limits a LoRA to some of them |
 | `ltx_2_5` | ltx-2-mlx | Generate and Edit, but not with an audio track |
-| `ltx_2_3` | ltx-2-mlx | Generate, but not with an audio track |
-| An LTX pack plugin | ltx-2-mlx | As its family, `ltx_2_5` or `ltx_2_3` |
+| An LTX pack plugin | ltx-2-mlx | Generate, and Edit when the pack offers it, but not with an audio track |
 | A Qwen checkpoint plugin | mflux | Generate and Edit; `modes` limits a LoRA to some of them |
 | `flux_3_klein` | mflux, in its own script environment | Generate and Edit; `modes` limits a LoRA to some of them |
 | `minimax_h3`, the [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#loras) | Phosphene's staged H3 runner | Generate and Edit, but not beside a drive track, a reference track or a sound in `references`. Extend and Video to audio take none. The memory gate takes one LoRA per clip; `modes` limits a LoRA to some modes |

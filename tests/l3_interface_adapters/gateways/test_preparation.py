@@ -329,11 +329,7 @@ def test_a_cached_snapshot_is_found_without_the_network(monkeypatch):
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=download))
 
     assert preparation.cached_snapshot("owner/model") == "/cache/snapshot"
-    assert preparation.cached_snapshot("owner/model", ("a/*",)) == "/cache/snapshot"
-    assert calls == [
-        ("owner/model", {"local_files_only": True, "allow_patterns": None}),
-        ("owner/model", {"local_files_only": True, "allow_patterns": ["a/*"]}),
-    ]
+    assert calls == [("owner/model", {"local_files_only": True})]
 
 
 def test_a_repository_missing_from_the_cache_asks_for_a_prepare(monkeypatch):

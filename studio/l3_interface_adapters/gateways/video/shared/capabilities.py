@@ -116,7 +116,7 @@ from studio.l3_interface_adapters.gateways.video.ltx_runtime.prompt_aids import 
 # The old tree 78be854e ran 768 x 768 x 97 in 109.9 s on the same day, one run each, so the
 # speedup since the sweep above is not in this repo's code. The prompt pass, a LoRA and Fast
 # mode were not measured again and keep their figures. No Edit was run, so an Edit keeps
-# the old loads as its floor and setup. LTX-2.3 and the checkpoint packs keep the old fit.
+# the old loads as its floor and setup. The checkpoint packs keep the old fit.
 LTX25_MAC_SCALE = 0.8143
 LTX25_MAC_FIXED_SECONDS = 8.0 + 15.0
 LTX25_MAC_GUIDED_FACTOR = 5.5
@@ -464,15 +464,6 @@ def _ltx25_mac_estimate(shared: VideoEstimate) -> VideoEstimate:
         fixed_seconds=LTX25_MAC_FIXED_SECONDS,
         guided_factor=LTX25_MAC_GUIDED_FACTOR,
         edit_setup_seconds=GENERATE_FIXED_SECONDS - ENHANCE_SECONDS,
-    )
-
-
-def ltx23_mlx_capabilities() -> VideoCapabilities:
-    return _capabilities(
-        "ltx_2_3",
-        "LTX-2.3",
-        "ltx23",
-        description="The previous LTX: one continuous shot with sound, guided by keyframes or audio.",
     )
 
 

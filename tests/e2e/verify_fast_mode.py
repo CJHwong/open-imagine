@@ -43,7 +43,7 @@ def delayed_stub():
     config = load_config(Path("studio.toml"), backend="qwen_image_2_1", visible=tuple(IMAGE_BACKEND_FACTORIES))
     # studio.toml opens Video on H3 Flash now, so the stub names its own default among the
     # two models it offers, as verify_video_estimate does.
-    config = replace(config, default_video_backend="ltx_2_5", visible_video_backends=("ltx_2_5", "ltx_2_3"))
+    config = replace(config, default_video_backend="ltx_2_5", visible_video_backends=("ltx_2_5", "minimax_h3_flash"))
     studio = create_studio(config, stub=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -172,16 +172,16 @@ with delayed_stub() as url, sync_playwright() as p:
     )
     page.route("**/api/v1/state*", lambda route: route.abort())
     check("remote render completes while observer polling is paused", wait_done(page, op)["status"] == "succeeded")
-    switched = page.request.post(url + "/api/v1/videos/generate", data={**payload, "backend": "ltx_2_3"})
+    # H3 Flash has no Fast mode, and it starts at 73 frames.
+    other_model = {"backend": "minimax_h3_flash", "num_frames": 73}
+    switched = page.request.post(url + "/api/v1/videos/generate", data={**payload, **other_model})
     check("remote client can switch to an unsupported model after completion", switched.status == 200)
     page.unroute("**/api/v1/state*")
     page.wait_for_function(
         "document.querySelector('#video-fast-field').hidden && document.querySelector('#video-fast-mode').getAttribute('aria-pressed')==='false' && !document.querySelector('#video-fast-mode').disabled"
     )
     check("observer never restores Fast mode onto an unsupported model", True)
-    response = page.request.post(
-        url + "/api/v1/videos/generate", data={**payload, "backend": "ltx_2_3", "fast_mode": True}
-    )
+    response = page.request.post(url + "/api/v1/videos/generate", data={**payload, **other_model, "fast_mode": True})
     check("unsupported model rejects Fast mode", response.status == 400 and "Fast mode" in response.text())
     response = page.request.post(url + "/api/v1/videos/generate", data={**payload, "fast_mode": "true"})
     check("invalid type is rejected", response.status == 400 and "boolean" in response.text())

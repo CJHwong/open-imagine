@@ -92,10 +92,10 @@ Every generation model has one concrete gateway in its own media/model package:
 
 ```text
 gateways/
-  image/mlx/{qwen_image_2_1,qwen_image_2_1_turbo,viggle_turbo,flux_2_klein,flux_3_klein,krea_2,minimax_h3_image}/
+  image/mlx/{qwen_image_2_1,qwen_image_2_1_turbo,flux_2_klein,flux_3_klein,krea_2,minimax_h3_image}/
   image/cuda/{qwen_image_2_1_turbo,minimax_h3_image}/
   image/qwen_checkpoint/
-  video/mlx/{ltx_2_3,ltx_2_5,minimax_h3}/
+  video/mlx/{ltx_2_5,minimax_h3}/
   video/cuda/{ltx_2_5,minimax_h3}/
   video/ltx_checkpoint/
   voice/mlx/{auk_base,auk_flash,drama_3}/
@@ -106,8 +106,8 @@ gateways/
   music/cuda/ace_music_v1_flash/
 ```
 
-Each package implements its media boundary. AuK and AuK Flash have separate gateways;
-LTX-2.3 and LTX-2.5 do too. A gateway fixes its model identity rather than selecting
+Each package implements its media boundary. AuK and AuK Flash have separate gateways.
+A gateway fixes its model identity rather than selecting
 between models at runtime. `video/ltx_checkpoint` and `image/qwen_checkpoint` are the exceptions: each
 takes its identity from the plugin record that names the weights. Existing public backend IDs remain stable.
 Shared engine helpers live in `image/qwen_runtime`, `image/shared`, `video/shared`,
@@ -253,7 +253,7 @@ The body is read before the form is parsed. The read has two limits: an idle tim
 1. The page sends a unique request ID, the selected video backend, prompt, output settings, and still references with target frames as JSON to `/video/operations`. The studio answers `202` at once and keeps the run as an operation. The page polls its status and fetches the clip when it is done, and a poll that fails is tried again. A phone that sleeps or a pipe that drops a connection does not lose the run. A run for a model that another tab replaced fails with a reason; the studio does not switch back to it. `/video/generate`, which holds the request open for the whole run, stays for other callers.
 2. `VideoController` reads that backend's `VideoCapabilities`, checks the request, and decodes stills to PNG bytes. The page sends a still as the file's own bytes when it needs no resize, and a resized photo as JPEG, so a phone photo does not grow three to ten times on the way.
 3. `RunVideoUseCase` takes the shared lock and claims the shared model-memory slot.
-4. The selected `VideoBackendGateway` runs the model. `Ltx25BackendGateway` or `Ltx23BackendGateway` calls its injected MLX runner.
+4. The selected `VideoBackendGateway` runs the model. `Ltx25BackendGateway` calls its injected MLX runner.
 5. The MLX runner resolves the selected model pack, writes conditioning inputs to a temporary folder, and starts the pinned pipeline child. A cancel request terminates that owned child process.
 6. The page puts MP4 output in the video gallery. When **Keep in this browser** is on, IndexedDB stores the MP4, thumbnail, and generation details. The stub returns settings only and creates no fake video bytes.
 

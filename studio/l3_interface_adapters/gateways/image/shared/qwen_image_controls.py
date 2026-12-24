@@ -16,7 +16,7 @@ Everything measured in the comments below was measured on Qwen-Image-2.1, on
 covers the behaviour as well as the figures, and the reason is not only the dates:
 the edit Look verdicts and the mark's containment were taken at 20 steps, and this
 repo's own tables show both move with the schedule, from 28.8x at 20 steps to 21.0x
-at Viggle's six. So none of it is a claim about Turbo. What Turbo measures for
+at the six of Viggle Turbo, which has since left the studio. So none of it is a claim about Turbo. What Turbo measures for
 itself is its step count, its cost fits, and the aid verdicts in PROMPTS.md.
 """
 

@@ -98,7 +98,6 @@ def written(references):
 def build_model(
     quantize,
     hook: StepHook,
-    lora_path: str | None = None,
     model_path: str | None = None,
     loras=(),
     *,
@@ -114,7 +113,7 @@ def build_model(
     from mflux.models.qwen21.variants.edit.qwen_image_21_edit import QwenImage21Edit
 
     if model_path is None:
-        model = QwenImage21Edit(quantize=quantize, **lora_kwargs(lora_path, loras=loras))
+        model = QwenImage21Edit(quantize=quantize, **lora_kwargs(loras))
     else:
         from studio.l3_interface_adapters.gateways.image.shared.mflux_runtime import official_turbo_model_config
 
@@ -122,7 +121,7 @@ def build_model(
             quantize=quantize,
             model_path=model_path,
             model_config=(model_config or official_turbo_model_config)(),
-            **lora_kwargs(lora_path, loras=loras),
+            **lora_kwargs(loras),
         )
     model.callbacks.register(hook)
     return model
@@ -146,7 +145,6 @@ class Qwen21Edit:
         self,
         quantize: int | None,
         build: Callable = build_model,
-        lora_path: str | None = None,
         model_path: str | None = None,
         prepare_model: Callable | None = None,
         lora_files: LoraFiles | None = None,
@@ -157,7 +155,6 @@ class Qwen21Edit:
         self._restore_encoder = restore_encoder
         self._scheduler = scheduler
         self._build = build
-        self._lora_path = lora_path
         self._model_path = model_path
         self._prepare_model = prepare_model
         self._lora_files = lora_files or LoraFiles()
@@ -178,7 +175,7 @@ class Qwen21Edit:
             if self._model_path is not None:
                 extra["model_path"] = self._model_path
             with self._lora_files.hidden():  # an engine error may name a LoRA file
-                self._model = self._build(self._quantize, self._hook, self._lora_path, **extra)
+                self._model = self._build(self._quantize, self._hook, **extra)
             self._built_with = wanted
             if self._restore_encoder is not None:
                 drop_encoder_before_loop(self._model)

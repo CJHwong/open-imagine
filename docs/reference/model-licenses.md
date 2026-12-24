@@ -1,7 +1,7 @@
 # Model licenses
 
 
-The weights keep their own licenses. Qwen-Image-2.1 is under the Qwen Research License, which allows research use only, and Viggle's adapter for it is under the same license. FLUX.2 klein-base-9B is under the FLUX Non-Commercial License. Check them before you use any output commercially.
+The weights keep their own licenses. Qwen-Image-2.1 is under the Qwen Research License, which allows research use only. FLUX.2 klein-base-9B is under the FLUX Non-Commercial License. Check them before you use any output commercially.
 
 The page shows a short form of every license under Settings, Licenses. That list and the credit
 beside Make come from one file, `studio/l4_frameworks_and_drivers/web/app/licenses.js`. A new model

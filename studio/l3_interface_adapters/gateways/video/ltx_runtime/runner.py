@@ -111,15 +111,12 @@ class MlxVideoRunner:
         *,
         execute_process: Callable,
         lora_files: LoraFiles | None = None,
-        hub_files: tuple[str, ...] = (),
         snapshot: Callable[..., str] | None = None,
         pack: PackSource | None = None,
     ):
         self._execute_process = execute_process
         self._pack = pack
         self._snapshot = snapshot or cached_snapshot
-        # The files of a hub model the engine opens. Empty fetches the whole repository.
-        self._hub_files = hub_files
         # The LoRAs a person picks, beside the effect adapters under lora_dir. A run that picks
         # one attaches them unfused: fusing into the int8 pack loses most of a small update. An
         # effect's run stays fused, because the mode applies to its adapter too, and its recipe
@@ -542,7 +539,7 @@ class MlxVideoRunner:
         if not self._cli_configured:
             build_script_environment(WRAPPER)
         if is_hub_repository(self._model):
-            fetch_repository(self._model, allow_patterns=self._hub_files or None)
+            fetch_repository(self._model)
         elif self._pack is not None and self._pack.missing(self._model):
             # Only the absent names: a file already there may be the person's own finetune.
             pack = self._pack
@@ -555,7 +552,7 @@ class MlxVideoRunner:
         repository id, the pinned engine lists the repository and downloads, inside the run,
         every file the prepare left out on purpose."""
         if is_hub_repository(self._model):
-            return self._snapshot(self._model, self._hub_files or None)
+            return self._snapshot(self._model)
         return self._model
 
     def _check_engine(self) -> None:

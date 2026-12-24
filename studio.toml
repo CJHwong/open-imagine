@@ -6,9 +6,8 @@
 # loads no weights.
 default_backend = "qwen_image_2_1_turbo"
 visible_backends = ["qwen_image_2_1_turbo"]
-# Video opens on H3 Flash, and LTX-2.5 and base H3 stay one pick away. LTX-2.3 remains
-# optional; --all-backends exposes it. Base H3's section stays, because Flash reads the
-# encoder and the VAEs it names.
+# Video opens on H3 Flash, and LTX-2.5 and base H3 stay one pick away. Base H3's
+# section stays, because Flash reads the encoder and the VAEs it names.
 default_video_backend = "minimax_h3_flash"
 visible_video_backends = ["ltx_2_5", "minimax_h3", "minimax_h3_flash"]
 # AuK Flash opens Voice. Drama-3 stays one pick away. The optional MLX base
@@ -91,7 +90,6 @@ batch_policy = "auto"
 # PATH. A machine that runs only the stub never reads any of this.
 ffmpeg_path = "/opt/homebrew/bin/ffmpeg"
 model_ltx25 = "~/Library/Caches/models/ltx-2.5-q8"
-model_ltx23 = "dgrauet/ltx-2.3-mlx-q8"
 # LTX-2.5 effects, including Layout to Render, each use their own adapter file.
 # Layout to Render also requires the pack's v1_0 spatial upscaler weights and config.
 # Custom Edit uses no task LoRA and does not need this directory or a download.
@@ -155,7 +153,7 @@ rewrite_generate_local = "~/Library/Caches/models/qwen-pe-t2i-community/4bit"
 rewrite_edit_local = "~/Library/Caches/models/qwen-pe-i2i-community/4bit"
 rewrite_quantize = 8                      # as [qwen_image_2_1]
 # Your own LoRAs, one table each; docs/reference/configuration.md lists every key. The
-# same tables work under [qwen_image_2_1], [viggle_turbo], [ltx_2_5] and [ltx_2_3].
+# same tables work under [qwen_image_2_1] and [ltx_2_5].
 # max_loras = 1
 # [[qwen_image_2_1_turbo.loras]]
 # id = "warm_film"
@@ -207,21 +205,6 @@ model_dir = "~/Library/Caches/models/minimax-h3-image"
 # recipe is in docs/how-to/set-up-models.md.
 # rewrite_model_dir = "~/Library/Caches/models/minimax-h3-image-pe/mlx-q4"
 # rewrite_prompt_dir = "~/Library/Caches/models/minimax-h3-image-pe/mlx-q4/prompt"
-
-[viggle_turbo]
-quantize = 0                              # bf16, for the reason in [qwen_image_2_1]; the LoRA is passed unmerged
-# Viggle's distilled 6-step adapter for Qwen-Image-2.1, 1.3 GB. The base weights
-# are the ones [qwen_image_2_1] already downloads. docs/how-to/set-up-models.md has the download recipe.
-lora_path = "~/Library/Caches/models/viggle-turbo/Qwen-Image-2.1-viggle-turbo-v0.3-6step-lora-r256.safetensors"
-# The same two prompt rewriters as [qwen_image_2_1]: they are their own models and do not
-# depend on which weights draw the image.
-rewrite_generate_model = "Qwen/Qwen-Image-2.1-PE-T2I"
-rewrite_edit_model = "Qwen/Qwen-Image-2.1-PE-I2I"
-# A converted checkpoint, used when the directory is there. The repo ids above
-# stay as the fallback for a machine that has not converted one.
-rewrite_generate_local = "~/Library/Caches/models/qwen-pe-t2i-community/4bit"
-rewrite_edit_local = "~/Library/Caches/models/qwen-pe-i2i-community/4bit"
-rewrite_quantize = 8                      # as [qwen_image_2_1]
 
 [auk]
 # AuK Flash runs its pinned environment in a lazy resident child.

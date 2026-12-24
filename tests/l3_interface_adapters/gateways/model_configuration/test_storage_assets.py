@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS as ALL_PROVIDERS
 from studio.l3_interface_adapters.gateways.model_catalog.storage_definitions import storage_definitions
 from studio.l3_interface_adapters.gateways.model_configuration.storage_assets import configured_asset, runtime_asset
-from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import storage_assets
 
 # The page lists and stores the generation models. A language model serves the Prompt
 # Assistant's API and declares neither a page description nor storage in this version.
@@ -31,11 +30,9 @@ def test_every_builtin_declares_storage_without_loading_an_engine():
             "model_dir": "/weights/" + name,
             "engine_dir": "/engines/" + name,
             "python_path": "/engines/" + name + "/bin/python",
-            "lora_path": "/weights/distill",
             "vae_dir": "/weights/vae",
             "transcription_cache_dir": "/weights/transcription",
             "model_ltx25": "/weights/ltx25",
-            "model_ltx23": "org/checkpoint",
         }
         for name in (
             "qwen_image_2_1_turbo",
@@ -43,7 +40,6 @@ def test_every_builtin_declares_storage_without_loading_an_engine():
             "flux_3_klein",
             "krea_2",
             "minimax_h3_image",
-            "viggle_turbo",
             "yue_2",
             "drama_3",
             "minimax_h3",
@@ -54,8 +50,6 @@ def test_every_builtin_declares_storage_without_loading_an_engine():
         assert provider.storage_assets is not None
         provider.storage_assets(config({}))
         assert provider.storage_assets(config(settings))
-    assert storage_assets(config({"mlx_video": {"model_ltx23": "~/weights"}}))[0].source == "directory"
-    assert storage_assets(config({"mlx_video": {"model_ltx23": "custom/repo"}}))[0].location == "custom/repo"
 
 
 def test_installed_checkpoint_paths_are_protected_without_importing_plugins():
@@ -128,15 +122,6 @@ def test_ltx_on_mlx_declares_the_gemma_its_rewrite_and_enhanced_clips_read():
         GEMMA,
     ]
     assert labelled(ltx25(config({}))) == [GEMMA]
-    assert storage_assets(config({})) == ()
-    assert labelled(storage_assets(config({"mlx_video": {"model_ltx23": "~/weights"}}))) == [
-        ("Weights", "~/weights", "directory"),
-        GEMMA,
-    ]
-    assert labelled(storage_assets(config({"mlx_video": {"model_ltx23": "custom/repo"}}))) == [
-        ("Weights", "custom/repo", "hub"),
-        GEMMA,
-    ]
 
 
 def test_h3_image_on_mlx_declares_a_named_enhancer_pack():
@@ -223,36 +208,6 @@ def test_a_configured_ltx_mirror_still_waits_for_the_official_upsampler():
 
     assert assets[0].location == "mirror/ltx"
     assert assets[-1].location == "Lightricks/LTX-2.5-Diffusers"
-
-
-def test_ltx23_reads_a_folder_by_the_rule_the_runner_fetches_by():
-    from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import storage_assets
-
-    for folder in ("models/ltx23/q8", "relative/deep/path"):
-        assert storage_assets(config({"mlx_video": {"model_ltx23": folder}}))[0].source == "directory"
-
-
-def test_ltx23_requires_every_file_its_prepare_fetches(tmp_path):
-    """A snapshot with the small files but not the 20.6 GB transformer is not a model."""
-    from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import HUB_FILES, storage_assets
-    from studio.l4_frameworks_and_drivers.model_readiness_gateway import FileModelReadinessGateway
-
-    weights = storage_assets(config({"mlx_video": {"model_ltx23": "dgrauet/ltx-2.3-mlx-q8"}}))[0]
-    assert weights.required == HUB_FILES
-    assert "transformer-distilled-1.1.safetensors" in HUB_FILES
-    assert "transformer-distilled.safetensors" not in HUB_FILES
-
-    snapshot = tmp_path / "hub" / "models--dgrauet--ltx-2.3-mlx-q8" / "snapshots" / "abc"
-    snapshot.mkdir(parents=True)
-    small = [name for name in HUB_FILES if "transformer" not in name]
-    for name in [*small, "config.json"]:
-        (snapshot / name.replace("*", "config")).write_bytes(b"x")
-    readiness = FileModelReadinessGateway({"ltx_2_3": (weights,)}, tmp_path / "hub")
-    assert readiness.readiness("ltx_2_3").missing == ("Weights",)
-    for name in HUB_FILES:
-        if "transformer" in name:
-            (snapshot / name).write_bytes(b"x")
-    assert readiness.readiness("ltx_2_3").missing == ()
 
 
 def test_ltx25_reads_a_pack_folder_present_only_with_every_file_its_prepare_fetches(tmp_path):

@@ -195,8 +195,6 @@ M5 Pro. `Campaign` says what changed after the accounting review.
 | `flux_3_klein` | image | up to 768 × 768 | yes, table | Estimate added at the headroom drop | 1 MP, two references and inputs above 1 MP compress memory and have no estimate |
 | `krea_2` | image | yes | yes, table | Credit `0.0` | Reference outputs show haze |
 | `minimax_h3_image` | image | yes | yes, table | no change | |
-| `viggle_turbo` | image | no | yes, table | no change | No estimate, runs unchecked |
-| `ltx_2_3` | video | no | yes, table | no change | No estimate, runs unchecked; previews had dark last frames |
 | `ltx_2_5` | video | yes, generate up to 1920 × 1088 × 153 with or without the prompt pass, with Fast or a LoRA up to 1.71 GB, or with a track up to 1920 × 1088 × 105; Layout above 1280 × 704 × 49 | yes, table | Layout charge and time fit (#215); generate time refit (#218); prompt-pass-off, Fast, LoRA and track charges; frames past 121, the prompt pass charged on the line without it, and a refusal past 56 GiB, an extrapolation scoped to this machine and the pinned pack; another `model_ltx25` has no estimate | A custom edit takes the generate figure, which covers its drops; Layout up to 1280 × 704 × 49, a clip above 40.80 thousand tokens (28.56 with a track) up to the refusal, and keyframes with the prompt pass off, Fast, a LoRA, a track or more than 121 frames have no estimate |
 | `minimax_h3` | video | yes | yes, table | no change | 512 × 288 × 73 dropped 33.69 GiB against 35.6 |
 | `minimax_h3_flash` | video | yes | yes, 2026-12-05 row | no change | |

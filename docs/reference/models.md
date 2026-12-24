@@ -12,11 +12,10 @@ The model picker describes each model's main use in one sentence. Its descriptio
 | Models | Source |
 |---|---|
 | Qwen-Image-2.1 and Turbo | [Qwen model card](https://huggingface.co/Qwen/Qwen-Image-2.1), [Turbo model card](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) |
-| Viggle Turbo | [Viggle model card](https://huggingface.co/Viggle/Qwen-Image-2.1-viggle-turbo) |
 | FLUX.2 klein 9B | [Base model card](https://huggingface.co/black-forest-labs/FLUX.2-klein-base-9B), [installed derivative's card](https://huggingface.co/darknight9121/FLUX.2-klein-base-9B-bucket-uncensored) |
 | FLUX3 Image Klein | [Black Forest Labs model page](https://bfl.ai/models/flux-3-image-klein) |
 | Krea 2 Turbo | [Krea model overview](https://www.krea.ai/krea-2-open-source) |
-| LTX-2.5 and LTX-2.3 | [LTX-2.5 model card](https://huggingface.co/Lightricks/LTX-2.5), [LTX-2.3 model card](https://huggingface.co/Lightricks/LTX-2.3) |
+| LTX-2.5 | [LTX-2.5 model card](https://huggingface.co/Lightricks/LTX-2.5) |
 | MiniMax H3 | [MiniMax model card](https://huggingface.co/MiniMaxAI/MiniMax-H3) |
 | Drama-3 | [Fish Audio model card](https://huggingface.co/fishaudio/drama-3) |
 | AuK and AuK Flash | [Tencent model documentation](https://github.com/Tencent-Hunyuan/AuK) |
@@ -34,13 +33,11 @@ MiniMax H3 keeps its experimental warning in both languages of the model picker.
 |---|---|---|---|---|---|
 | Image | **Qwen-Image-2.1-Turbo (default)** | `qwen_image_2_1_turbo` | MLX and CUDA | Generate, starting image, instruction Edit with up to 10 references | Eight-step checkpoint on both engines |
 | Image | Qwen-Image-2.1 | `qwen_image_2_1` | MLX | Generate, starting image, instruction Edit with up to 10 references | Full precision |
-| Image | Viggle Turbo | `viggle_turbo` | MLX | Generate and Edit | Qwen base plus six-step adapter |
 | Image | FLUX.2 klein-base-9B, uncensored | `flux_2_klein` | MLX | Generate and Edit with up to four references | Full precision |
 | Image | Krea 2 Turbo | `krea_2` | MLX | Generate and starting image | Eight-bit stored weights; distilled 8-step schedule |
 | Image | FLUX3 Image Klein | `flux_3_klein` | MLX | Generate and Edit with up to two references | Eight-bit by default; distilled 16-step schedule |
 | Image | MiniMax H3-Image | `minimax_h3_image` | MLX and CUDA | Generate up to 4 MP, and Edit with up to four references at about 4 MP | Eight-bit MLX; FP8 CUDA; six steps without guidance |
 | Video | LTX-2.5 | `ltx_2_5` | MLX and CUDA | Generate and model-specific Edit effects | Eight-bit MLX; bf16 CUDA |
-| Video | LTX-2.3 | `ltx_2_3` | MLX | Generate only | Optional eight-bit MLX pack |
 | Video | [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md), experimental | `minimax_h3` | MLX and CUDA | Clips with native sound from text, keyframes, pictures, reference clips and sounds, or an audio track | Q8 on MLX; NVFP4 on CUDA. 3 to 7.3 s on MLX, 3 to 14.4 s on CUDA |
 | Video | [HyperFlow H3 Flash](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#h3-flash), experimental (default) | `minimax_h3_flash` | MLX and CUDA | Six steps, with pack-dependent reference support | Q8 on MLX; NVFP4 on CUDA; low-rank layers in bf16 on CUDA |
 

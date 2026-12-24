@@ -24,14 +24,13 @@ FLUX.3, H3-Image MLX, and LTX MLX use per-call processes. Base Qwen can rebuild 
 | Qwen-Image-2.1 | `qwen_image_2_1`, bf16 | none |
 | MiniMax H3-Image | `minimax_h3_image`, int8 | `minimax_h3_image`, fp8 weights and activations |
 | LTX-2.5 | `ltx_2_5`, q8 | `ltx_2_5`, bf16 |
-| LTX-2.3 | `ltx_2_3`, q8 | none |
 | MiniMax H3 | `minimax_h3`, q8 | `minimax_h3`, NVFP4 weights and activations |
 | HyperFlow H3 Flash | `minimax_h3_flash`, q8 | `minimax_h3_flash`, NVFP4 weights and activations, low-rank layers in bf16 |
 | Drama-3 | `drama_3`, 8-bit | `drama_3`, FP8 W8A8 |
 | YuE2 | `yue_2`, Q8 lyrics stages and BF16 decoder | `yue_2`, bf16, with the BF16 decoder |
 | ACE Music v1 Flash | `ace_music_v1_flash`, MLX 4-bit | `ace_music_v1_flash`, CUDA INT8 vLLM |
 | Auk | `auk_flash`, `auk_base` | `auk_flash`, `auk_base` |
-| FLUX.2 klein, FLUX.3 klein, Krea 2, Viggle Turbo | MLX backends | none |
+| FLUX.2 klein, FLUX.3 klein, Krea 2 | MLX backends | none |
 
 Both shipped files offer YuE2 and ACE Music v1 Flash in that order. YuE2's CUDA entry uses
 bf16. The separate YuE2 NVFP4 entry was dropped, and its historical rows remain in
@@ -265,7 +264,7 @@ The manifest covers every case both engines can express. What it leaves out, and
 | LTX source audio, Edit and Fast mode | Unsupported on CUDA |
 | Qwen Turbo and H3-Image at other builds | The NVFP4 entries are measured in [Measured memory and time](https://github.com/CJHwong/open-imagine/blob/6530af727d5d1e664593e426372d9c713f1536a5/docs/reference/measured-memory-and-time.md#the-nvfp4-builds-2026-11-15); the manifest runs the shipped default |
 | Drama at 800 words on the Mac | The engine's token cap refuses it, so there is no time to compare. The Spark finishes in 477.4 s |
-| flux2, krea2, viggle_turbo, Qwen-Image-2.1, LTX-2.3 | No CUDA backend, and some Mac weights are not installed |
+| flux2, krea2, Qwen-Image-2.1 | No CUDA backend, and some Mac weights are not installed |
 | MiniMax H3 and AuK | Their CUDA backends came after this manifest. Their Spark figures are in [Measured memory and time](measured-memory-and-time.md) |
 
 Two rows in the tables above carry a load, marked `load`. Their warm figures exist for the

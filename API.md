@@ -862,7 +862,7 @@ Expect an error of about 10 to 40%. The fit counts these parts of a clip:
 - The steps of the two stages, and the decode.
 - The prompt enhancer, unless the request sends `enhance: false`.
 - Each LoRA, at about 10 seconds.
-- The guided path for an audio track, and for a keyframe on LTX-2.3. This path costs about 2.5 times more.
+- The guided path for an audio track, and for a keyframe on a pack of the `ltx23` family. This path costs about 2.5 times more.
 - On MiniMax H3 on CUDA, about 3.8 thousand tokens a step for each picture, when the clip has no track. On HyperFlow H3 Flash on CUDA, about 7.0 thousand, with or without a track.
 - For an edit, a fit over the tokens of the output, times the effect's own `cost_factor`. An edit never costs less than the model loads.
 
@@ -999,7 +999,7 @@ Drama-3 internally splits long scripts into 180-byte chunks and joins them into 
 
 Drama-3 uses the pinned eight-bit MLX checkpoint. The UI automatically keeps the first 15 seconds of longer Clone references, including gallery selections and references carried over from AuK. Trimming clears a copied full-recording transcript: enter the exact words in the retained excerpt. API callers use `/api/v1/audio/trim` before submitting a reference longer than the model limit. Script and prompt fields expand while focused.
 
-LTX Generate applies the pipeline's Gemma-3 prompt enhancer before video encoding by default, for both LTX-2.3 and LTX-2.5 and for audio-conditioned generation. LTX-2.5 still uses its Gemma-4 tower for text encoding. Send `"enhance": false` to skip this pass, for a prompt that must reach the engine word for word. The page always enhances, and Edit never does. The Video Rewrite endpoint/button uses the same native Gemma-3 enhancer, independently of the selected Image model. With references, it reads the first attached image through Gemma’s vision tower using LTX’s native I2V instructions. Later references remain video keyframes and are not passed to the enhancer. Audio is used by the video generator, not read by the enhancer. The server remembers up to 128 exact Rewrite outputs and the first reference image’s SHA-256 identity (or text-only conditioning) for its lifetime. Generate with unchanged output and the same first reference image skips duplicate enhancement; changed text (including appended Looks) or a different first reference image enhances again. This applies equally to UI, direct API calls and explicit batches. Restarting the server clears this cache. Edit adapters retain their supplied prompt unchanged. Eligible Generate batches group enhancement by checkpoint and text/image strategy, loading each group once and freeing it before the next; they release the enhancement process before rendering. Item and render order stay unchanged. Auto retains per-item generation for measured regressions, including the enhanced LTX-2.5 two-item 1920×1088, 17-frame, 24-fps text case. Eligible LTX-2.5 text batches reuse the video pipeline within its measured geometry/memory limits. Other Generate batches render clips sequentially after shared enhancement. Mixed Edit batches retain per-item execution. One operation reserves the engine throughout both phases; enhancement is preparation, not a completed result.
+LTX Generate applies the pipeline's Gemma-3 prompt enhancer before video encoding by default, also for audio-conditioned generation. LTX-2.5 still uses its Gemma-4 tower for text encoding. Send `"enhance": false` to skip this pass, for a prompt that must reach the engine word for word. The page always enhances, and Edit never does. The Video Rewrite endpoint/button uses the same native Gemma-3 enhancer, independently of the selected Image model. With references, it reads the first attached image through Gemma’s vision tower using LTX’s native I2V instructions. Later references remain video keyframes and are not passed to the enhancer. Audio is used by the video generator, not read by the enhancer. The server remembers up to 128 exact Rewrite outputs and the first reference image’s SHA-256 identity (or text-only conditioning) for its lifetime. Generate with unchanged output and the same first reference image skips duplicate enhancement; changed text (including appended Looks) or a different first reference image enhances again. This applies equally to UI, direct API calls and explicit batches. Restarting the server clears this cache. Edit adapters retain their supplied prompt unchanged. Eligible Generate batches group enhancement by checkpoint and text/image strategy, loading each group once and freeing it before the next; they release the enhancement process before rendering. Item and render order stay unchanged. Auto retains per-item generation for measured regressions, including the enhanced LTX-2.5 two-item 1920×1088, 17-frame, 24-fps text case. Eligible LTX-2.5 text batches reuse the video pipeline within its measured geometry/memory limits. Other Generate batches render clips sequentially after shared enhancement. Mixed Edit batches retain per-item execution. One operation reserves the engine throughout both phases; enhancement is preparation, not a completed result.
 
 On the CUDA host, LTX-2.5 (`ltx_2_5`) enhances with the checkpoint's own Gemma 4 E2B instead, inside the resident video process. Video Rewrite asks the same process, so a rewrite claims the LTX-2.5 model rather than freeing it, and the first rewrite loads that model when it is not loaded yet. It reads the first reference with the I2V instructions, as above. The server remembers the 128 latest Rewrite outputs as SHA-256 digests of the text and the first reference image, never the text itself, and a Generate of one of them skips the pass.
 
@@ -1108,11 +1108,10 @@ for shot framing, visible action, characters, camera movement, lighting and audi
 make camera movement relative to the subject explicit, and put spoken dialogue in quotation marks.
 For one take use a flowing present-tense description; match the amount of action to the requested length.
 The guide's multi-shot section is explicitly about LTX-2.5. Use a continuous shot for uninterrupted camera
-movement or dialogue in one framing; do not assume 2.5-specific behavior transfers to 2.3.
+movement or dialogue in one framing.
 
 | Reference | Scope and use |
 |---|---|
-| [LTX-2.3 model card](https://huggingface.co/Lightricks/LTX-2.3) | Version-specific upstream assets and examples. |
 | [LTX-2.5 model card](https://huggingface.co/Lightricks/LTX-2.5) | Version-specific upstream assets and examples. |
 | [Text-to-Video](https://docs.ltx.io/open-source-model/usage-guides/text-to-video) | LTX-2.5 workflow and prompting examples. |
 | [Image-to-Video](https://docs.ltx.io/open-source-model/usage-guides/image-to-video) | LTX-2.5 motion from an opening image; upstream first/last-frame controls are not automatically Open Imagine controls. |
@@ -1191,7 +1190,7 @@ POST this to `/api/v1/operations`, or omit `kind` for `/api/v1/videos/generate`.
 The same field applies to image/audio-conditioned Generate and `/api/v1/videos/edit`; supply
 that mode's normal references, audio, or clip/adapter fields. Omit it or send false to restore
 default rendering on the next request, without restarting Studio. It must be a JSON boolean.
-LTX-2.3 rejects true. A video batch sets it once at the top level; items cannot override it.
+A model without Fast mode rejects true. A video batch sets it once at the top level; items cannot override it.
 Operation `settings.fast_mode` records an explicitly submitted value. The UI names the option
 Fast mode and records it with the result. Watching another client's operation temporarily shows
 its setting while preserving the observer's own setting for the next render.

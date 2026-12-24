@@ -4,7 +4,6 @@ import pytest
 
 from studio.l3_interface_adapters.gateways.video.ltx_runtime.prompt_aids import VIDEO_LOOKS, VIDEO_TEMPLATES
 from studio.l3_interface_adapters.gateways.video.shared.capabilities import (
-    ltx23_mlx_capabilities,
     ltx25_mlx_capabilities,
     ltx_checkpoint_capabilities,
 )
@@ -65,27 +64,14 @@ def test_every_effect_renders_inside_the_model_s_bounds():
         assert adapter.width % 32 == 0 and adapter.height % 32 == 0
 
 
-def test_the_2_3_pack_offers_generate_only():
-    capabilities = ltx23_mlx_capabilities()
-
-    assert capabilities.backend_id == "ltx_2_3"
-    assert capabilities.name == "LTX-2.3"
-    assert capabilities.fast_mode is False
-    assert [mode.id for mode in capabilities.modes] == ["generate"]
-    assert capabilities.adapters == ()
-    assert capabilities.templates == VIDEO_TEMPLATES
-
-
-@pytest.mark.parametrize(
-    ("family", "base_record"), [("ltx25", ltx25_mlx_capabilities), ("ltx23", ltx23_mlx_capabilities)]
-)
-def test_a_plugin_pack_takes_the_base_frame_and_offers_no_prompt_aids_or_fast_mode(family, base_record):
+@pytest.mark.parametrize(("family", "family_name"), [("ltx25", "LTX-2.5"), ("ltx23", "LTX-2.3")])
+def test_a_plugin_pack_takes_the_base_frame_and_offers_no_prompt_aids_or_fast_mode(family, family_name):
     """The Looks, the templates and Fast mode were tried on the base packs, so a pack offers none."""
     pack = ltx_checkpoint_capabilities("example_pack", "Example pack", family)
-    base = base_record()
+    base = ltx25_mlx_capabilities()
 
     assert (pack.backend_id, pack.name, pack.precision) == ("example_pack", "Example pack", "int8")
-    assert pack.description.startswith(f"An {base.name} pack")
+    assert pack.description.startswith(f"An {family_name} pack")
     assert (pack.shapes, pack.max_frames, pack.frame_rate) == (base.shapes, base.max_frames, base.frame_rate)
     assert pack.fast_mode is False
     assert pack.templates == () and pack.modes[0].looks == ()
@@ -174,7 +160,7 @@ def test_speech_template_keeps_the_measured_dialogue_and_single_speaker():
     )
 
 
-@pytest.mark.parametrize("build", [ltx25_mlx_capabilities, ltx23_mlx_capabilities])
+@pytest.mark.parametrize("build", [ltx25_mlx_capabilities])
 def test_every_size_keeps_its_named_ratio_on_the_64_pixel_grid(build):
     capabilities = build()
 
@@ -189,7 +175,7 @@ def test_every_size_keeps_its_named_ratio_on_the_64_pixel_grid(build):
         # prints the pixels it will use under the field.
 
 
-@pytest.mark.parametrize("build", [ltx25_mlx_capabilities, ltx23_mlx_capabilities])
+@pytest.mark.parametrize("build", [ltx25_mlx_capabilities])
 def test_the_frame_controls_sit_on_the_port_s_grid(build):
     capabilities = build()
 
@@ -203,7 +189,7 @@ def test_the_frame_controls_sit_on_the_port_s_grid(build):
 
 def test_every_pack_carries_the_time_of_a_clip_for_its_family_and_precision():
     ltx25 = ltx25_mlx_capabilities()
-    ltx23 = ltx23_mlx_capabilities()
+    ltx23 = ltx_checkpoint_capabilities("older", "Older", "ltx23")
     small = ltx_checkpoint_capabilities("small", "Small", "ltx23", precision="int4")
 
     assert ltx25.estimate is not None and ltx23.estimate is not None and small.estimate is not None
@@ -340,7 +326,7 @@ def test_only_the_2_5_backend_takes_the_mac_generate_fit():
     ltx25 = ltx25_mlx_capabilities().estimate
     assert ltx25 is not None
     assert (ltx25.scale, ltx25.fixed_seconds, ltx25.guided_factor) == (0.8143, 23.0, 5.5)
-    assert ltx23_mlx_capabilities().estimate == video_estimate("ltx23", "int8")
+    assert ltx_checkpoint_capabilities("older", "Older", "ltx23").estimate == video_estimate("ltx23", "int8")
     pack = ltx_checkpoint_capabilities("pack", "Pack", "ltx25", edit=True).estimate
     assert pack == video_estimate("ltx25", "int8")
     # The old fit, which these packs and 2.3 keep until a run of their own moves it.

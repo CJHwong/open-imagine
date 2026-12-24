@@ -1,5 +1,6 @@
 // The one list of model licenses. Settings shows all of it, the box shows a credit that must stand where things are made, and a download shows its limits.
 // docs/reference/model-licenses.md holds the details. test_page_licenses.py fails when a model has no entry here.
+// viggle_turbo and ltx_2_3 are no longer offered. Works made with them keep their license.
 const HF = 'https://huggingface.co/', AWAY = 'the EU, the UK, South Korea or the USA', ACE = 'https://acemusic.ai';
 const H3 = `${HF}MiniMaxAI/MiniMax-H3/blob/main/LICENSE`, QWEN = 'For research and evaluation only, not for commercial use.';
 export const LICENSES = [

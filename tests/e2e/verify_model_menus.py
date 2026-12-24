@@ -21,7 +21,6 @@ TURBO = "Qwen-Image-2.1-Turbo"
 IMAGE_ORDER = [
     "Qwen-Image-2.1",
     TURBO,
-    "Qwen-Image-2.1-viggle-turbo",
     "FLUX.2 klein 9B",
     "FLUX3 Image Klein",
     "Krea 2 Turbo",
@@ -99,9 +98,9 @@ MISSING = {
     # Weights on disk, an engine environment uv has not built yet.
     "minimax_h3_image": LABELS["engine"],
     # An environment to build and a file to download: the download wins.
-    "viggle_turbo": LABELS["engine"] + LABELS["weights"],
+    "flux_3_klein": LABELS["engine"] + LABELS["weights"],
 }
-NOT_DOWNLOADED = {"FLUX.2 klein 9B", "Qwen-Image-2.1-viggle-turbo"}
+NOT_DOWNLOADED = {"FLUX.2 klein 9B", "FLUX3 Image Klein"}
 answer_list = {"fail": False}
 
 

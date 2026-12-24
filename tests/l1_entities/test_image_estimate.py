@@ -25,7 +25,6 @@ from studio.l3_interface_adapters.gateways.image.mlx.krea_2.capabilities import 
 from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.capabilities import minimax_h3_image_capabilities
 from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities import qwen21_capabilities
 from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.capabilities import qwen21_turbo_capabilities
-from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.capabilities import viggle_turbo_capabilities
 from studio.l3_interface_adapters.gateways.image.qwen_checkpoint.capabilities import qwen_checkpoint_capabilities
 
 QWEN21 = qwen21_capabilities("bf16")
@@ -248,7 +247,6 @@ BUILT_IN = (
     krea2_capabilities(),
     flux2_capabilities("int4"),
     flux3_capabilities("int4"),
-    viggle_turbo_capabilities("int4"),
     minimax_h3_image_capabilities(),
     minimax_h3_image_cuda_capabilities(),
     minimax_h3_image_cuda_capabilities(badge="nvfp4"),
