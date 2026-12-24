@@ -286,6 +286,18 @@ def check_way_back(page):
     print("PASS a person can go to the old page and come back")
 
 
+def check_moving_examples(browser, problems):
+    context = browser.new_context(viewport={"width": 1180, "height": 900}, locale="en-US")
+    page = opened(context, "/", problems)
+    clips = page.locator(".example video")
+    expect(clips).to_have_count(3)
+    for index in range(3):
+        clips.nth(index).scroll_into_view_if_needed()
+        page.wait_for_function("at => document.querySelectorAll('.example video')[at].currentTime > 0.2", arg=index)
+    context.close()
+    print("PASS the clip examples move")
+
+
 def check_phone_app(browser, problems):
     """The phone app adds these three to the page. Its own listener refuses the pairing routes."""
     context = browser.new_context(viewport={"width": 390, "height": 800}, locale="en-US")
@@ -329,6 +341,7 @@ def main():
         check_way_back(page)
         check_sounds(context, problems)
         check_phone_app(browser, problems)
+        check_moving_examples(browser, problems)
         check_first_run(browser, problems)
         chinese = browser.new_context(viewport={"width": 390, "height": 800}, locale="zh-TW")
         phone = opened(chinese, "/", problems)

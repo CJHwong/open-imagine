@@ -21,7 +21,7 @@ def test_every_model_has_a_license_entry() -> None:
     assert offered <= listed
 
 
-def test_the_examples_ship_no_clip() -> None:
-    """MiniMax H3 results may not be shown in some countries, and this repository is public."""
-    clips = [path.name for path in (APP / "examples").rglob("*") if path.suffix in {".mp4", ".webm", ".mov"}]
-    assert clips == []
+def test_the_examples_ship_only_the_three_chosen_clips() -> None:
+    """MiniMax H3 made them, and its license limits where they may be shown. A new clip needs its own decision."""
+    clips = {path.name for path in (APP / "examples").rglob("*") if path.suffix in {".mp4", ".webm", ".mov"}}
+    assert clips == {"boat.mp4", "noodles.mp4", "potter.mp4"}

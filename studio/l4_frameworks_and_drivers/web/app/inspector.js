@@ -48,11 +48,10 @@ const choice = (control, value, node) => { const text = CHOICE[`${control.id}:${
 const FEW = 14, unfolded = new Set();   // long lists of words start short
 let lookRow = '';
 const voices = (control, values) => el('div', {className: 'voices', role: 'group', 'aria-label': 'Ready-made voices'}, ...control.presets.map(([name, words]) => tip(press('', words === valueOf(control, values), () => put(control, values, words), {'aria-label': name}), {name, text: 'Describes the voice as:', words})).map((button, at) => { button.append(el('b', {textContent: control.presets[at][0]}), el('span', {textContent: control.presets[at][2]})); return button; }));
-/** The result's shape as it will be, filled with what is in hand or with an example of the look. */
-function framed({width, height}, values) {
-  const held = state.used.find(item => item.width), look = Object.entries(values.looks || {}).map(([row, name]) => `${row}-${name}`.replace(/ /g, '_')).find(name => LOOKS.has(name));
-  const file = look ? `examples/looks/${look}.jpg` : $('box').dataset.kind === 'clip' ? 'examples/potter.jpg' : 'examples/looks/Medium-Documentary.jpg';
-  const paper = el('img', {src: held && !look ? src('thumb', held) : new URL(file, import.meta.url).href, alt: ''});
+/** The result's shape as it will be, filled with what is in hand or with a landscape, which reads well in every shape. */
+function framed({width, height}) {
+  const held = state.used.find(item => item.width);
+  const paper = el('img', {src: held ? src('thumb', held) : new URL('examples/templates/Landscape.jpg', import.meta.url).href, alt: ''});
   const longest = Math.max(width, height);
   paper.style.cssText = `width: ${100 * width / longest}%; height: ${100 * height / longest}%`;
   return el('div', {className: 'framed'}, el('div', {}, paper));
@@ -74,7 +73,7 @@ const DRAW = {
     if (changed(control, values)) sizeRow.firstChild.append(undo(control, values));
     const buttons = ratios.map(ratio => tip(press(ratioMark(ratio), ratio === now.ratio, () => set(near(ratio)), {'aria-label': ratio}), {name: RATIO[ratio] ? `${ratio} ${RATIO[ratio][0]}` : ratio, text: RATIO[ratio]?.[1]}));
     buttons.forEach((button, index) => button.append(el('span', {textContent: ratios[index]}), ...few && RATIO[ratios[index]] ? [el('small', {textContent: RATIO[ratios[index]][0]})] : []));
-    return [el('div', {className: 'framing'}, tip(framed(now, values), {name: 'Shape', text: helpOf(control)}), el('div', {className: `ratios${few ? ' few' : ''}`}, ...buttons)), sizeRow];
+    return [el('div', {className: 'framing'}, tip(framed(now), {name: 'Shape', text: helpOf(control)}), el('div', {className: `ratios${few ? ' few' : ''}`}, ...buttons)), sizeRow];
   },
   segments: (control, values) => [el('div', {className: 'segments'}, ...control.options.map(([value, label]) => choice(control, value, press(label, value === valueOf(control, values), () => put(control, values, value)))))],
   select(control, values) {

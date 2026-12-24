@@ -12,7 +12,7 @@ const SIZES = {
   cuda: {qwen_image_2_1_turbo: 32.5, minimax_h3_flash: 133, auk_flash: 18.8, ace_music_v1_flash: 17.1, minimax_h3: 210.3, drama_3: 41.5, yue_2: 10},
 };
 const KIND = {image: 'picture', video: 'clip', voice: 'voice', music: 'song'};
-const FACE = {picture: 'cat.jpg', clip: 'boat.jpg', voice: 'voice.m4a', song: 'song.m4a'}, NAME = {picture: 'Pictures', clip: 'Clips', voice: 'Voices', song: 'Songs'}, MODEL = {picture: 'Downloading the picture model', clip: 'Downloading the clip model', voice: 'Downloading the voice model', song: 'Downloading the song model'};
+const FACE = {picture: 'cat.jpg', clip: 'boat.mp4', voice: 'voice.m4a', song: 'song.m4a'}, NAME = {picture: 'Pictures', clip: 'Clips', voice: 'Voices', song: 'Songs'}, MODEL = {picture: 'Downloading the picture model', clip: 'Downloading the clip model', voice: 'Downloading the voice model', song: 'Downloading the song model'};
 let engine = 'mlx', listed = [];
 export const sizeOf = id => SIZES[engine][id] || 0;
 /** What a person must know before the files come. */
@@ -83,7 +83,7 @@ function draw(model, news) {
 // ---- The question ------------------------------------------------------------------------------------------------
 function face(kind) {
   const one = EXAMPLES.find(example => example.file === FACE[kind]);
-  return el('span', {className: 'scene'}, one.bars ? el('i', {className: 'bars'}, ...one.bars.filter((_, at) => at % 2 === 0).map(high => { const bar = el('i'); bar.style.height = `${high}%`; return bar; })) : el('img', {src: `examples/${one.file}`, alt: ''}));
+  return el('span', {className: 'scene'}, one.bars ? el('i', {className: 'bars'}, ...one.bars.filter((_, at) => at % 2 === 0).map(high => { const bar = el('i'); bar.style.height = `${high}%`; return bar; })) : el('img', {src: `examples/${one.still || one.file}`, alt: ''}));
 }
 const dialog = el('dialog', {id: 'setup', 'aria-labelledby': 'setup-title'});
 document.body.append(dialog);
