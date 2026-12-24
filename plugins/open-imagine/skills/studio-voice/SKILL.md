@@ -12,6 +12,7 @@ particular checkpoint. Requires a reachable server and tools for HTTP, saving au
 ## Choose the model
 
 The studio opens Voice on AuK Flash and shows Drama-3 beside it. AuK Base is optional and hidden.
+Choose AuK Flash for speed and Drama-3 for quality. For a final spoken line, prefer Drama-3.
 Read `GET /api/v1/voice/backends/{id}` before you rely on a row below.
 
 | Job | Model | Why |

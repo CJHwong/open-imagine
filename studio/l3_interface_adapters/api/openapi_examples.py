@@ -13,6 +13,15 @@ VIDEO_SETTINGS = {
     "seed": 7,
     "enhance": True,
 }
+# The default Video model, for the examples a new caller copies first.
+CLIP_SETTINGS = {
+    "backend": "minimax_h3_flash",
+    "width": 512,
+    "height": 288,
+    "num_frames": 73,
+    "frame_rate": 24,
+    "seed": 7,
+}
 CAMERA_VALUES = {
     "Subject": "A blue ceramic teapot",
     "surface": "a wooden table",
@@ -397,8 +406,16 @@ def operation_examples() -> dict[str, Any]:
             "summary": "Start four image variations and return immediately",
             "value": {"kind": "image", **image_examples()["seed_variations"]["value"]},
         },
+        "video_clip": {
+            "summary": "Start one clip with sound on H3 Flash",
+            "value": {
+                "kind": "video",
+                **CLIP_SETTINGS,
+                "prompt": "A red sailboat crosses calm water. Fixed camera. Small waves and wind.",
+            },
+        },
         "camera_template": {
-            "summary": "Start a video using a measured camera template",
+            "summary": "LTX-2.5: start a video using a measured camera template",
             "value": {"kind": "video", **video_examples()["slow_push_in"]["value"]},
         },
         "image_storyboard": {
@@ -420,10 +437,10 @@ def operation_examples() -> dict[str, Any]:
             "description": "Each item yields one clip. Shared settings apply unless an item overrides them. The server runs items in order.",
             "value": {
                 "kind": "video",
-                **VIDEO_SETTINGS,
+                **CLIP_SETTINGS,
                 "items": [
                     {"prompt": "A blue teapot on an oak table, soft window light, fixed camera."},
-                    {"template": "Slow push-in", "template_values": CAMERA_VALUES, "seed": 8},
+                    {"prompt": "The blue teapot steams beside a red cup. The camera moves slowly closer.", "seed": 8},
                 ],
             },
         },
