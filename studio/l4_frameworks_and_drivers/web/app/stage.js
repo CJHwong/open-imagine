@@ -246,10 +246,12 @@ function veil() {
   $('stage').after(ground);
   move(ground, [{opacity: 1}, {opacity: 0}], 260).finished.finally(() => ground.remove());
 }
+/** What scrolls on a page, as it stands. Off the stage a list is as long as its text, so long lyrics would hang out of the page as it folds. */
+const listsIn = page => [...page.querySelectorAll('*')].filter(node => node.scrollHeight > node.clientHeight && getComputedStyle(node).overflowY === 'auto').map(node => ({node, height: `${node.offsetHeight}px`, top: node.scrollTop}));
 export function close() {
   if (!state.open) return;
   const last = state.open, air = land(), media = $('show').querySelector('.frame :is(img, video)'), whole = media || $('show').firstElementChild, from = air || whole && boxOf(whole), face = !isSound(last) && stillOf(media), page = isSound(last) && !air && whole;
-  const size = page && getComputedStyle(page), held = size && {width: size.width, height: size.height};
+  const size = page && getComputedStyle(page), held = size && {width: size.width, height: size.height}, lists = page ? listsIn(page) : [];
   state.open = state.mask = null;
   state.used = state.used.filter(item => item.id !== last.id);
   $('stage').hidden = true;
@@ -266,6 +268,7 @@ export function close() {
   if (going) playOn(last.id, faceOf(last)?.querySelector('.hear'), going, offCard);
   if (page) { page.querySelectorAll('audio').forEach(one => one.remove()); Object.assign(page.style, held); }
   leaveTo(last, from, face, page);
+  for (const {node, height, top} of lists) { Object.assign(node.style, {height, overflow: 'hidden'}); node.scrollTop = top; }
   faceOf(last)?.querySelector('.open').focus({preventScroll: true});
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('sizing')));
 }

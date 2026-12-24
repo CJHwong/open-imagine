@@ -361,3 +361,10 @@ body.other-shown:not(.staged) #studio-note[data-other] { display: none; } @media
 #prefs .licenses p { margin: 2px 0 4px; }
 .licenses small { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; line-height: 20px; }
 .licenses a { color: var(--soft); text-underline-offset: 3px; }
+/* Beside the page the panel has no cross: next to an open work it reads as the way out of the work. Details and Settings close it. On a phone it is a sheet, and a sheet has one. */
+@media (min-width: 600px) {
+  #panel-close { display: none; }
+  #panel-top { padding: 0 14px; }
+  body:not([data-place=make]) #panel-top:has(#tab-details:not([hidden])) [role=tablist], .staged #panel-top:has(#tab-details:not([hidden])) [role=tablist] { max-width: none; margin-left: 0; }
+}
+.folding { z-index: 4; }   /* a page folds behind the box, which is back in its place at once */

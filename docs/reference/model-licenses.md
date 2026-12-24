@@ -46,8 +46,10 @@ Its applicable territory excludes the EU, UK, South Korea and US. The built-in i
 license and the runner's Apache-2.0 license do not replace the model terms.
 HyperFlow H3 Flash weights are a derivative of H3 and carry the same model terms.
 Section V.4 of the H3 and the H3-Image license also forbids the display of outputs outside the
-applicable territory. Do not commit or publish a clip or picture that either model made: this
-repository is public, so the excluded countries can see it.
+applicable territory. This repository is public, so the excluded countries can see it. By the
+owner's decision on 2026-12-24, three H3 Flash clips ship as examples on the page: `boat.mp4`,
+`noodles.mp4` and `potter.mp4`. Do not add another clip or picture that either model made without
+a new decision.
 
 ## ACE Music v1 Flash
 

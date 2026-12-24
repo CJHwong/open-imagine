@@ -29,7 +29,8 @@ export const EXAMPLES = [
    }
   },
   "ratio": 1.778,
-  "file": "boat.jpg"
+  "file": "boat.mp4",
+  "still": "boat.jpg"
  },
  {
   "says": "A two-ink poster for a forest railway",
@@ -171,7 +172,8 @@ export const EXAMPLES = [
    }
   },
   "ratio": 1.778,
-  "file": "noodles.jpg"
+  "file": "noodles.mp4",
+  "still": "noodles.jpg"
  },
  {
   "says": "A heron in the reeds, loose watercolor",
@@ -282,7 +284,8 @@ export const EXAMPLES = [
    }
   },
   "ratio": 1.778,
-  "file": "potter.jpg"
+  "file": "potter.mp4",
+  "still": "potter.jpg"
  },
  {
   "says": "A flamingo waits in line for lunch",
