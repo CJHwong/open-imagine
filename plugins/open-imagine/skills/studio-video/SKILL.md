@@ -40,6 +40,7 @@ the first take; these rows are single runs.
 - **One shot of an existing production.** Use its board. If asked to defer the gate, say explicitly that you will not submit the shot. Praise or a general go-ahead cannot approve a board. Explain what is missing even if project files are unavailable. After the checks pass, show the current version, record the producer’s own approval of that version and run the shot gate before submission.
 - **Short scene.** For two to five shots in one place, build one approved empty set plate and derive each frame from it. Use the production process below.
 - **Music video.** Cut performance fragments and inserts to the song. Continuous geography is optional. For a storyboard or animatic, deliver the board with stills and timing without rendering video.
+- **Product demo.** For a launch film, a feature tour or a README animation that shows a real page, follow [product-demo.md](references/product-demo.md). Ask where the film will be shown and check the license of each model before the first render. Some licenses forbid the display of results in some countries.
 - **Full production or revision.** Read [limits.md](references/limits.md) for a new production. For a revision, reopen the manifest and repair the smallest affected set. Research and skill work alone start no production.
 
 ## Match the recording to the request
