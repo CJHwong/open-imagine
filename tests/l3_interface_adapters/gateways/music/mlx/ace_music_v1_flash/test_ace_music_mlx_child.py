@@ -722,3 +722,27 @@ def test_unknown_mode_and_cover_duration_edges(scratch):
         payload["duration"] = given
         child.answer(worker, payload)
         assert captured.get("duration") == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "CUDA out of memory. Tried to allocate 2.00 GiB.",
+        "[METAL] Command buffer execution failed: Insufficient Memory (kIOGPUCommandBufferCallbackErrorOutOfMemory)",
+        "Free memory on device cuda:0 (3.1/121.7 GiB) on startup is less than desired GPU memory utilization",
+    ],
+)
+def test_a_failure_for_lack_of_memory_says_so_without_the_engine_text(text):
+    message = child.failure_message(RuntimeError(f"ACE Music generation failed: {text}"))
+    assert message.startswith("There was not enough free memory")
+    assert "GiB" not in message and "METAL" not in message
+
+
+def test_a_memory_failure_is_found_behind_the_error_that_hides_it():
+    hidden = RuntimeError("worker stopped")
+    hidden.__cause__ = RuntimeError("CUDA out of memory")
+    assert child.failure_message(hidden).startswith("There was not enough free memory")
+
+
+def test_any_other_failure_keeps_the_general_message():
+    assert "check the engine installation" in child.failure_message(RuntimeError("Engine core initialization failed"))
