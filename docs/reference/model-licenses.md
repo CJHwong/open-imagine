@@ -3,6 +3,17 @@
 
 The weights keep their own licenses. Qwen-Image-2.1 is under the Qwen Research License, which allows research use only, and Viggle's adapter for it is under the same license. FLUX.2 klein-base-9B is under the FLUX Non-Commercial License. Check them before you use any output commercially.
 
+The page shows a short form of every license under Settings, Licenses. That list and the credit
+beside Make come from one file, `studio/l4_frameworks_and_drivers/web/app/licenses.js`. A new model
+needs an entry there. This page holds the details.
+
+| Model | Credit it asks for | Where |
+|---|---|---|
+| ACE Music v1 Flash | [ACE Music](https://acemusic.ai) | Beside Make for songs, under Licenses, and in the README |
+| Drama-3 | [Built with Fish Audio](https://fish.audio) | Under Licenses, and in the README |
+| MiniMax H3 and H3 Flash | Powered by MiniMax H3 (encouraged) | Under Licenses |
+| MiniMax H3-Image | Powered by MiniMax-H3-Image (encouraged) | Under Licenses |
+
 AuK's own code, diffusion weights, and audio decoder use the [MIT license](https://github.com/Tencent-Hunyuan/AuK/blob/main/LICENSE).
 The bundled Thinker derives from Qwen2.5-Omni-3B and carries the Qwen Research license.
 The [distributed weight card](https://huggingface.co/smcleod/AuK-MLX-8bit) declares the combined license as `mit-plus-qwen-research`.
@@ -34,6 +45,9 @@ MiniMax H3 weights use the [MiniMax H3 Community License](https://huggingface.co
 Its applicable territory excludes the EU, UK, South Korea and US. The built-in integration's MIT
 license and the runner's Apache-2.0 license do not replace the model terms.
 HyperFlow H3 Flash weights are a derivative of H3 and carry the same model terms.
+Section V.4 of the H3 and the H3-Image license also forbids the display of outputs outside the
+applicable territory. Do not commit or publish a clip or picture that either model made: this
+repository is public, so the excluded countries can see it.
 
 ## ACE Music v1 Flash
 

@@ -352,3 +352,12 @@ body.other-shown:not(.staged) #studio-note[data-other] { display: none; } @media
 #studio-note .stop-other { margin-left: 8px; }
 #setup #setup-terms { margin: 14px 0 0; font-size: 14px; line-height: 20px; color: var(--text); }
 #setup #setup-terms[hidden] { display: none; }
+/* Licenses: one list in Settings, and the one credit that must stand beside Make. */
+#credit { flex: none; font-size: 13px; line-height: 20px; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+#credit[hidden] { display: none; }
+#credit:hover, .licenses a:hover { color: var(--text); }
+.licenses { list-style: none; margin: 8px 0 0; padding: 0; }
+.licenses li { padding: 12px 0; border-top: 1px solid var(--line); }
+#prefs .licenses p { margin: 2px 0 4px; }
+.licenses small { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; line-height: 20px; }
+.licenses a { color: var(--soft); text-underline-offset: 3px; }

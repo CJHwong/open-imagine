@@ -4,6 +4,7 @@ import './settings.js';
 import {tell, watch} from './status.js';
 import {byHand, $, KIND_ICON, attempt, describe, el, icon, isSound, local, span, src, state, stripOf, toast, write} from './base.js';
 import {about as weighs, begin} from './setup.js';
+import {licenseOf} from './licenses.js';
 import {SETUP, USUAL, firstUse, ACTIONS, actionNow, actions, changed, controlsFor, modeOf, modelNow, modelsFor, optionsOf, roleOf, rolesFor, valueOf, valuesOf, whyNot} from './models.js';
 import {ACTION, factsOf, helpOf} from './help.js';
 import {tip} from './tips.js';
@@ -224,6 +225,9 @@ function drawQuick({action, model, controls, values}) {
   const templates = controls.find(one => one.type === 'templates');
   if (templates) parts.push(el('button', {type: 'button', id: 'q-template', title: helpOf(templates), onclick: () => templateMenu('q-template')}, icon('text'), el('span', {textContent: (templates.into === 'voice' ? values.voiceTemplate?.name : state.template?.name) || (templates.into === 'voice' ? 'Voice template' : 'Template')})));
   $('quick').replaceChildren(...parts);
+  const owed = licenseOf(action?.modes && model?.id);   // ACE Music asks for its link where songs are made, and never only on hover
+  $('credit').hidden = !owed?.beside;
+  if (owed?.beside) Object.assign($('credit'), {textContent: owed.credit, href: owed.site});
 }
 async function helpWords() {
   if (anyMarks() || /<\w+ area>/.test(plain($('text').value))) { toast('The writer cannot see your marks and would guess the wrong place. Your own words work best here.'); return; }   // tried on the real one: it took the blue area for a blue street
