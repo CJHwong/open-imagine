@@ -47,6 +47,8 @@ $('box').addEventListener('click', engage);
 $('box').addEventListener('focusin', event => { if (event.target.matches('textarea')) engage(); });
 // After the press has done its work: the page moves when the box shrinks, and a press on a line or a bar would miss.
 $('show').addEventListener('click', () => { if (engaged && state.open && !$('mark').matches('[aria-pressed=true]')) { engaged = false; document.activeElement?.blur?.(); redraw(); } });
+/** The gallery and the viewer leave room for the box at their foot. */
+function boxed() { const high = `${$('box').offsetHeight}px`; for (const part of ['main', 'scroll', 'stage']) $(part).style.setProperty('--box', high); }
 let shownFor = '';   // the job and model the panel was last drawn for
 function redraw(quiet) { if (quiet) draw(true); else gliding(() => draw(false)); }
 function draw(quiet) {
@@ -83,7 +85,7 @@ function draw(quiet) {
   const key = `${now.action?.id}:${now.model?.id}`;
   if (key !== seen) $('panel-body').scrollTop = 0;
   seen = key;
-  document.body.style.setProperty('--box', `${$('box').offsetHeight}px`);
+  boxed();
 }
 function drawUsing({action, model}) {
   // The open thing is already on the stage, so its chip shows only when it has a role to choose.
@@ -532,10 +534,10 @@ exampleActs(startFrom);
 document.addEventListener('start', ({detail}) => { startFrom(detail); move($('make'), [{scale: 1}, {scale: 1.12}, {scale: 1}], 500, {delay: 250, iterations: 2}); $('make').focus({preventScroll: true}); });
 document.addEventListener('try', ({detail: {item, id}}) => { show(item); state.pinned = id; engaged = true; redraw(); write($('text')); });
 songActs({restore, redraw, refresh, load});
-stageActs({seed(seed) { const {action, model} = current(); valuesOf(action, model).seed = seed; redraw(); toast(`Seed ${seed} is set for the next one.`); }, redraw() { const back = () => { $('tab-details').hidden = !state.open; if (!state.open) tab('settings'); }; if (!state.open && lent) { panel(false, false); lent = false; setTimeout(back, calm() ? 0 : 250); } else back();   /* it turns back once it is out of sight */ redraw(); }, restore, load});
+stageActs({seed(seed) { const {action, model} = current(); valuesOf(action, model).seed = seed; redraw(); toast(`Seed ${seed} is set for the next one.`); }, redraw() { const back = () => { $('tab-details').hidden = !state.open; if (!state.open) tab('settings'); }; if (!state.open && lent) { panel(false, false); lent = false; setTimeout(back, calm() ? 0 : 450); } else back();   /* it turns back once it is out of sight and the work has landed */ redraw(); }, restore, load});
 deskActs({show, use, restore, load, go, redraw});
 $('box').onsubmit = event => attempt(() => make(event));
-new ResizeObserver(() => { for (const name of ['--box', '--box-high']) document.body.style.setProperty(name, `${$('box').offsetHeight}px`); }).observe($('box'));   // the settings sheet of a narrow window leaves room for it
+new ResizeObserver(() => { boxed(); document.body.style.setProperty('--box-high', `${$('box').offsetHeight}px`); }).observe($('box'));   // the settings sheet of a narrow window leaves room for it
 $('help-words').onclick = () => attempt(helpWords);
 $('lucky').onclick = event => attempt(() => lucky(event));
 $('refs').addEventListener('beforetoggle', event => { if (event.newState === 'open') drawRecent(); });
