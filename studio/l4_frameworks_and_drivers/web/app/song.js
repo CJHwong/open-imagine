@@ -380,6 +380,8 @@ async function loadPlan(file) {
 let live = null;
 const stopper = button('Stop listening', () => { quiet(); stopCard(); }, {id: 'stop-live', hidden: true});   // the sound may outlast the job
 document.body.append(stopper);
+/** A sound that plays on without a card in the page gets its own way to stop. */
+export const offCard = gone => { stopper.hidden = !gone; };
 function quiet() { live?.end.abort(); live?.audio.close(); live = null; stopper.hidden = true; }
 /** How far the live sound is, in seconds. What is still to be heard has not been heard. */
 const reached = mine => live === mine ? mine.heard - Math.max(0, mine.next - mine.audio.currentTime) : null;
@@ -390,11 +392,12 @@ export async function handOver(cardOf) {
   const hear = cardOf(mine.job)?.querySelector('.hear');
   if (!hear?.isConnected) return;
   mine.handing = true;
-  try { if (await carryOn(hear, () => reached(mine), gone => { stopper.hidden = !gone; }) && live === mine) quiet(); }
+  try { if (await carryOn(hear, () => reached(mine), offCard) && live === mine) quiet(); }
   catch (error) { console.warn('The song plays on without its card:', error?.message); }
 }
 async function listen(job) {
   quiet();
+  stopCard();
   const mine = live = {job: job.id, end: new AbortController(), audio: new AudioContext(), next: 0, heard: 0};
   let held = '';
   stopper.hidden = false;

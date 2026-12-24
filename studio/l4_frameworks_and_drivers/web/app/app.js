@@ -409,8 +409,9 @@ function use(item) {
   redraw();
 }
 async function addFiles(files) {
+  const making = state.used.length ? '' : current().action?.kind;   // once something is added the box follows that, and it says nothing about the next file
   for (const file of files) {
-    const item = await local.upload(file);
+    const item = await local.upload(file, making);
     if (!item) continue;
     await load();
     use(state.items.find(one => one.id === item));

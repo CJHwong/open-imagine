@@ -157,11 +157,11 @@ $('periods').addEventListener('beforetoggle', event => {
 $('scroll').addEventListener('scroll', () => { turn ||= requestAnimationFrame(() => { turn = 0; hang(false); sayWhen(); }); }, {passive: true});
 const tiles = new Map();   // kept between draws, so a filter moves tiles and reloads nothing
 function tile(item) {
-  if (tiles.has(item.id) && tiles.get(item.id).was === `${item.title}${item.art}`) return tiles.get(item.id);
+  if (tiles.has(item.id) && tiles.get(item.id).was === `${item.kind}${item.title}${item.art}`) return tiles.get(item.id);
   const open = el('button', {type: 'button', className: 'open', 'aria-label': `Open: ${describe(item).slice(0, 90)}`, onclick: () => state.picked ? toggle(stacks().find(takes => takes.some(one => one.id === item.id))) : acts.show(item)});
   const node = el('div', {className: `tile${isSound(item) ? ' sound' : ''}`, draggable: true, data: {id: item.id, kind: item.kind}}, open);
   node.ratio = ratio(item);
-  node.was = `${item.title}${item.art}`;
+  node.was = `${item.kind}${item.title}${item.art}`;
   if (isSound(item)) drawSound(node, item);
   else { const face = el('img', {src: src('thumb', item), alt: '', draggable: false, loading: 'lazy', decoding: 'async', onload: () => face.classList.add('in')}); open.append(face); }
   node.append(el('div', {className: 'facts'}, el('span', {className: 'takes'}), item.kind !== 'picture' ? el('span', {className: 'length'}, item.sheet ? 'Score' : clock(item.seconds)) : null),

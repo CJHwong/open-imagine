@@ -12,10 +12,13 @@ that the old page keeps comes over, and each page leads to the other. The Studio
 prompt of a run from this page, so the check also reads the public state.
 """
 
+import io
 import json
+import re
 import sys
 import tempfile
 import urllib.request
+import wave
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -185,6 +188,61 @@ def check_stop_other(page):
     print("PASS a run from elsewhere can be stopped, private or not, and its words never show")
 
 
+def tone(seconds):
+    """A quiet WAV file of this length."""
+    data = io.BytesIO()
+    with wave.open(data, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(8000)
+        out.writeframes(b"\x00\x02\x00\xfe" * (4000 * seconds))
+    return data.getvalue()
+
+
+HEARD = "[...document.querySelectorAll('audio')].filter(one => !one.paused).map(one => one.currentTime)"
+
+
+def check_sounds(context, problems):
+    """A sound plays on in its card when it is closed, and a long file is taken for a song."""
+    page = opened(context, "/", problems)
+    before = page.locator(FINISHED).count()
+    files = [
+        {"name": name, "mimeType": "audio/wav", "buffer": tone(length)} for name, length in (("Long", 70), ("Short", 5))
+    ]
+    page.set_input_files("#file", files)
+    expect(page.locator(FINISHED)).to_have_count(before + 2)
+    song, voice = (page.locator("#wall .tile.sound", has_text=name) for name in ("Long", "Short"))
+    expect(song).to_have_attribute("data-kind", "song")
+    expect(voice).to_have_attribute("data-kind", "voice")
+    song.locator(".open").click()
+    page.wait_for_function(f"{HEARD}[0] > 1")
+    page.click("#close")
+    first = page.evaluate(HEARD)
+    page.wait_for_timeout(700)
+    later = page.evaluate(HEARD)
+    assert len(first) == len(later) == 1 and later[0] > first[0] >= 1, (first, later)
+    expect(song.locator(".hear")).to_have_class(re.compile("on"))
+    song.locator(".open").click()
+    page.wait_for_timeout(300)
+    again = page.evaluate(HEARD)
+    assert len(again) == 1 and again[0] >= later[0], (later, again)
+    page.click("#close")
+    song.locator(".hear").click()
+    assert page.evaluate(HEARD) == []
+    song.locator(".hear").click()
+    expect(song.locator(".hear")).to_have_class(re.compile("on"))
+    voice.locator(".open").click()
+    expect(song.locator(".hear")).not_to_have_class(re.compile("on"))
+    page.locator("#play").click()
+    page.wait_for_timeout(200)
+    page.locator("#sort-sound").click()
+    expect(page.locator("#sort-sound")).to_have_text("This is a voice")
+    page.click("#close")
+    expect(voice).to_have_attribute("data-kind", "song")
+    page.close()
+    print("PASS a closed sound plays on until it is paused or another is opened, and a sound can be sorted")
+
+
 def check_kinds(page):
     """H3 Flash has no rewriter of its own, so only the Prompt Assistant can offer it one."""
     page.route("**/api/v1/prompts", lambda route: route.fulfill(status=503, json={"error": "No language model."}))
@@ -254,6 +312,7 @@ def main():
         check_kinds(page)
         check_libraries(page)
         check_way_back(page)
+        check_sounds(context, problems)
         check_phone_app(browser, problems)
         check_first_run(browser, problems)
         chinese = browser.new_context(viewport={"width": 390, "height": 800}, locale="zh-TW")
