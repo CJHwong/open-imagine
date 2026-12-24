@@ -138,5 +138,5 @@ client machine, so choose the folder deliberately.
 - `400`: the body names the field and the reason. Fix the request; do not retry it unchanged.
 - `404` or `410`: a missing, finished or expired operation or result.
 - `409`: the server is busy, the model is not downloaded, or a result is not ready.
-- `429`: the queue is full. Wait.
+- `429`: the queue is full, and this job was not accepted. Send it again after a job ends.
 - `503`: the backend or the JSON API is unavailable.

@@ -41,7 +41,7 @@ The rendered view loads a pinned Swagger UI asset from a CDN.
 | Read another Music model without selecting it | `GET /api/v1/music/backends/{id}` |
 | Select a Music model | `POST /api/v1/music/backend` with `{"backend":"yue_2"}` |
 | Read Music score and metadata | `GET /api/v1/operations/{id}/metadata` |
-| Select a video model | `POST /api/v1/videos/backend` with `{"backend":"ltx_2_5"}` |
+| Select a video model | `POST /api/v1/videos/backend` with `{"backend":"minimax_h3_flash"}` |
 | Release model memory | `POST /api/v1/memory/release` |
 | Read rewrite progress | `GET /api/v1/rewrite/state` |
 | Check an image request and estimate its time | `POST /api/v1/images/plan` |
@@ -56,7 +56,7 @@ A video stub returns JSON metadata instead of an encoded file.
 ```sh
 curl -sS http://localhost:8765/api/v1/operations \
   -H 'Content-Type: application/json' \
-  -d '{"kind":"video","backend":"ltx_2_5","prompt":"A red sailboat crosses calm water. Fixed camera.","width":384,"height":384,"num_frames":121,"frame_rate":24,"seed":7,"enhance":true}'
+  -d '{"kind":"video","backend":"minimax_h3_flash","prompt":"A red sailboat crosses calm water. Fixed camera.","width":512,"height":288,"num_frames":73,"frame_rate":24,"seed":7}'
 ```
 
 The response uses status `202` and names the operation with `id`.
@@ -77,13 +77,8 @@ A finished video reports `width`, `height`, `num_frames`, `frame_rate` and `dura
 The sampler can reach its last step while decoding and saving continue.
 The page shows at most 99% during this interval.
 
-One operation runs at a time. Asynchronous requests wait in FIFO order when
-`[queue] max_size` in `studio.toml` is above zero, which the shipping configuration
-sets to 8. A queued operation reports `queue_position`, and its memory admission runs
-when its turn comes. A full queue returns `429`. Setting `max_size = 0` restores the
-previous behavior, where a conflicting request returns `409` and is not queued.
-Synchronous generate routes are never queued and keep returning `409` while
-Open Imagine is busy. A stale cancellation also returns `409` and cannot stop a newer operation.
+One operation runs at a time, and later ones wait in a queue. See "Queue several jobs".
+A stale cancellation returns `409` and cannot stop a newer operation.
 A run never downloads, packs or builds a model. A run for a model that is not prepared returns
 `409` with a reason that names the fix, before any queue slot is taken. See "Prepare a model".
 That answer carries `"code": "model_not_ready"` and the model's id in `backend`, so a program can
@@ -102,6 +97,71 @@ this way, because `studio` lists every model's capabilities.
 The server reads request bodies against one byte budget, `[queue] max_in_flight_megabytes`.
 A body that finds no room within ten seconds returns `429`, the same answer a full queue gives.
 The budget bounds the read, not the body: a body as large as the whole budget is read alone.
+
+## Queue several jobs
+
+Send each job to `POST /api/v1/operations` as soon as it is ready. You do not need to wait for the
+job before it. One job runs, and the others wait and start by themselves, in the order they arrived.
+The shipped settings let 8 jobs wait behind the running one. Every caller shares this one queue,
+the page included.
+
+```sh
+for scene in "A red cup on an oak table" "A blue cup on an oak table" "A green cup on an oak table"; do
+  curl -sS http://localhost:8765/api/v1/operations -H 'Content-Type: application/json' \
+    -d "{\"kind\":\"image\",\"backend\":\"qwen_image_2_1_turbo\",\"mode\":\"generate\",\"prompt\":\"$scene\",\"size\":\"1024x1024\"}"
+done
+```
+
+On an idle studio the first answer says `running`. The next two say `queued`, with
+`queue_position` 1 and 2. Position 1 is next.
+
+**The steps**
+
+1. Read `queue` in `GET /api/v1/state`. The free places are `max_queued` minus `queued`.
+2. Send the jobs, one request each. Save each `id` and `status_url`.
+3. Poll each `status_url` until its status is `succeeded`, `failed` or `cancelled`.
+4. Fetch each result as its job ends. Do not wait for the last job: a public result stays for
+   10 minutes at most, and newer results can push it out sooner.
+
+**What each answer means**
+
+| Answer | Meaning | What to do |
+|---|---|---|
+| `202` | Accepted. The job runs or waits. | Save the `id`. Do not send it again: a second request is a second job. |
+| `429` | The queue has no place, or the waiting jobs hold too much media. This job was not accepted. | Wait until a job ends, then send this one again. |
+| `409` with `"code": "model_not_ready"` | The model is not downloaded. The job took no place. | Prepare the model. See "Prepare a model". |
+| `409` with no `code` | This studio has no queue (`max_queued` is 0), or it is stopping. | Wait until `busy` is `false`, then send it again. |
+| `400` | The request is wrong. | Correct it. Do not repeat it unchanged. |
+
+A `202` is not a promise. Some checks, such as the size, the frame count and the free memory, run
+when the job's turn comes, and the job then ends as `failed` with the reason in `error`. A job that
+fails does not stop the jobs behind it. Before you queue many clips, check one with
+`POST /api/v1/videos/plan`.
+
+**Choose between a queue and a batch**
+
+| You have | Send |
+|---|---|
+| Different jobs, or different models | One operation each. They wait in the queue. |
+| Up to 16 jobs of one kind on one model | One operation with `items`. It takes one place. See "Ordered batches". |
+| A job that uses the result of another job | The first job alone. Send the second after the first says `succeeded`. |
+
+The last row matters. Open Imagine reads a `result_id` when the request arrives, so a request that
+names a waiting job's result gets `404`.
+
+**Rules**
+
+- Put the jobs of one model next to each other. A change of model can cost a new load.
+- The order is fixed. No request can jump ahead. To change the order, cancel and send again.
+- To remove a waiting job, call `POST /api/v1/operations/{id}/cancel`. It leaves at once, and the
+  jobs behind it move up. Cancel only the jobs you started.
+- A job keeps its place when you disconnect. A restart of the server drops the queue.
+- `kind: "prepare"` waits in the same queue, and the jobs behind it wait for its download.
+- The generate routes that wait for their result, such as `/api/v1/images/generate`, have no queue.
+  They answer `409` while the studio is busy.
+
+`[queue]` in `studio.toml` sets the limits: see [configuration](docs/reference/configuration.md).
+With `max_size = 0` nothing waits, and a second job gets `409`.
 
 ## Private operations
 
@@ -607,8 +667,8 @@ The public API still accepts at most 16 items per operation.
 4. Check parameter limits, reference limits, frame grids and offered prompt aids. Use a template if it fits the request.
 5. For effects, use the adapter's recipe instead of a generic edit prompt.
 6. Encode actual media bytes and replace every media placeholder.
-7. Submit one asynchronous operation and save its returned status URL.
-8. Poll that URL until the status becomes terminal.
+7. Submit an asynchronous operation and save its returned status URL. Submit other independent jobs too: they wait in the queue.
+8. Poll each URL until its status becomes terminal.
 9. Fetch retained outputs, including completed partial outputs after failure or cancellation.
 10. Save the outputs before retention expires.
 
