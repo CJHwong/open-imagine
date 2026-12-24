@@ -312,15 +312,15 @@ def test_an_unchanged_file_of_the_page_answers_not_modified(served):
         ("bytes=-5", 200, None),
     ],
 )
-def test_a_clip_of_the_page_goes_out_in_the_part_that_was_asked_for(served, asked, status, content_range):
-    """Safari plays a clip only from a server that answers a range."""
-    whole = (http_server.WEB / "app" / "examples" / "boat.mp4").read_bytes()
-    url = f"http://127.0.0.1:{served[1].server_address[1]}/examples/boat.mp4"
+def test_a_sound_of_the_page_goes_out_in_the_part_that_was_asked_for(served, asked, status, content_range):
+    """Safari plays a sound or a clip only from a server that answers a range."""
+    whole = (http_server.WEB / "app" / "examples" / "voice.m4a").read_bytes()
+    url = f"http://127.0.0.1:{served[1].server_address[1]}/examples/voice.m4a"
     request = urllib.request.Request(url, headers={"Range": asked} if asked else {})
     with urllib.request.urlopen(request, timeout=30) as answer:
         body = answer.read()
         assert answer.status == status
-        assert answer.headers["Content-Type"] == "video/mp4"
+        assert answer.headers["Content-Type"] == "audio/mp4"
         expected = content_range and content_range.format(size=len(whole), last=len(whole) - 1)
         assert answer.headers["Content-Range"] == expected
     assert body == {"bytes=0-1": whole[:2], "bytes=5-": whole[5:]}.get(asked or "", whole)

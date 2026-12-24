@@ -15,7 +15,7 @@ const KEYS = [
   ['While something is open', [['Play or pause', ['Space']], ['One frame back or on', [','], ['.']], ['Close what is open', ['Esc']]]],
 ];
 const keys = () => el('div', {className: 'keys'}, ...KEYS.map(([when, all]) => el('section', {}, el('h4', {textContent: when}), ...all.map(([does, ...ways]) => el('div', {}, el('span', {textContent: does}), el('span', {className: 'caps'}, ...ways.flatMap((way, at) => [at ? el('small', {textContent: 'or'}) : null, ...way.map(key => el('kbd', {textContent: key}))])))))));
-const FIRST = [['cat.jpg', 'Make a picture'], ['boat.mp4', 'Make a clip'], ['voice.m4a', 'Make a voice'], ['song.m4a', 'Make a song']];
+const FIRST = [['cat.jpg', 'Make a picture'], ['boat.jpg', 'Make a clip'], ['voice.m4a', 'Make a voice'], ['song.m4a', 'Make a song']];
 /** What to try on something you have: the job, what it needs, and what it is called when it stands alone. */
 const NEXT = [['change', 'picture', 'Change a picture', 'For example: make it night.'], ['move', 'picture', 'Make a picture move', 'It becomes the first frame of a clip.'], ['talk', 'picture', 'Make a person talk', 'Write a line and the person in the picture says it.'], ['extend', 'clip', 'Make a clip longer', 'Say what happens next.'], ['clone', 'voice', 'Use a voice again', 'The same voice says something new.'], ['cover', 'song', 'Change the style of a song', 'The tune stays, the sound changes.']];
 const NEEDS = {picture: 'Make a picture first', clip: 'Make a clip first', voice: 'Make a voice first', song: 'Make a song first'};
@@ -27,7 +27,7 @@ const list = pairs => el('dl', {}, ...pairs.flatMap(([name, said, more, own]) =>
 
 function first([file, label], leave) {
   const one = EXAMPLES.find(example => example.file === file), {kind} = one.recipe;
-  const face = one.bars ? el('i', {className: 'bars'}, ...one.bars.map(high => { const bar = el('i'); bar.style.height = `${high}%`; return bar; })) : el('img', {src: `examples/${one.still || one.file}`, alt: ''});
+  const face = one.bars ? el('i', {className: 'bars'}, ...one.bars.map(high => { const bar = el('i'); bar.style.height = `${high}%`; return bar; })) : el('img', {src: `examples/${one.file}`, alt: ''});
   return el('button', {type: 'button', data: {kind}, onclick: () => leave(() => tell('start', one.recipe))}, el('span', {className: 'scene'}, face), el('b', {}, icon(KIND_ICON[kind]), el('span', {textContent: label})), el('span', {textContent: one.says}));
 }
 function next([id, kind, label, said], leave) {

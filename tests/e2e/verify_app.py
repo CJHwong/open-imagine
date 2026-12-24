@@ -259,6 +259,20 @@ def check_kinds(page):
     print("PASS each kind opens on its default model, and a rewrite shows only where there is one")
 
 
+def check_licenses(page):
+    """ACE Music asks for its link where songs are made. Every model the server offers is listed in one place."""
+    page.click('#actions button:has-text("Song")')
+    expect(page.locator("#credit")).to_have_text("ACE Music")
+    assert page.locator("#credit").get_attribute("href") == "https://acemusic.ai"
+    page.click('#actions button:has-text("Picture")')
+    expect(page.locator("#credit")).to_be_hidden()
+    page.click("#prefs-open")
+    page.click("#prefs-licenses")
+    expect(page.locator("#prefs-part")).to_contain_text("MiniMax H3 Community License")
+    page.keyboard.press("Escape")
+    print("PASS every model shows its license, and a song model its credit")
+
+
 def check_way_back(page):
     page.click("#prefs-open")
     page.click("#prefs-browser")
@@ -311,6 +325,7 @@ def main():
         check_stop_other(page)
         check_kinds(page)
         check_libraries(page)
+        check_licenses(page)
         check_way_back(page)
         check_sounds(context, problems)
         check_phone_app(browser, problems)

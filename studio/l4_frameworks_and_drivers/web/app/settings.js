@@ -1,5 +1,6 @@
 // Settings: how the page looks and speaks, what this browser keeps, the shared Studio, the phone app, and help.
-import {terms, about, add, waits} from './setup.js';
+import {about, add, waits} from './setup.js';
+import {LICENSES, MORE, terms} from './licenses.js';
 import {USUAL} from './models.js';
 import {wake} from './alive.js';
 import {installer} from './desk.js';
@@ -10,8 +11,8 @@ import {studioJson as json} from './status.js';
 import * as store from './store.js';
 
 const THEMES = [['', 'Automatic', ['light', 'dark']], ['light', 'Light mode', ['light']], ['dark', 'Dark mode', ['dark']]];
-const TABS = [['look', 'Look and language'], ['browser', 'This browser'], ['studio', 'Memory'], ['storage', 'Model storage'], ['phone', 'Phone app'], ['help', 'Help']];
-const TAB_ICON = {look: 'palette', browser: 'window', studio: 'chip', storage: 'disk', phone: 'phone', help: 'help'};
+const TABS = [['look', 'Look and language'], ['browser', 'This browser'], ['studio', 'Memory'], ['storage', 'Model storage'], ['phone', 'Phone app'], ['licenses', 'Licenses'], ['help', 'Help']];
+const TAB_ICON = {look: 'palette', browser: 'window', studio: 'chip', storage: 'disk', phone: 'phone', licenses: 'text', help: 'help'};
 const button = (text, act, more = {}) => el('button', {type: 'button', className: 'plain', textContent: text, onclick: act, ...more});
 const line = (name, help, control) => el('div', {className: 'set'}, el('span', {textContent: name}), control, help ? el('p', {textContent: help}) : null);
 function turn(name, on, act) {
@@ -50,6 +51,16 @@ function browser() {
     el('h3', {textContent: 'Playback'}), line('Play when opened', 'Clips and sounds start as soon as you open them.', play), line('Clips move in the gallery', 'They play without sound while you can see them.', moving),
     el('h3', {textContent: 'Examples'}), line('Show examples', 'They sit below your own things until you have made ten.', examples),
     el('h3', {textContent: 'The old page'}), line('Go back to the old page', 'It goes away soon. Things you make here do not show there.', button('Open the old page', () => location.assign('/old')))];
+}
+
+// ---- Licenses ------------------------------------------------------------------------------------------------------
+const link = (text, href) => el('a', {href, target: '_blank', rel: 'noopener noreferrer', textContent: text, translate: false});
+function licenses() {
+  const has = new Set(state.models.map(model => model.id)), here = LICENSES.filter(one => one.ids.some(id => has.has(id))), other = LICENSES.filter(one => !here.includes(one));
+  const row = one => el('li', {}, el('b', {textContent: one.name, translate: false}), el('p', {textContent: one.rule}), el('small', {}, link(one.terms, one.url), one.credit ? link(one.credit, one.site || one.url) : null));
+  const part = (title, rows) => rows.length ? [el('h3', {textContent: title}), el('ul', {className: 'licenses'}, ...rows.map(row))] : [];
+  return [el('p', {textContent: 'Every model has its own license. It says what you may do with the model and with what it makes. This is a short summary, so read the license before you publish or sell something.'}),
+    ...part('Models on this server', here), ...part('Other models', other), el('p', {}, link('GitHub: model-licenses.md', MORE))];
 }
 
 // ---- The shared Studio ----------------------------------------------------------------------------------------------
@@ -153,7 +164,7 @@ function sure(text, warning, act) {
 }
 
 // ---- The window -----------------------------------------------------------------------------------------------------------
-const PARTS = {look, browser, help: () => guide(act => { dialog.addEventListener('close', act, {once: true}); dialog.close(); }, open)}, LIVE = {studio, storage, phone};
+const PARTS = {look, browser, licenses, help: () => guide(act => { dialog.addEventListener('close', act, {once: true}); dialog.close(); }, open)}, LIVE = {studio, storage, phone};
 let shown = 'look', timer;
 async function fill(name) {
   const box = $('prefs-part');

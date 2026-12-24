@@ -360,7 +360,6 @@
     "Everything here is stored in this browser again.": "這裡的內容已重新存進這個瀏覽器。",
     "Play when opened": "開啟時播放",
     "On a shared computer": "在共用電腦上",
-    "MiniMax H3 is not licensed for use in the EU, the UK, South Korea or the USA.": "MiniMax H3 的授權不包含歐盟、英國、南韓與美國。",
     "This is a song": "這是歌曲",
     "This is a voice": "這是語音",
     "Stop it for everyone?": "確定要停止這項工作？",
@@ -1531,7 +1530,19 @@
     "The server does not answer.": "主機沒有回應。",
     "By hand": "手動安裝",
     "Has to be installed on the server by hand": "需要在主機上手動安裝",
-    "This model has to be installed on the server by hand. Choose another one for now.": "這個模型需要在主機上手動安裝。請先選別的模型。"
+    "This model has to be installed on the server by hand. Choose another one for now.": "這個模型需要在主機上手動安裝。請先選別的模型。",
+    "Licenses": "授權",
+    "Other models": "其他模型",
+    "Every model has its own license. It says what you may do with the model and with what it makes. This is a short summary, so read the license before you publish or sell something.": "每個模型都有自己的授權，說明模型和作品可以怎麼用。這裡只是簡短摘要，公開或販售作品前，請先閱讀授權全文。",
+    "For research and evaluation only, not for commercial use.": "只能用於研究與評估，不能商業使用。",
+    "MiniMax H3-Image is not licensed for use in the EU, the UK, South Korea or the USA. Its results may not be shown there.": "MiniMax H3-Image 的授權不包含歐盟、英國、南韓與美國，作品也不能在這些地方公開展示。",
+    "MiniMax H3 is not licensed for use in the EU, the UK, South Korea or the USA. Its results may not be shown there.": "MiniMax H3 的授權不包含歐盟、英國、南韓與美國，作品也不能在這些地方公開展示。",
+    "Not for commercial use.": "不能商業使用。",
+    "It has its own terms. Read them before commercial use.": "有自己的條款，商業使用前請先閱讀。",
+    "For research and evaluation only, because one part of it comes from Qwen.": "只能用於研究與評估，因為其中一部分來自 Qwen。",
+    "Free for research and personal use. Commercial use has a revenue limit.": "研究與個人使用免費，商業使用有營收上限。",
+    "Commercial use is allowed, with conditions for larger companies.": "可以商業使用，規模較大的公司另有條件。",
+    "A person may earn money with the results. A company needs its own license.": "個人可以用作品營利，公司需要另外取得授權。"
   },
   "models": {
     "Remove people and vehicles": "移除人物與車輛",
