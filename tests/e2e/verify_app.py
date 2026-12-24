@@ -312,6 +312,16 @@ def check_open_song(browser, problems):
       return [list.scrollTop, list.offsetHeight, list.scrollHeight];
     }""")
     assert top == 400 and tall < 800 < whole, (top, tall, whole)
+    # A length that every tile inherits restyles the whole page at each change, and the way back then starts late.
+    held = page.evaluate("""() => {
+      const look = getComputedStyle(document.querySelector('#wall .tile'));
+      document.body.style.setProperty('--side', '77px');
+      document.getElementById('scroll').style.setProperty('--box', '77px');
+      return ['--side', '--box', '--box-high'].map(name => look.getPropertyValue(name));
+    }""")
+    assert "77px" not in held, held
+    room = page.evaluate("parseFloat(getComputedStyle(document.getElementById('scroll')).paddingBottom)")
+    assert room == 77 + 48, room
     context.close()
     print("PASS long lyrics fold with their page, and the panel's tabs are even")
 

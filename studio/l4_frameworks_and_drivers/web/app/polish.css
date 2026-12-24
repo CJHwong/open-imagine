@@ -1,5 +1,10 @@
 /* Depth, the drawn icons, and motion. Loaded last. */
 @property --done { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+/* Lengths that change as you work. Inherited, each change restyled everything on the page, so the few parts that use one hold it themselves. */
+@property --side { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --box { syntax: "<length>"; inherits: false; initial-value: 140px; }
+@property --box-high { syntax: "<length>"; inherits: false; initial-value: 220px; }
+#main::after { --box: inherit; }
 @property --solid { syntax: "<number>"; inherits: true; initial-value: 0; }
 :root { --ease: cubic-bezier(.2, .8, .2, 1); --quick: 140ms ease-out; --slow: 340ms cubic-bezier(.2, .8, .2, 1); --card: var(--float); interpolate-size: allow-keywords; }
 

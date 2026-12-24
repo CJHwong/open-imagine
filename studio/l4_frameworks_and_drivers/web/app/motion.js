@@ -26,7 +26,7 @@ function slide(group, on, was, {backgroundColor, boxShadow, borderRadius}) {
   if (!line) Object.assign(slider.style, {backgroundColor, boxShadow, borderRadius});
   group.classList.add('sliding'); on.classList.add('slid'); on.append(slider);
   const from = was.width - (was.line ? 0 : 2 * inset), run = move(slider, [{translate: `${was.left - now.left + (was.line ? -inset : 0)}px 0`, width: `${from}px`}, {translate: '0 0', width: `${now.width - 2 * inset}px`}], 260);
-  run.onfinish = () => { if (!slider.isConnected) return; on.style.transition = 'none'; group.classList.remove('sliding'); on.classList.remove('slid'); on.offsetWidth; slider.remove(); on.style.transition = ''; };
+  run.onfinish = () => { if (!slider.isConnected) return; on.style.transition = 'none'; group.classList.remove('sliding'); on.classList.remove('slid'); getComputedStyle(on).color; slider.remove(); on.style.transition = ''; };
 }
 function light(group, was) {
   const on = group.querySelector(CHOSEN);
