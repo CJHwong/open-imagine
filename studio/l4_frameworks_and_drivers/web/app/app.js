@@ -26,6 +26,7 @@ import {hasIdea, idea} from './examples/ideas.js';
 import {fromBrowser} from './earlier.js';
 import {bringBack, drawFilter, drawPicked, libraryActs, save, select, star} from './library.js';
 import {canHelp, openWords} from './words.js';
+import {cannotKeep} from './store.js';
 
 const current = () => { const action = actionNow($('text').value), model = action && modelNow(action), controls = action && action.modes ? controlsFor(action, model) : [], values = action ? valuesOf(action, model) : {}; return {action, model, controls, values}; };
 
@@ -612,6 +613,7 @@ redraw();
 if (state.jobs.length) drawWall();   // a failed one changes nothing later, so it would never be drawn
 document.body.classList.remove('booting');
 follow();
+if (cannotKeep()) toast('This private window cannot keep files. What you make stays in this tab, so save what you want to keep.');
 await answer;
 /** Works of the earlier page at this address come over by themselves, a few at a time, while the page is used. */
 async function bringEarlier() {

@@ -1,10 +1,10 @@
 """The page makes, keeps and shows work, and the old page stands at /old.
 
-Usage: uv run --with playwright python tests/e2e/verify_app.py <port> [chrome|chromium|firefox]
+Usage: uv run --with playwright python tests/e2e/verify_app.py <port> [chrome|chromium|firefox|webkit]
 
 Start the server with `uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>`.
-It needs no GPU. Chromium and Firefox run with
-the builds that `playwright install` fetched.
+It needs no GPU. Chromium, Firefox and WebKit
+run with the builds that `playwright install` fetched.
 
 The check proves the parts that only a browser on the real server can prove: every module
 loads from its own address, a run goes through the API and stays in this browser, a picture
@@ -14,6 +14,7 @@ prompt of a run from this page, so the check also reads the public state.
 
 import json
 import sys
+import tempfile
 import urllib.request
 
 from playwright.sync_api import expect, sync_playwright
@@ -42,6 +43,8 @@ KEEP_EARLIER = """async prompt => {
 
 
 def launch(playwright):
+    if BROWSER == "webkit":
+        return playwright.webkit.launch()
     if BROWSER == "firefox":
         return playwright.firefox.launch()
     return playwright.chromium.launch(channel="chrome" if BROWSER == "chrome" else None)
@@ -61,6 +64,32 @@ def opened(context, path, problems):
     )
     page.goto(URL + path)
     return page
+
+
+REFUSE_FILES = """const put = IDBObjectStore.prototype.put;
+IDBObjectStore.prototype.put = function (row, ...rest) {
+  const request = put.call(this, row, ...rest);
+  if (row?.blob instanceof Blob) this.transaction.abort();
+  return request;
+};"""
+
+
+def check_private_window(browser, problems):
+    """A private Safari window refuses every file in its database, and a finished picture never showed."""
+    context = browser.new_context(viewport={"width": 1180, "height": 800}, locale="en-US")
+    if BROWSER != "webkit":
+        context.add_init_script(REFUSE_FILES)
+    page = opened(context, "/", problems)
+    expect(page.locator("#toast")).to_contain_text("This private window cannot keep files")
+    expect(page.locator("#model")).to_contain_text("Qwen")
+    page.fill("#text", PROMPT)
+    page.click("#make")
+    expect(page.locator(FINISHED)).to_have_count(1, timeout=30000)
+    page.click("#prefs-open")
+    page.click("#prefs-browser")
+    expect(page.get_by_role("switch", name="Forget everything when I close this page")).to_be_disabled()
+    context.close()
+    print("PASS a window that keeps no files says so, and still shows what is made")
 
 
 def check_make(page):
@@ -180,9 +209,14 @@ def main():
     problems: list[str] = []
     with sync_playwright() as playwright:
         browser = launch(playwright)
-        context = browser.new_context(viewport={"width": 1180, "height": 800}, locale="en-US")
+        view = {"viewport": {"width": 1180, "height": 800}, "locale": "en-US"}
+        if BROWSER == "webkit":  # its other windows are private ones
+            context = playwright.webkit.launch_persistent_context(tempfile.mkdtemp(), **view)
+        else:
+            context = browser.new_context(**view)
         page = opened(context, "/", problems)
         check_make(page)
+        check_private_window(browser, problems)
         check_private()
         check_earlier_works(context, problems)
         check_kinds(page)

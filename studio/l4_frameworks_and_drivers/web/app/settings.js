@@ -41,10 +41,11 @@ function browser() {
     node.setAttribute('aria-checked', String(on));
     said(on ? 'Nothing is stored from now on. Closing or reloading this page erases everything here.' : 'Everything here is stored in this browser again.');
   }));
+  forget.disabled = store.cannotKeep();
   const play = turn('Play when opened', localStorage.autoplay !== 'off', (on, node) => { localStorage.autoplay = on ? 'on' : 'off'; node.setAttribute('aria-checked', String(on)); });
   const flip = (key, change = () => {}) => (on, node) => { if (on) delete localStorage[key]; else localStorage[key] = 'off'; node.setAttribute('aria-checked', String(on)); change(); };
   const moving = turn('Clips move in the gallery', localStorage.moving !== 'off', flip('moving', wake)), examples = turn('Show examples', localStorage.examples !== 'off', flip('examples', () => document.dispatchEvent(new Event('examples'))));
-  return [el('h3', {textContent: 'On a shared computer'}), line('Forget everything when I close this page', 'Pictures, clips, sounds and words stay in this tab only. Save what you want to keep first.', forget),
+  return [el('h3', {textContent: 'On a shared computer'}), line('Forget everything when I close this page', store.cannotKeep() ? 'This private window cannot keep files, so this is always on here.' : 'Pictures, clips, sounds and words stay in this tab only. Save what you want to keep first.', forget),
     ...installer() ? [el('h3', {textContent: 'As an app'}), line('Give Open Imagine its own window', 'It gets an icon and opens without the browser around it. The server must still be running.', button('Install', () => installer()()))] : [],
     el('h3', {textContent: 'Playback'}), line('Play when opened', 'Clips and sounds start as soon as you open them.', play), line('Clips move in the gallery', 'They play without sound while you can see them.', moving),
     el('h3', {textContent: 'Examples'}), line('Show examples', 'They sit below your own things until you have made ten.', examples),

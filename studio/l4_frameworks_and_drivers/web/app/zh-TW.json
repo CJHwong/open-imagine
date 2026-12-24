@@ -360,6 +360,8 @@
     "Everything here is stored in this browser again.": "這裡的內容已重新存進這個瀏覽器。",
     "Play when opened": "開啟時播放",
     "On a shared computer": "在共用電腦上",
+    "This private window cannot keep files, so this is always on here.": "這個私密視窗無法保留檔案，所以這裡一律開啟。",
+    "This private window cannot keep files. What you make stays in this tab, so save what you want to keep.": "這個私密視窗無法保留檔案。作品只留在這個分頁，請儲存想保留的內容。",
     "Pictures, clips, sounds and words stay in this tab only. Save what you want to keep first.": "圖片、影片、聲音和文字只留在這個分頁。請先儲存想保留的內容。",
     "Playback": "播放",
     "Clips and sounds start as soon as you open them.": "開啟影片或聲音就立刻播放。",
