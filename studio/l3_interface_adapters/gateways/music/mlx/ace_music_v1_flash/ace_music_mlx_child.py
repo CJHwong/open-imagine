@@ -605,6 +605,19 @@ class Worker:
             self._depth = None
 
 
+# The engine passes a worker's failure on as text, so the text is the only sign of its kind.
+MEMORY_FAILURE = re.compile(r"out ?of ?memory|insufficient memory|free memory on device", re.IGNORECASE)
+
+
+def failure_message(error):
+    """What a person can do about a failed song. The engine's own words stay out of the reply."""
+    while error is not None:
+        if MEMORY_FAILURE.search(str(error)):
+            return "There was not enough free memory for this song. Release the other models or make a shorter song."
+        error = error.__cause__
+    return "ACE Music generation failed; check the engine installation and try again."
+
+
 def main():
     parser = argparse.ArgumentParser()
     _model_arguments(parser)
@@ -629,7 +642,7 @@ def main():
                 reply = {"error": str(error), "kind": "input"}
             except Exception as error:
                 log(type(error).__name__)
-                reply = {"error": "ACE Music generation failed; check the engine installation and try again."}
+                reply = {"error": failure_message(error)}
             reply["request_id"] = job.get("request_id", "")
             print(json.dumps(reply), flush=True)
     finally:
