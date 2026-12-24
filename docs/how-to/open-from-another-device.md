@@ -40,5 +40,5 @@ Add `--allow-origin http://my-mac.example.ts.net:8765` when you use that hostnam
 A browser does
 not treat that address as a secure context, because it is neither HTTPS nor `localhost`.
 The page creates its browser identities with `crypto.getRandomValues` when `crypto.randomUUID` is unavailable.
-The workspace picker, size controls, references, and generation work over plain HTTP.
+The gallery, the settings, references and every job work over plain HTTP.
 Microphone recording and screen wake locks still require HTTPS or `localhost`.

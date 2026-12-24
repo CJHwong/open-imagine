@@ -909,7 +909,7 @@ def test_the_example_pack_is_a_valid_record(monkeypatch, tmp_path: Path):
 
     from studio.l3_interface_adapters.gateways.video.ltx_checkpoint.construction import ltx_checkpoint_backend
 
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "examples/model_plugin"))
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "examples/sample_models"))
     pack = import_module("tests.support.checkpoint_declarations.ltx").plugin
 
     backend = ltx_checkpoint_backend(pack_settings(tmp_path), pack, execute_process=SubprocessRunner().execute)
@@ -1102,7 +1102,7 @@ def test_the_example_checkpoint_is_a_valid_record(monkeypatch, tmp_path: Path):
 
     from studio.l3_interface_adapters.gateways.image.qwen_checkpoint.construction import qwen_checkpoint_backend
 
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "examples/model_plugin"))
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "examples/sample_models"))
     checkpoint = import_module("tests.support.checkpoint_declarations.qwen").plugin
 
     backend = qwen_checkpoint_backend(checkpoint_settings(tmp_path), checkpoint)

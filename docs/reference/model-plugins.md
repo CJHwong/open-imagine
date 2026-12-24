@@ -33,7 +33,7 @@ A declaration must therefore import no model engine or load any weights.
 
 A language model writes prompts for the Prompt Assistant. It exports a `GatewayModelRegistration`
 with `LanguageCapabilities`, or a data-only `studio.plugins.language.MlxLanguageCheckpointRegistration`
-that runs on the studio's mlx-vlm runtime. See [Prompt Assistant](prompt-assistant.md#plugin-contract).
+that runs on the studio's mlx-vlm runtime. See [Prompt Assistant](prompt-assistant.md#model-plugin-contract).
 
 ## Terms and compatibility
 
@@ -53,9 +53,9 @@ and `LtxPack` remain identity aliases of the canonical records, and
 `studio.plugins.audio` re-exports `studio.plugins.voice`. The legacy
 `open_imagine.models.audio` group is still discovered as Voice. Register an ID
 under one group only: declaring the same ID in both groups is a duplicate error.
-The `plugins/open-imagine` directory holds an assistant skill plugin, a separate
-system from external model plugin distributions. Integrations maintained in this
-repository ship as built-ins. The package under `examples/model_plugin/` contains
+The `plugins/open-imagine` directory holds the agent skills for Claude Code and Codex. They
+add no model to the server and do not use this contract. Integrations maintained in this
+repository ship as built-ins. The package under `examples/sample_models/` contains
 CPU demonstrations only; checkpoint declarations below illustrate the SDK without
 registering additional real models from the examples package.
 

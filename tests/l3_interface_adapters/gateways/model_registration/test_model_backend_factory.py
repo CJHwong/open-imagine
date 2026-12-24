@@ -426,7 +426,7 @@ def test_example_video_reports_encoder_failure_instead_of_callback_type_error(mo
     from studio.plugins import PluginContext
     from studio.plugins.video import VideoJob
 
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[4] / "examples/model_plugin"))
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[4] / "examples/sample_models"))
     from importlib import import_module
 
     video = import_module("open_imagine_example.video")

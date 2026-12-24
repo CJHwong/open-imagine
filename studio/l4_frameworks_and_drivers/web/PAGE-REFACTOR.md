@@ -1,5 +1,8 @@
 # The page refactor
 
+> This is about the old page at `/old`. Delete this document together with that page.
+> The page at `/` has its rules in [docs/explanation/page.md](../../../docs/explanation/page.md).
+
 The page is one file of 4,002 lines: 673 of CSS, about 3,085 of JavaScript, and
 the markup and the htmx attributes between them. Nothing tests it except the e2e
 scripts, because the repo has no JavaScript test setup at all. This document is

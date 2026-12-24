@@ -9,7 +9,7 @@ The model appears in its workspace's selector, `/api/v1/studio`, and the existin
 From the Open Imagine checkout:
 
 ```sh
-uv run --with ./examples/model_plugin studio --config examples/model_plugin/studio.toml
+uv run --with ./examples/sample_models studio --config examples/sample_models/studio.toml
 ```
 
 This is a real external package, discovered from its installed metadata. It supplies
@@ -25,7 +25,7 @@ ship as built-in models.
 To offer the example alongside the built-in models:
 
 ```sh
-uv run --with ./examples/model_plugin studio --all-backends
+uv run --with ./examples/sample_models studio --all-backends
 ```
 
 No model is loaded by starting the server or selecting a model. Factories and capability
@@ -33,7 +33,7 @@ records must stay cheap; put engine imports, downloads and weight loading inside
 
 ## Create your package
 
-Copy [the example package](../../examples/model_plugin/pyproject.toml). Keep one gateway
+Copy [the example package](../../examples/sample_models/pyproject.toml). Keep one gateway
 per model, under modules that identify Image, Video or Voice. Replace the example's engine
 work and capabilities with your model's actual implementation and supported settings.
 Do not import a built-in model gateway to advertise a different model. To run an LTX pack, such

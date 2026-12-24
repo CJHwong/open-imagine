@@ -42,14 +42,14 @@ def test_every_key_a_shipped_file_shows_in_a_comment_is_one_a_model_reads(name):
 
 
 def test_the_example_plugin_settings_load_with_its_plugins_owning_their_tables():
-    config = load_config(ROOT / "examples" / "model_plugin" / "studio.toml")
+    config = load_config(ROOT / "examples" / "sample_models" / "studio.toml")
     owned = tuple(name for name, value in tomllib.loads(config_text()).items() if isinstance(value, dict))
 
     config.refuse_unknown_keys(builtin_section_keys(), plugin_sections=owned)
 
 
 def config_text() -> str:
-    return (ROOT / "examples" / "model_plugin" / "studio.toml").read_text()
+    return (ROOT / "examples" / "sample_models" / "studio.toml").read_text()
 
 
 def test_every_built_in_model_s_own_table_is_known_even_when_it_reads_no_key():

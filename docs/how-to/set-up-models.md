@@ -6,7 +6,7 @@ For model capabilities and reference requirements, see [Models](../reference/mod
 
 ## Default Image: Qwen Image Turbo
 
-Press **Generate** on the page, or run `uv run studio --prepare`, to download `Qwen/Qwen-Image-2.1-Turbo` into `[qwen_image_2_1_turbo].model_dir` (about 32.5 GB). The first Generate downloads the model, then runs. No later generation downloads.
+Press **Make** on the page, or run `uv run studio --prepare`, to download `Qwen/Qwen-Image-2.1-Turbo` into `[qwen_image_2_1_turbo].model_dir` (about 32.5 GB). The first run downloads the model. No later run downloads.
 Set that directory before starting if you want another disk or already have the checkpoint.
 
 ## Prompt Assistant on CUDA
@@ -327,7 +327,7 @@ uv run --no-project --python 3.12 --with "mlx-vlm==0.7.3" mlx_vlm.convert \
   -q --q-bits 4 --q-group-size 64
 ```
 
-Name the pack to show the page's Rewrite toggle:
+Name the pack to offer **Add detail** on the page for this model:
 
 ```toml
 [minimax_h3_image]
@@ -336,7 +336,7 @@ rewrite_model_dir = "~/Library/Caches/models/minimax-h3-image-pe/mlx-q4"
 
 The enhancer runs as a script child and holds about 15 GB, so the studio releases it before an
 image run. Its prompt templates ship with the release and are read from the pack. Leave the key
-out and the page offers no toggle. The pack keeps the model's [license terms](../reference/model-licenses.md).
+out and the page does not offer it. The pack keeps the model's [license terms](../reference/model-licenses.md).
 
 ## Run on an NVIDIA machine
 

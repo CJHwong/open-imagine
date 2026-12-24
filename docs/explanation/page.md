@@ -13,9 +13,9 @@ This document records the rules that the code alone does not show.
 
 - Work stays in the browser, in the IndexedDB database `open-imagine-library`. A run goes to the
   API with a private key, so the public state never shows its prompt.
-- `earlier.js` reads the four databases of the old page and copies each work once. It never
-  writes to them. `localStorage.brought` keeps a removed work from coming back. The copy takes
-  space a second time. The before picture of an edit and unfinished drafts stay behind.
+- `earlier.js` reads the four databases of the old page and copies each work once. Only
+  **Erase all** changes them: it empties them, with the old page's drafts. `localStorage.brought`
+  keeps a removed work from coming back. The copy takes space a second time. The before picture of an edit and unfinished drafts stay behind.
 - `earlier.js` also reads a backup file of the old page, for a browser at another address.
 - A change to a stored format needs an upgrade step, for both pages.
 

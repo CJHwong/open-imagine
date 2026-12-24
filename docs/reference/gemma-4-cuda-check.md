@@ -1,7 +1,10 @@
 # Gemma 4 E4B on the CUDA Prompt Assistant
 
+This page records an open check. Delete it when the live run is done and its result stands in
+[Prompt Assistant](prompt-assistant.md).
+
 Status: provider and unit tests are implemented. The live run is not done. The Spark GPU was
-busy, so no model was loaded from this worktree.
+busy, so no model was loaded.
 
 ## What was built
 

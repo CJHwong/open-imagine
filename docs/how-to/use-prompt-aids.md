@@ -4,7 +4,7 @@ The templates and the Look were written and tested on Qwen-Image-2.1. FLUX.2 off
 
 Qwen-Image-2.1 makes a good image from a short prompt. A longer prompt does not make it better. It gives you control over what you get. The templates below give that control with the least typing.
 
-In the page, open **Templates** above the prompt. Pick one, then press Tab to jump from one `{{blank}}` to the next. The run button stays off until no `{{blank}}` is left. A template marks its blanks with double braces, so square brackets in a prompt stay the model's own syntax and reach it as typed.
+In the page, press **Template** under the box. Pick one, then press Tab to jump from one `{{blank}}` to the next. The page draws each blank as a coloured part, and **Make** waits until every one is filled. A template marks its blanks with double braces, so square brackets in a prompt stay the model's own syntax and reach it as typed.
 
 ## Template language
 
@@ -35,7 +35,7 @@ owns its translated prompt data. See [API.md](../../API.md#prompt-aids-and-refer
 
 ## Look
 
-In the page, **Look** adds one sentence after your prompt when you press Generate. The prompt field keeps your own text. Pick at most one option per row.
+In the page, **Look** adds one sentence after your prompt when you press **Make**. The box keeps your own text. Pick at most one option per row.
 
 | Row | Options | What it adds |
 |---|---|---|
@@ -54,7 +54,7 @@ Each option names what to show, never what to leave out. The exception is Real p
 
 ## Edit Look
 
-The edit form offers its own **Look**, and a pick adds one sentence after your instruction. These rows are separate from the generate ones because the edit model keeps the rest of the picture by itself: an option here is either a change to the whole frame or a change to the area you marked. Every option passed a test on Qwen-Image-2.1 on 2026-10-10, one seed, 20 steps, 768 on the short side, each one beside the bare fixture: see "The edit Look test". Viggle Turbo offers the same 15, because its own six steps kept them all: see "The edit rows, measured 2026-10-10". The official Turbo checkpoint offers them as well, on its own eight-node table: see "The official Turbo test". FLUX.2 offers no edit rows yet, because it has not been sampled on its own.
+**Change it** offers its own **Look**, and a pick adds one sentence after your instruction. These rows are separate from the generate ones because the edit model keeps the rest of the picture by itself: an option here is either a change to the whole frame or a change to the area you marked. Every option passed a test on Qwen-Image-2.1 on 2026-10-10, one seed, 20 steps, 768 on the short side, each one beside the bare fixture: see "The edit Look test". Viggle Turbo offers the same 15, because its own six steps kept them all: see "The edit rows, measured 2026-10-10". The official Turbo checkpoint offers them as well, on its own eight-node table: see "The official Turbo test". FLUX.2 offers no edit rows yet, because it has not been sampled on its own.
 
 | Row | Options | What it adds |
 |---|---|---|

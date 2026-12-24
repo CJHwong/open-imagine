@@ -1,6 +1,6 @@
 """Exercise installed CPU example plugins through UI and API, without --stub.
 
-Start: uv run --with ./examples/model_plugin studio --config examples/model_plugin/studio.toml --port <port>
+Start: uv run --with ./examples/sample_models studio --config examples/sample_models/studio.toml --port <port>
 """
 
 import io
