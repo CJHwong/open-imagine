@@ -18,7 +18,7 @@ with sync_playwright() as tool:
     early = browser.new_context(viewport={"width": 1440, "height": 1000})
     early.route("**/api/v1/state*", lambda route: route.abort())
     first_paint = early.new_page()
-    first_paint.goto(URL)
+    first_paint.goto(URL + "/old")
     names = first_paint.locator("#workspace-tabs button").all_inner_texts()
     assert names == ["Image", "Video", "Voice", "Music"], names
     assert first_paint.locator("#media-music-mode").is_visible()
@@ -33,7 +33,7 @@ with sync_playwright() as tool:
     errors = []
     for tab in tabs:
         tab.on("pageerror", lambda error: errors.append(str(error)))
-        tab.goto(URL)
+        tab.goto(URL + "/old")
         tab.wait_for_function("Boolean(formApi)")
         tab.fill("#prompt", "Keep this image draft")
         tab.locator("#size").select_option("768x512", force=True)

@@ -57,7 +57,7 @@ def main():
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         try:
-            page.goto(f"http://127.0.0.1:{server.server_port}")
+            page.goto(f"http://127.0.0.1:{server.server_port}/old")
             open_settings(page)
             expect(page.get_by_role("dialog")).to_be_visible()
             page.locator("#settings-tab-appearance").focus()

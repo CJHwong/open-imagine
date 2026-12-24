@@ -13,7 +13,7 @@ with sync_playwright() as p:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     assert page.request.post(URL + "/api/v1/images/backend", data={"backend": "flux_2_klein"}).status == 204
-    page.goto(URL + "/?workspace=video")
+    page.goto(URL + "/old?workspace=video")
     page.locator("#video-prompt").fill("A paper boat floats.")
     assert page.locator("#video-rewrite-toggle").is_visible()
     with page.expect_request(lambda request: request.url.endswith("/rewrite") and request.method == "POST") as request:

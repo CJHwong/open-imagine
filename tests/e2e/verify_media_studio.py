@@ -186,7 +186,7 @@ with sync_playwright() as playwright:
             else None
         ),
     )
-    page.goto(URL)
+    page.goto(URL + "old")
     page.locator("#go[data-state='idle']").wait_for(state="visible", timeout=60000)
     check(
         "workspace navigation sits above the image-specific modes",

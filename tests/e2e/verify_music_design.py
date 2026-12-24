@@ -26,7 +26,7 @@ with sync_playwright() as tool:
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(URL + "/?workspace=music")
+    page.goto(URL + "/old?workspace=music")
     page.wait_for_function("Boolean(document.getElementById('music-studio').capabilities)")
 
     # The run button is the shared one, drawn by the same component as the other workspaces.
@@ -268,7 +268,7 @@ with sync_playwright() as tool:
     for width, height in [(900, 600), (390, 700)]:
         compact = browser.new_context(viewport={"width": width, "height": height})
         narrow = compact.new_page()
-        narrow.goto(URL + "/?workspace=music")
+        narrow.goto(URL + "/old?workspace=music")
         narrow.wait_for_function("Boolean(document.getElementById('music-studio').capabilities)")
         check(
             f"the two choices fit {width} by {height}",

@@ -40,7 +40,7 @@ with sync_playwright() as tool:
     errors = []
     for page in pages:
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(URL)
+        page.goto(URL + "/old")
     request = context.request
     images = submit(
         request,

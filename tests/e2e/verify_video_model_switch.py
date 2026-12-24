@@ -198,7 +198,7 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={"width": 1280, "height": 850})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(BASE + "/?lang=en")
+    page.goto(BASE + "/old?lang=en")
     page.locator("#media-video-mode").click()
     shown = form(page)
     check(

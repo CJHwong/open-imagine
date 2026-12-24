@@ -83,7 +83,7 @@ def open_page(browser):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     server = Server(page)
-    page.goto(URL + "/?workspace=image")
+    page.goto(URL + "/old?workspace=image")
     page.wait_for_function('typeof kept !== "undefined" && Boolean(kept)')
     return page, server, errors
 

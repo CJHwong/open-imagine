@@ -31,7 +31,7 @@ def check_phone(engine, name, width):
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(URL + "/?workspace=image")
+    page.goto(URL + "/old?workspace=image")
     assert page.evaluate("!isSecureContext && typeof crypto.randomUUID === 'undefined'"), URL
     expect(page.locator("#refs-empty")).to_be_attached(timeout=10000)
     assert not errors, errors

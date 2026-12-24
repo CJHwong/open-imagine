@@ -48,7 +48,7 @@ def clip_case(browser):
     context = browser.new_context(viewport={"width": 1440, "height": 1000})
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(f"{BASE}/?lang=en&workspace=video")
+    page.goto(f"{BASE}/old?lang=en&workspace=video")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     status = page.evaluate(
         "async () => (await fetch('/video/backend', {method: 'POST', body: new URLSearchParams({backend: 'minimax_h3'})})).status"
@@ -85,7 +85,7 @@ def copied_entry_case(browser):
     context = browser.new_context(viewport={"width": 1440, "height": 1000})
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(f"{BASE}/?lang=en&workspace=video")
+    page.goto(f"{BASE}/old?lang=en&workspace=video")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     page.locator("#video-media-upload").set_input_files([str(clip)])
     page.wait_for_function(

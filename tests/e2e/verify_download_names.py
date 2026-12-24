@@ -17,7 +17,7 @@ def check(name, condition):
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     page = browser.new_page(accept_downloads=True)
-    page.goto(URL)
+    page.goto(URL + "/old")
     names = page.evaluate(
         """async () => {
       const {mediaDownloadName} = await import('/page/lib/download-name.js');

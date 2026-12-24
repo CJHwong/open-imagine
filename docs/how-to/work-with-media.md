@@ -1,5 +1,7 @@
 # Work with media
 
+> The steps below name the controls of the old page, at **http://127.0.0.1:8765/old**.
+
 Start Open Imagine and select Image, Video, Voice, or Music. The available controls follow the selected model.
 
 ## Use the studio on a phone

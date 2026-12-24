@@ -56,7 +56,7 @@ def memory_line(browser, path, figure, locale):
     context = browser.new_context(viewport={"width": 1440, "height": 1000}, locale=locale)
     page = context.new_page()
     try:
-        page.goto(f"http://127.0.0.1:{server.server_port}/?lang={locale}")
+        page.goto(f"http://127.0.0.1:{server.server_port}/old?lang={locale}")
         page.fill("#prompt", "a pear")
         page.click("#go")
         page.wait_for_selector("#shared-operation-details", state="visible", timeout=20000)
@@ -88,7 +88,7 @@ def verify_known_estimate(context, path):
     page = context.new_page()
     try:
         url = f"http://127.0.0.1:{server.server_port}"
-        page.goto(url)
+        page.goto(url + "/old")
         open_settings(page, "generation")
         toggle = page.locator("#require-memory-estimate-toggle")
         expect(toggle).to_have_attribute("aria-checked", "true")
@@ -131,7 +131,7 @@ def main():
             url = f"http://127.0.0.1:{server.server_port}"
             page = context.new_page()
             page.on("pageerror", lambda error: errors.append(str(error)))
-            page.goto(url)
+            page.goto(url + "/old")
             open_settings(page, "generation")
             toggle = page.locator("#require-memory-estimate-toggle")
             expect(toggle).to_be_enabled()
@@ -167,7 +167,7 @@ def main():
             print("PASS the real UI toggle changes API admission for another caller")
             # A second page reads the server policy rather than a browser-local preference.
             second = context.new_page()
-            second.goto(url)
+            second.goto(url + "/old")
             open_settings(second, "generation")
             expect(second.locator("#require-memory-estimate-toggle")).to_have_attribute("aria-checked", "false")
             print("PASS another page sees the app-wide setting")
@@ -196,7 +196,7 @@ def main():
         studio, server = serve(path)
         try:
             page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}")
+            page.goto(f"http://127.0.0.1:{server.server_port}/old")
             open_settings(page, "generation")
             toggle = page.locator("#require-memory-estimate-toggle")
             expect(toggle).to_be_enabled()

@@ -27,7 +27,7 @@ with sync_playwright() as playwright:
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(BASE + "/")
+    page.goto(BASE + "/old")
     page.wait_for_function('typeof kept !== "undefined"')
     # A timer that revokes the Blob URL is a race with the archive size. Record every
     # revoke, download the archive, then prove the URL lived until the page unload.
@@ -329,7 +329,7 @@ with sync_playwright() as playwright:
     # download. The probe runs for the bridge and for nothing else.
     bridged = context.new_page()
     bridged.on("pageerror", lambda error: errors.append(str(error)))
-    bridged.goto(BASE + "/")
+    bridged.goto(BASE + "/old")
     bridged.wait_for_function('typeof kept !== "undefined"')
     bridged.evaluate(
         """() => {
@@ -375,7 +375,7 @@ with sync_playwright() as playwright:
     # URL lives until pagehide; the browser frees them on navigation.
     bounded = context.new_page()
     bounded.on("pageerror", lambda error: errors.append(str(error)))
-    bounded.goto(BASE + "/")
+    bounded.goto(BASE + "/old")
     bounded.wait_for_function('typeof kept !== "undefined"')
     retention = bounded.evaluate(
         """async () => {

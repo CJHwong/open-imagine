@@ -13,7 +13,7 @@ URL = "http://127.0.0.1:" + sys.argv[1]
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
-    page.goto(URL)
+    page.goto(URL + "/old")
     page.wait_for_function("Boolean(formApi)")
     page.fill("#prompt", "Keep my draft")
     page.locator("#steps").evaluate("input => input.focus()")

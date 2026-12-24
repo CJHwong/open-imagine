@@ -20,7 +20,7 @@ def record(failures, condition, case, detail):
 
 
 def check_choices(page, width, failures):
-    page.goto(BASE + "/?workspace=video")
+    page.goto(BASE + "/old?workspace=video")
     show_controls(page)
     page.locator("#video-advanced > summary").click()
     # Twice the text size. The page gives each group and its buttons one font size, and a
@@ -71,7 +71,7 @@ def row_style(control):
 
 
 def check_style(page, workspace, failures):
-    page.goto(BASE + "/?workspace=" + workspace)
+    page.goto(BASE + "/old?workspace=" + workspace)
     show_controls(page)
     selector = {"image": "#look", "video": "#video-look", "music": "#music-style-presets"}[workspace]
     panel = page.locator(selector)
@@ -109,7 +109,7 @@ def check_style(page, workspace, failures):
 
 
 def check_rewrite(page, workspace, failures):
-    page.goto(BASE + "/?workspace=" + workspace)
+    page.goto(BASE + "/old?workspace=" + workspace)
     show_controls(page)
     prefix = "video-" if workspace == "video" else ""
     field = page.locator("#" + prefix + "prompt")

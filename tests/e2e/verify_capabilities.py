@@ -136,7 +136,7 @@ def main():
         page = playwright.chromium.launch().new_page(viewport={"width": 1440, "height": 900})
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("dialog", lambda dialog: dialog.accept())  # the switch warns about the stub run's image
-        page.goto(url)
+        page.goto(url + "old")
         check("the title is a switch with three backends", not page.is_disabled("#backend-toggle"))
         check("the qwen21 page has both modes", not page.is_disabled("#mode-edit"))
         check(

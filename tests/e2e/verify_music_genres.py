@@ -11,7 +11,7 @@ def main():
         browser = playwright.chromium.launch()
         for width, height in [(1440, 1000), (390, 844)]:
             page = browser.new_page(viewport={"width": width, "height": height})
-            page.goto(f"http://127.0.0.1:{int(sys.argv[1])}/?workspace=music")
+            page.goto(f"http://127.0.0.1:{int(sys.argv[1])}/old?workspace=music")
             show_controls(page)
             submissions = []
             page.on(

@@ -14,7 +14,7 @@ import sys
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-URL = f"http://127.0.0.1:{sys.argv[1]}/?lang=en"
+URL = f"http://127.0.0.1:{sys.argv[1]}/old?lang=en"
 failures = []
 
 

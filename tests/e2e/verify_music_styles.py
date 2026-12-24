@@ -94,7 +94,7 @@ def main():
             page = browser.new_page(viewport={"width": width, "height": height})
             errors = []
             page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
-            page.goto(base + "/?workspace=music")
+            page.goto(base + "/old?workspace=music")
             show_controls(page)
             style = page.locator("#music-style")
             expect(style).to_be_visible()

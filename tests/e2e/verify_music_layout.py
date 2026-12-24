@@ -21,7 +21,7 @@ def check_case(browser, base, locale, width, height, failures):
     context = browser.new_context(viewport={"width": width, "height": height})
     context.add_init_script("localStorage.setItem('studio-keep','off');localStorage.setItem('studio-autoplay','off')")
     page = context.new_page()
-    page.goto(base + "/?workspace=music&lang=" + locale)
+    page.goto(base + "/old?workspace=music&lang=" + locale)
     show_controls(page)
     style = page.locator("#music-style")
     expect(style).to_be_visible()

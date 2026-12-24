@@ -82,7 +82,7 @@ def open_page(browser, width, adapter):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
-    page.goto(URL + "/?workspace=image")
+    page.goto(URL + "/old?workspace=image")
     show_controls(page)
     return context, page, errors
 
@@ -175,7 +175,7 @@ def verify_metadata(page, width):
 
 
 def verify_clipboard_errors(page, width):
-    page.goto(URL + "/?workspace=image&lang=zh-TW")
+    page.goto(URL + "/old?workspace=image&lang=zh-TW")
     show_controls(page)
     paste = control(page, "reference")
     expect(paste.locator(PASTE)).to_be_visible()

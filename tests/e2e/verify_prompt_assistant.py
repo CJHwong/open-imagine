@@ -163,7 +163,7 @@ def fresh(browser, state):
     page = browser.new_page(viewport={"width": 1280, "height": 1000})
     page.on("pageerror", lambda error: state["errors"].append(str(error)))
     install_routes(page, state)
-    page.goto(URL, wait_until="networkidle")
+    page.goto(URL + "old", wait_until="networkidle")
     page.wait_for_timeout(700)
     open_video(page)
     return page
@@ -422,7 +422,7 @@ def main():
             "errors": [],
         }
         install_routes(page, state3)
-        page.goto(URL, wait_until="networkidle")
+        page.goto(URL + "old", wait_until="networkidle")
         page.wait_for_timeout(900)
         if page.locator("#workspace-toggle").is_visible():
             page.locator("#workspace-toggle").click()

@@ -10,7 +10,7 @@ with sync_playwright() as tool:
     browser = tool.chromium.launch()
     context = browser.new_context(viewport={"width": 1440, "height": 1000})
     page = context.new_page()
-    page.goto(URL)
+    page.goto(URL + "/old")
     page.wait_for_function("Boolean(kept)")
 
     def clear_before_delivery(route):
@@ -62,7 +62,7 @@ with sync_playwright() as tool:
     print("PASS a batch retains only the image completed after Clear all", flush=True)
     page.unroute("**/api/v1/operations/*/items/*/result", clear_first_batch_response)
 
-    page.goto(URL + "/?workspace=video")
+    page.goto(URL + "/old?workspace=video")
     page.wait_for_function("Boolean(document.getElementById('video-studio').galleryStore)")
 
     def clear_video_before_delivery(route):

@@ -2100,6 +2100,36 @@ def test_the_models_route_names_each_offered_model_and_its_files():
     }
 
 
+def test_the_models_route_names_the_modes_a_model_rewrites():
+    """The page offers a rewrite only where one exists. H3 Flash has none, and was offered one."""
+    from types import SimpleNamespace
+
+    api, _ = prepared_api(Readiness())
+    assert "rewrite_modes" not in api.models()["models"][0]
+
+    api._rewriters = {"fake": SimpleNamespace(modes=lambda: ("generate",))}
+
+    assert api.models()["models"][0]["rewrite_modes"] == ["generate"]
+    api._rewriters = {"fake": SimpleNamespace(modes=lambda: ())}
+    assert "rewrite_modes" not in api.models()["models"][0]
+
+
+def test_a_model_that_a_prepare_cannot_fetch_says_how_to_install_it():
+    from studio.l1_entities.model_readiness import MISSING, READY, ModelReadiness
+
+    class ByHand(Readiness):
+        def readiness(self, backend_id):
+            state = READY if backend_id in self.ready else MISSING
+            return ModelReadiness(backend_id, state, setup="Install the pack by hand.")
+
+    readiness = ByHand()
+    api, _ = prepared_api(readiness)
+
+    assert api.models()["models"][0]["setup"] == "Install the pack by hand."
+    readiness.mark_prepared("fake")
+    assert "setup" not in api.models()["models"][0]
+
+
 def test_a_studio_with_no_record_reads_every_model_as_ready():
     api, _ = prepared_api(None, prepare=False)
 

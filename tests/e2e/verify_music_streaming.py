@@ -83,7 +83,7 @@ def open_page(browser, base, wav, stream, autoplay):
     page.route(
         "**/api/v1/operations/*/result", lambda route: route.fulfill(status=200, content_type="audio/wav", body=wav)
     )
-    page.goto(base + "/?workspace=music")
+    page.goto(base + "/old?workspace=music")
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities?.streaming)")
     return context, page, errors, streams
 

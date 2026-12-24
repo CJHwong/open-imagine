@@ -48,7 +48,7 @@ def media(folder):
 
 
 def open_workspace(page, workspace, language="en"):
-    page.goto(f"{BASE}/?lang={language}&workspace={workspace}")
+    page.goto(f"{BASE}/old?lang={language}&workspace={workspace}")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     page.wait_for_timeout(500)
     # The page reopens a dialog that was open before the reload.

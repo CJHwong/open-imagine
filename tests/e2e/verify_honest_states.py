@@ -78,7 +78,7 @@ def use(browser, workspace, backend):
 def open_page(browser, workspace, width=1440, height=1000, mobile=False):
     page = browser.new_page(viewport={"width": width, "height": height}, is_mobile=mobile, has_touch=mobile)
     page.on("pageerror", lambda error: errors.append(f"{workspace}: {error}"))
-    page.goto(f"{BASE}/?lang=en&workspace={workspace}")
+    page.goto(f"{BASE}/old?lang=en&workspace={workspace}")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     return page
 
@@ -366,7 +366,7 @@ def prompt_case(browser, keep):
     context.add_init_script(f"localStorage.setItem('studio-keep', '{'on' if keep else 'off'}')")
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(f"prompt {label}: {error}"))
-    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.goto(f"{BASE}/old?lang=en&workspace=image")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     page.evaluate("document.getElementById('steps').value = '40'")
     page.fill("#prompt", "A blue cup on a table.")
@@ -446,7 +446,7 @@ def run_words_reload_case(browser):
     context.add_init_script("localStorage.setItem('studio-keep', 'on')")
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(f"run words reload: {error}"))
-    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.goto(f"{BASE}/old?lang=en&workspace=image")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     page.evaluate("document.getElementById('steps').value = '40'")
     page.fill("#prompt", "A red kite.")
@@ -508,7 +508,7 @@ def keep_mid_run_case(browser):
     )
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(f"keep mid run: {error}"))
-    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.goto(f"{BASE}/old?lang=en&workspace=image")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     page.evaluate("document.getElementById('steps').value = '40'")
     page.fill("#prompt", "A red kite.")

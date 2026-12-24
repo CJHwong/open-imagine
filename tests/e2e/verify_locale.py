@@ -22,7 +22,7 @@ def main() -> None:
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
 
-        page.goto(URL + "/?lang=en")
+        page.goto(URL + "/old?lang=en")
         page.wait_for_function("Boolean(window.STUDIO_STRINGS)")
         expect(page.locator("html")).to_have_attribute("lang", "en")
         expect(page.locator("#media-image-mode")).to_have_text("Image")
@@ -31,14 +31,14 @@ def main() -> None:
         # No query and no cookie: the browser's own language list decides.
         chinese = browser.new_context(locale="zh-TW")
         chinese_page = chinese.new_page()
-        chinese_page.goto(URL + "/")
+        chinese_page.goto(URL + "/old")
         chinese_page.wait_for_function("document.documentElement.dataset.locale === 'zh-TW'")
         expect(chinese_page.locator("#media-image-mode")).to_have_text("圖片")
         chinese.close()
         print("PASS a browser that asks for zh-TW gets it", flush=True)
 
         # A plain URL, so the picker's cookie is what decides. The query wins by design.
-        page.goto(URL + "/")
+        page.goto(URL + "/old")
         page.wait_for_function("document.documentElement.dataset.locale === 'en'")
 
         open_settings(page, "appearance")
@@ -80,13 +80,13 @@ def main() -> None:
         cookie = [item for item in context.cookies() if item["name"] == "studio-locale"]
         assert cookie and cookie[0]["value"] == "zh-TW", cookie
         fresh = context.new_page()
-        fresh.goto(URL + "/")
+        fresh.goto(URL + "/old")
         fresh.wait_for_function("document.documentElement.dataset.locale === 'zh-TW'")
         expect(fresh.locator("#media-image-mode")).to_have_text("圖片")
         fresh.close()
         print("PASS the pick survives the next page in the same browser", flush=True)
 
-        page.goto(URL + "/?lang=en")
+        page.goto(URL + "/old?lang=en")
         page.wait_for_function("document.documentElement.dataset.locale === 'en'")
         expect(page.locator("#media-image-mode")).to_have_text("Image")
         page.locator("#guide-toggle").click()
@@ -96,7 +96,7 @@ def main() -> None:
 
         # The plain URL still reads the saved pick. Automatic drops it, and this context
         # asks for en-US, so the browser decides and the page comes back English.
-        page.goto(URL + "/")
+        page.goto(URL + "/old")
         page.wait_for_function("document.documentElement.dataset.locale === 'zh-TW'")
         open_settings(page, "appearance")
         page.get_by_role("radio", name="自動（瀏覽器語言）", exact=True).click()  # noqa: RUF001
@@ -107,7 +107,7 @@ def main() -> None:
 
         mobile = context.new_page()
         mobile.set_viewport_size({"width": 390, "height": 844})
-        mobile.goto(URL + "/?lang=zh-TW")
+        mobile.goto(URL + "/old?lang=zh-TW")
         mobile.wait_for_function("document.documentElement.dataset.locale === 'zh-TW'")
         assert mobile.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
         expect(mobile.locator("#media-image-mode")).to_have_text("圖片")

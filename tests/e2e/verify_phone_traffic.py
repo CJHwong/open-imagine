@@ -122,7 +122,7 @@ def check_lost_start_answer(page):
 def check_phone_run(browser):
     context = browser.new_context(viewport={"width": 412, "height": 915}, is_mobile=True, has_touch=True)
     phone = context.new_page()
-    phone.goto(BASE + "/?workspace=video", wait_until="networkidle")
+    phone.goto(BASE + "/old?workspace=video", wait_until="networkidle")
     dropped = []
     phone.route(
         "**/api/v1/operations/*",
@@ -257,7 +257,7 @@ def check_stall_limit(page):
 def start_and_leave(context, prompt):
     """A run whose page goes away before it ends, as when Android restarts the app. Returns its id."""
     page = context.new_page()
-    page.goto(BASE + "/?workspace=video", wait_until="load")
+    page.goto(BASE + "/old?workspace=video", wait_until="load")
     page.wait_for_function("typeof STUDIO === 'object'")
     page.fill("#video-prompt", prompt)
     with page.expect_response(lambda response: response.url.endswith("/video/operations")) as started:
@@ -274,7 +274,7 @@ def start_and_leave(context, prompt):
 
 def open_video(context):
     page = context.new_page()
-    page.goto(BASE + "/?workspace=video", wait_until="load")
+    page.goto(BASE + "/old?workspace=video", wait_until="load")
     return page
 
 
@@ -320,7 +320,7 @@ def pick_workspace(phone, name):
 def check_workspace_switch(browser):
     context = browser.new_context(viewport={"width": 412, "height": 915}, is_mobile=True, has_touch=True)
     phone = context.new_page()
-    phone.goto(BASE + "/?workspace=video", wait_until="networkidle")
+    phone.goto(BASE + "/old?workspace=video", wait_until="networkidle")
     phone.evaluate("() => { STUDIO_SWITCH_TIMEOUT_MS = 1500; }")
     held = hang(phone, "**/workspace", 1)
     pick_workspace(phone, "Image")
@@ -388,7 +388,7 @@ def busy_tile(phone, selector):
 def check_import_tile(browser, folder):
     context = browser.new_context(viewport={"width": 412, "height": 915}, is_mobile=True, has_touch=True)
     phone = context.new_page()
-    phone.goto(BASE + "/?workspace=image", wait_until="networkidle")
+    phone.goto(BASE + "/old?workspace=image", wait_until="networkidle")
     phone.locator('.pane-switch [data-pane="controls"]').tap()
     phone.locator('label[for="mode-edit"]').tap()
     # The page sends the HEIC to the studio and never reads it, so any bytes serve.
@@ -426,7 +426,7 @@ def check_import_tile(browser, folder):
         busy_tile(phone, tile) is None and "photo.heic" in phone.locator("#toasts").inner_text(),
     )
 
-    phone.goto(BASE + "/?workspace=video", wait_until="networkidle")
+    phone.goto(BASE + "/old?workspace=video", wait_until="networkidle")
     phone.locator('.pane-switch [data-pane="controls"]').tap()
     requests = hold_normalize(phone)
     held = chosen(phone, requests, lambda: phone.locator("#video-media-upload").set_input_files(str(heic)))
@@ -453,7 +453,7 @@ def lost_notices(page):
 
 def check_hidden_page(browser):
     page = browser.new_page(viewport={"width": 1400, "height": 900})
-    page.goto(BASE + "/?workspace=video", wait_until="networkidle")
+    page.goto(BASE + "/old?workspace=video", wait_until="networkidle")
     page.evaluate("() => { STUDIO_RESUME_GRACE_MS = 3000; }")
     page.evaluate(HIDE, True)
     page.route(re.compile(r"/api/v1/operations/[^/?]+$"), lambda route: route.abort("connectionreset"))
@@ -480,7 +480,7 @@ def check_hidden_page(browser):
 
 def check_lost_contact(browser):
     page = browser.new_page(viewport={"width": 1400, "height": 900})
-    page.goto(BASE + "/?workspace=image", wait_until="networkidle")
+    page.goto(BASE + "/old?workspace=image", wait_until="networkidle")
     page.route("**/api/v1/state*", lambda route: route.abort("connectionreset"))
     page.evaluate("() => window.dispatchEvent(new Event('pageshow'))")
     page.wait_for_function("text => document.getElementById('toasts').innerText.includes(text)", arg=LOST)
@@ -555,7 +555,7 @@ def check_revalidation(page):
 with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     page = browser.new_page(viewport={"width": 1400, "height": 900})
-    page.goto(BASE + "/?workspace=video", wait_until="networkidle")
+    page.goto(BASE + "/old?workspace=video", wait_until="networkidle")
     check_dropped_polls(page)
     check_lost_result_reads(page)
     check_lost_start_answer(page)

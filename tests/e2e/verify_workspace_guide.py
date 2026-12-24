@@ -28,7 +28,7 @@ with sync_playwright() as p:
     # Exercise the models offering Fast mode and Token limit, then switch away below.
     for workspace, model in [("video", "ltx_2_5"), ("voice", "drama_3")]:
         assert page.request.post(f"{URL}/{workspace}/backend", form={"backend": model}).ok
-    page.goto(URL)
+    page.goto(URL + "/old")
     toggle = page.locator("#guide-toggle")
     sheet = page.locator("#guide-sheet")
     for width in (1440, 390, 320):

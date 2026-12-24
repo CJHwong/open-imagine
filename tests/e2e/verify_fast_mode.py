@@ -82,7 +82,7 @@ with delayed_stub() as url, sync_playwright() as p:
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(url)
+    page.goto(url + "/old")
     page.click("#media-video-mode")
     page.wait_for_selector("#video-prompt")
     page.click("#backend-toggle")
@@ -108,7 +108,7 @@ with delayed_stub() as url, sync_playwright() as p:
     page.wait_for_function("document.querySelector('#video-fast-mode').getAttribute('aria-pressed')==='true'")
     check("Fast mode survives reload with kept settings", True)
     other = context.new_page()
-    other.goto(url)
+    other.goto(url + "/old")
     other.click("#media-video-mode")
     other.locator("#video-advanced").evaluate("el=>el.open=true")
     other.wait_for_selector("#video-fast-mode")

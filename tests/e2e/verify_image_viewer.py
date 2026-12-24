@@ -507,7 +507,7 @@ def check_case(browser, base, locale, width, height, failures, size=(768, 512)):
         "localStorage.setItem('studio-keep','" + keeping + "');localStorage.setItem('studio-compare','on')"
     )
     page = context.new_page()
-    page.goto(base + "/?lang=" + locale)
+    page.goto(base + "/old?lang=" + locale)
     seed_edit(page, size)
     case = locale + "/" + str(width) + "x" + str(height) + ("/portrait" if size[0] < size[1] else "")
     compare = page.locator("#image-stage .compare")

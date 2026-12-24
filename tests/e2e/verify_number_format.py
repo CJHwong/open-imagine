@@ -34,7 +34,7 @@ HELPERS = """async () => {
 
 
 def helpers(page, language):
-    page.goto(f"{BASE}/?lang={language}&workspace=image")
+    page.goto(f"{BASE}/old?lang={language}&workspace=image")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     return page.evaluate(HELPERS)
 
@@ -66,7 +66,7 @@ def check_helpers(page):
 
 
 def switch(page, name):
-    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.goto(f"{BASE}/old?lang=en&workspace=image")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     if page.locator("#backend-toggle .name").inner_text().strip() == name:
         return
@@ -113,7 +113,7 @@ def check_megapixels(page):
 
 
 def check_video(page):
-    page.goto(f"{BASE}/?lang=en&workspace=video")
+    page.goto(f"{BASE}/old?lang=en&workspace=video")
     page.wait_for_selector("#video-duration-value")
     page.wait_for_function("document.querySelector('#video-duration-value').innerText.trim() !== ''")
     value = page.inner_text("#video-duration-value").strip()
@@ -144,7 +144,7 @@ def storage_answer(disk_bytes):
 
 def check_storage(page):
     page.route("**/model-storage*", storage_answer(DISK_BYTES))
-    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.goto(f"{BASE}/old?lang=en&workspace=image")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     page.locator("#theme-toggle").click()
     page.locator("#settings-tab-storage").click()
@@ -163,7 +163,7 @@ def check_storage(page):
 def check_storage_rounding(page):
     page.unroute("**/model-storage*")
     page.route("**/model-storage*", storage_answer(999_950_000))
-    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.goto(f"{BASE}/old?lang=en&workspace=image")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     # The page reopens a dialog that was open before the reload.
     if page.get_attribute("#theme-toggle", "aria-expanded") != "true":
@@ -177,7 +177,7 @@ def check_storage_rounding(page):
 def check_took(page):
     # The server writes the run time into the page as text ("12"), so a fact that tests for a
     # number dropped Took from every fresh image.
-    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.goto(f"{BASE}/old?lang=en&workspace=image")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     # The page reopens the Settings dialog the storage check left open.
     if page.get_attribute("#theme-toggle", "aria-expanded") == "true":

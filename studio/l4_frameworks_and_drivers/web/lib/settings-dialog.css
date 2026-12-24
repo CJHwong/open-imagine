@@ -652,3 +652,6 @@
     transition: none;
   }
 }
+
+#settings-panel-appearance .settings-card + .settings-card { margin-top: 12px; }
+#settings-panel-appearance .settings-card a { color: inherit; }

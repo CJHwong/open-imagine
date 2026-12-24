@@ -142,7 +142,7 @@ with sync_playwright() as tool:
         ),
     )
 
-    page.goto(BASE, wait_until="load")
+    page.goto(BASE + "/old", wait_until="load")
     ready(page)
     if not page.evaluate(CAN_STORE_BLOBS):
         print(

@@ -81,7 +81,7 @@ with sync_playwright() as tool:
         removed:[], cutoff:0}, true);
     }""")
     page.context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk_base"})
-    page.goto(URL + "/?workspace=voice")
+    page.goto(URL + "/old?workspace=voice")
     page.wait_for_function("""() => {
       const studio = document.getElementById('voice-studio');
       return studio && !studio.loading && studio.ready;

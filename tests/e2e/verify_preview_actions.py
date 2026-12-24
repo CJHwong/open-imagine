@@ -32,7 +32,7 @@ def check_case(browser, base, workspace, field, generate, selector, width, local
         "localStorage.setItem('studio-keep','off');localStorage.setItem('studio-autoplay','off');localStorage.setItem('studio-compare','on')"
     )
     page = context.new_page()
-    page.goto(base + f"/?workspace={workspace}&lang={locale}")
+    page.goto(base + f"/old?workspace={workspace}&lang={locale}")
     if workspace == "voice":
         page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
     if workspace == "image":

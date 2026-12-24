@@ -61,7 +61,7 @@ def tone(seconds, rate=24000):
 def use(browser, workspace, backend):
     """Set the server's model for a workspace, the way the model menu does."""
     page = browser.new_page()
-    page.goto(f"{BASE}/?lang=en&workspace={workspace}")
+    page.goto(f"{BASE}/old?lang=en&workspace={workspace}")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     endpoint = {"image": "/backend", "video": "/video/backend", "voice": "/voice/backend", "music": "/music/backend"}
     status = page.evaluate(
@@ -78,7 +78,7 @@ def open_page(browser, workspace, keep, label):
     context.add_init_script(f"localStorage.setItem('studio-keep', '{'on' if keep else 'off'}')")
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(f"{label}: {error}"))
-    page.goto(f"{BASE}/?lang=en&workspace={workspace}")
+    page.goto(f"{BASE}/old?lang=en&workspace={workspace}")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     page.wait_for_timeout(500)
     return context, page
@@ -341,7 +341,7 @@ def keep_off_storage_case(browser):
     page.wait_for_function("() => busy()", timeout=15000)
     page.wait_for_function("() => !busy() && !sharedOperation", timeout=60000)
 
-    page.goto(f"{BASE}/?lang=en&workspace=voice")
+    page.goto(f"{BASE}/old?lang=en&workspace=voice")
     page.wait_for_function("() => voiceStudio?.capabilities?.backend_id === 'auk_flash' && !voiceStudio.loading")
     page.locator("label[for=voice-mode-clone]").click()
     page.evaluate(f"() => voiceStudio.setScript('{marker} voice')")
@@ -352,7 +352,7 @@ def keep_off_storage_case(browser):
     page.wait_for_function("document.getElementById('voice-generate')?.dataset.state === 'busy'", timeout=15000)
     page.wait_for_function("() => !voiceStudio.locked", timeout=60000)
 
-    page.goto(f"{BASE}/?lang=en&workspace=music")
+    page.goto(f"{BASE}/old?lang=en&workspace=music")
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
     page.locator("#music-style").fill(marker + " music")
     page.locator("#music-lyrics").fill("[Verse]\n" + marker)

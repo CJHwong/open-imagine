@@ -71,7 +71,7 @@ errors = []
 def open_page(context, workspace, lang="en"):
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(f"{workspace}: {error}"))
-    page.goto(f"{BASE}/?lang={lang}&workspace={workspace}")
+    page.goto(f"{BASE}/old?lang={lang}&workspace={workspace}")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     return page
 

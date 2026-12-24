@@ -23,7 +23,7 @@ def main():
         page = context.new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         page.locator("#music-style").fill("Warm piano pop")
         page.locator("#music-lyrics").fill("[Verse]\nNever use this lyric as the title")
         page.locator("#music-generate").click()
@@ -73,7 +73,7 @@ def main():
         page.reload()
         expect(name).to_have_text("Untitled")
         other = context.new_page()
-        other.goto(base + "/?workspace=music")
+        other.goto(base + "/old?workspace=music")
         expect(other.locator(".music-title-button .music-title-name")).to_have_text("Untitled")
         title.click()
         editor.fill("Across the Tabs")

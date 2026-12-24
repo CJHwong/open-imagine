@@ -46,7 +46,7 @@ def choose_mode(page, mode):
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     page = browser.new_page(viewport={"width": 1400, "height": 900})
-    page.goto(BASE + "/?workspace=image", wait_until="load")
+    page.goto(BASE + "/old?workspace=image", wait_until="load")
     page.wait_for_function("typeof STUDIO === 'object'", timeout=15000)
     field = page.locator("#reference-field")
 

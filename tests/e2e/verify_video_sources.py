@@ -111,7 +111,7 @@ def open_form(browser, base, width=1440):
             else None
         ),
     )
-    page.goto(base + "/?workspace=video")
+    page.goto(base + "/old?workspace=video")
     show_controls(page)
     page.wait_for_timeout(800)
     return page, sent
@@ -792,7 +792,7 @@ def check_mac(browser, base, fixtures, failures):
     evict(base, gone)
     # The page follows every run, so it went to Image for the eviction. A reload in the same
     # browser comes back to Video with the clip still in its gallery.
-    page.goto(base + "/?workspace=video")
+    page.goto(base + "/old?workspace=video")
     show_controls(page)
     page.wait_for_selector("[data-action=toggle-output-menu]", timeout=30000)
     page.click("[data-action=toggle-output-menu]")

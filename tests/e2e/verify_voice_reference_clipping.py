@@ -26,7 +26,7 @@ with sync_playwright() as tool:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     assert context.request.post(URL + "/api/v1/voice/backend", data={"backend": "drama_3"}).ok
-    page.goto(URL + "/?workspace=voice")
+    page.goto(URL + "/old?workspace=voice")
     page.wait_for_function("typeof voiceStudio !== 'undefined' && voiceStudio?.capabilities.backend_id === 'drama_3'")
     check("Voice defaults to Drama-3 Generate", page.locator("#voice-mode-generate").is_checked())
     preservation = page.evaluate("""async () => {

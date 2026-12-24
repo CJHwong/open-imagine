@@ -46,6 +46,7 @@ from studio.l1_entities.video_job import VideoResult
 from studio.l1_entities.voice_job import SpeechResult
 from studio.l2_use_cases.boundaries.model_readiness_gateway import ModelReadinessGateway
 from studio.l2_use_cases.boundaries.operation_gateway import OperationGateway
+from studio.l2_use_cases.boundaries.prompt_rewriter_gateway import PromptRewriterGateway
 from studio.l2_use_cases.boundaries.studio_settings_gateway import StudioSettingsGateway
 from studio.l2_use_cases.complete_operation_use_case import CompleteOperationUseCase
 from studio.l2_use_cases.model_readiness_gate import require_ready
@@ -98,6 +99,7 @@ class JsonApi:
         build: dict[str, object] | None = None,
         prepare: PrepareModelUseCase | None = None,
         readiness: ModelReadinessGateway | None = None,
+        rewriters: Mapping[str, PromptRewriterGateway] | None = None,
     ) -> None:
         self._controller = controller
         self._video = video
@@ -115,6 +117,7 @@ class JsonApi:
         self._build = build or {}
         self._prepare = prepare
         self._readiness = readiness
+        self._rewriters = rewriters or {}
         # The stage of each running prepare, for its operation's progress.
         self._prepare_stages: dict[str, str] = {}
         self._music_streams: dict[str, MusicStreamBuffer] = {}
@@ -745,10 +748,15 @@ class JsonApi:
 
     def _model_entry(self, workspace: str, backend: Mapping[str, Any], operation_id: str | None) -> dict[str, Any]:
         entry: dict[str, Any] = {"id": backend["id"], "workspace": workspace, "name": backend["name"]}
+        rewriter = self._rewriters.get(backend["id"])
+        if rewriter is not None and rewriter.modes():
+            entry["rewrite_modes"] = list(rewriter.modes())
         if self._readiness is None:
             return {**entry, "state": READY, "bytes": 0, "missing": []}
         readiness = self._readiness.readiness(backend["id"])
         entry.update(state=readiness.state, bytes=readiness.bytes_on_disk, missing=list(readiness.missing))
+        if readiness.setup and not readiness.ready:
+            entry["setup"] = readiness.setup
         if operation_id is not None:
             entry.update(state=PREPARING, operation=operation_id)
         return entry

@@ -166,8 +166,8 @@ def test_the_image_import_route_reports_decode_failure_without_echoing_bytes(ser
     assert json.loads(body) == {"error": "Could not read that image."}
 
 
-def test_the_root_route_serves_the_page(served):
-    status, content_type, body = call(served[1], "/")
+def test_the_old_page_keeps_an_address_of_its_own(served):
+    status, content_type, body = call(served[1], "/old")
     assert status == 200 and content_type == "text/html; charset=utf-8"
     assert "<title>Open Imagine</title>" in body
     assert '<input type="hidden" name="backend" value="fake">' in body
@@ -181,7 +181,7 @@ def test_every_response_forbids_a_stale_copy(served):
     a restart and draw a form the server no longer had, which read as a fix that never landed.
     The page's own files may be kept, but only on the condition that they are checked first."""
     url = f"http://127.0.0.1:{served[1].server_address[1]}"
-    for path in ("/", "/page/page.css", "/page/components/run-button.js"):
+    for path in ("/", "/old", "/page/page.css", "/page/components/run-button.js"):
         with urllib.request.urlopen(url + path, timeout=30) as answer:
             assert answer.headers["Cache-Control"] == "no-cache", path
             assert answer.headers["ETag"], path
@@ -209,7 +209,7 @@ def test_an_unchanged_page_file_answers_not_modified(served):
 
 
 def test_the_root_route_keeps_the_selected_workspace_in_the_url(served):
-    status, content_type, body = call(served[1], "/?workspace=video")
+    status, content_type, body = call(served[1], "/old?workspace=video")
 
     assert status == 200 and content_type == "text/html; charset=utf-8"
     assert '"video": {"backend": {"id": "video-fake"' in body
@@ -276,6 +276,64 @@ def test_the_page_directory_does_not_hand_out_its_own_documents(served):
     """PAGE-REFACTOR.md sits beside the assets. It is the design for the page, and
     the browser never loads it."""
     assert call(served[1], "/page/PAGE-REFACTOR.md") == (404, "text/plain", "not found")
+
+
+def test_the_root_route_serves_the_page(served):
+    status, content_type, body = call(served[1], "/")
+    assert (status, content_type) == (200, "text/html; charset=utf-8")
+    assert 'src="app.js"' in body
+    assert call(served[1], "/app.js")[:2] == (200, "text/javascript; charset=utf-8")
+
+
+def test_every_file_of_the_page_has_a_type_the_route_knows():
+    """A file with an unknown type answers 404, and the page then misses it in silence."""
+    files = [path for path in (http_server.WEB / "app").rglob("*") if path.is_file()]
+    assert len(files) > 100
+    assert [str(path) for path in files if path.suffix not in http_server.APP_ASSETS] == []
+
+
+def test_an_unchanged_file_of_the_page_answers_not_modified(served):
+    url = f"http://127.0.0.1:{served[1].server_address[1]}/logo.svg"
+    with urllib.request.urlopen(url, timeout=30) as answer:
+        assert answer.headers["Content-Type"] == "image/svg+xml"
+        tag = answer.headers["ETag"]
+    with pytest.raises(urllib.error.HTTPError) as unchanged:
+        urllib.request.urlopen(urllib.request.Request(url, headers={"If-None-Match": tag}), timeout=30)
+    assert unchanged.value.code == 304
+
+
+@pytest.mark.parametrize(
+    ("asked", "status", "content_range"),
+    [
+        (None, 200, None),
+        ("bytes=0-1", 206, "bytes 0-1/{size}"),
+        ("bytes=5-", 206, "bytes 5-{last}/{size}"),
+        ("bytes=999999999-", 200, None),
+        ("bytes=-5", 200, None),
+    ],
+)
+def test_a_clip_of_the_page_goes_out_in_the_part_that_was_asked_for(served, asked, status, content_range):
+    """Safari plays a clip only from a server that answers a range."""
+    whole = (http_server.WEB / "app" / "examples" / "boat.mp4").read_bytes()
+    url = f"http://127.0.0.1:{served[1].server_address[1]}/examples/boat.mp4"
+    request = urllib.request.Request(url, headers={"Range": asked} if asked else {})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        body = answer.read()
+        assert answer.status == status
+        assert answer.headers["Content-Type"] == "video/mp4"
+        expected = content_range and content_range.format(size=len(whole), last=len(whole) - 1)
+        assert answer.headers["Content-Range"] == expected
+    assert body == {"bytes=0-1": whole[:2], "bytes=5-": whole[5:]}.get(asked or "", whole)
+
+
+@pytest.mark.parametrize("name", ["../page.css", "%2e%2e/page.css", "absent.js", "examples", "secret.py"])
+def test_the_page_hands_out_nothing_else(served, tmp_path, monkeypatch, name):
+    root = tmp_path / "web"
+    (root / "app" / "examples").mkdir(parents=True)
+    (root / "page.css").write_text("body {}\n", encoding="utf-8")
+    (root / "app" / "secret.py").write_text("key = 1\n", encoding="utf-8")
+    monkeypatch.setattr(http_server, "WEB", root)
+    assert call(served[1], f"/{name}") == (404, "text/plain", "not found")
 
 
 def test_a_page_asset_that_is_not_there_is_a_plain_not_found(served):
@@ -577,7 +635,7 @@ def test_video_route_rejects_a_video_result_without_mp4_bytes(served):
 
 def test_video_model_route_changes_only_the_video_selection(served):
     status, _, body = call(served[1], "/video/backend", b"backend=video-other")
-    page_status, _, page = call(served[1], "/")
+    page_status, _, page = call(served[1], "/old")
 
     assert status == 200 and body == ""
     assert page_status == 200 and '"id": "video-other"' in page
@@ -664,7 +722,7 @@ def test_the_rewrite_cancel_route_answers_with_no_content(served):
 def test_the_backend_route_switches_the_page_to_the_other_backend(served):
     status, _, body = call(served[1], "/backend", b"backend=other")
     assert (status, body) == (200, "")
-    body = call(served[1], "/")[2]
+    body = call(served[1], "/old")[2]
     assert "<title>Open Imagine</title>" in body
     assert '<input type="hidden" name="backend" value="other">' in body
     studio, _ = json.JSONDecoder().raw_decode(body.split("const STUDIO = ", 1)[1])
@@ -1910,6 +1968,7 @@ def test_a_private_key_is_refused_where_the_studio_cannot_keep_it_private(served
         ("POST", "/rewrite"),
         ("GET", "/progress"),
         ("GET", "/"),
+        ("GET", "/old"),
     ],
 )
 def test_a_private_key_is_refused_on_the_pages_own_routes(served, method, path):
@@ -2338,7 +2397,7 @@ def test_the_page_device_route_lists_the_listener_devices():
     assert json.loads(stub.sent[0][0]) == {"devices": [], "active": 0, "total": 0, "phones": []}
 
 
-@pytest.mark.parametrize("path", ["/api/v1/state", "/connect/qr.svg", "/progress", "/"])
+@pytest.mark.parametrize("path", ["/api/v1/state", "/connect/qr.svg", "/progress", "/", "/old"])
 def test_get_rejects_a_foreign_host_before_dispatch(served, path):
     assert call(served[1], path, Host="foreign.example")[0] == 403
 
@@ -2575,7 +2634,7 @@ def test_a_slow_download_can_outlive_the_request_read_deadline(monkeypatch):
     worker.start()
     connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
     try:
-        connection.request("GET", "/")
+        connection.request("GET", "/old")
         response = connection.getresponse()
         received = bytearray()
         while chunk := response.read(4096):
@@ -3319,9 +3378,11 @@ def test_the_phone_listener_serves_the_page_with_its_flag_and_no_connect_route(s
     phone = phone_server(studio.handler, studio_port)
     try:
         host = {"Host": f"127.0.0.1:{studio_port}"}
-        code, _, page = call(phone, "/", **host)
+        code, _, page = call(phone, "/old", **host)
         assert code == 200 and "data-phone-view" in page
-        assert "data-phone-view" not in call(owner, "/")[2]
+        assert "data-phone-view" not in call(owner, "/old")[2]
+        assert call(phone, "/", **host) == call(owner, "/")
+        assert call(phone, "/app.js", **host)[0] == 200
         assert call(phone, "/api/v1/studio", **host)[0] == 200
         assert call(phone, "/page/page.css", **host)[0] == 200
         assert call(phone, "/", Host=f"127.0.0.1:{phone.server_address[1]}")[0] == 403

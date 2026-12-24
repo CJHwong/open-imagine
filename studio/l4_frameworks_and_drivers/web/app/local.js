@@ -1,0 +1,68 @@
+// Answers the page's questions from this browser.
+import {ask, keep, models, plan, stop, work, newId} from './make.js';
+import {strip} from './media.js';
+import {prepare} from './import.js';
+import {waveStrip} from './sound.js';
+import * as store from './store.js';
+
+const KINDS = ['picture', 'clip', 'voice', 'song'];
+const rows = new Map(), links = new Map();
+function link(id, name, blob) {   // one address per file, made when first shown
+  const key = `${id}:${name}`;
+  if (!links.has(key)) links.set(key, URL.createObjectURL(blob));
+  return links.get(key);
+}
+const KIND = {'image/png': 'picture', 'image/jpeg': 'picture', 'image/webp': 'picture', 'video/mp4': 'clip', 'audio/wav': 'voice', 'audio/x-wav': 'voice'};
+export const src = (route, item) => link(item.id, route, rows.get(item.id)[route === 'thumb' ? 'thumb' : 'blob']);
+export const peaks = item => rows.get(item.id).peaks;
+export async function stripOf(item) { const row = rows.get(item.id); row.strip ??= await (row.peaks ? waveStrip(row.peaks) : strip(row.blob)); return link(item.id, 'strip', row.strip); }
+export const local = {
+  async library() {
+    const found = await store.all('items');   // read first: a redraw in between still finds every row
+    rows.clear();
+    for (const row of found) if (!row.removed) rows.set(row.id, row);
+    return [...rows.values()].sort((a, b) => b.at - a.at).map(({blob, thumb, peaks: _, ...facts}) => facts);
+  },
+  jobs: async () => (await store.all('jobs')).filter(job => job.state !== 'cancelled').sort((a, b) => b.at - a.at).map(({steps, ...job}) => job),
+  models, ask, stop,
+  plan: wish => plan(wish, (wish.media || []).map(one => ({...one, item: rows.get(one.id)}))),
+  dismiss: id => store.drop('jobs', id),
+  async upload(given) {
+    const file = await prepare(given);
+    if (!file) return null;   // they chose Cancel
+    const kind = KIND[file.type];
+    if (!kind) throw new Error('Use a picture (PNG, JPEG, WebP), a clip (MP4) or a sound (WAV).');
+    return (await keep(file, kind, {text: file.name.replace(/\.\w+$/, ''), recipe: null})).id;
+  },
+  async remove(id, removed) { const row = await store.get('items', id); await store.put('items', {...row, removed}); },
+  async edit(id, facts) { await store.put('items', {...await store.get('items', id), ...facts}); },
+  file: async id => { const row = rows.get(id); return {blob: row.blob, name: row.name}; },
+  /** The two files that stand for one item in a backup. */
+  async backup(id) { const {blob, thumb, strip: _, ...facts} = await store.get('items', id); return [[facts.name, blob], [`${facts.name}.json`, new Blob([JSON.stringify(facts)], {type: 'application/json'})]]; },
+  async restore(facts, blob) {
+    if (!facts.id || !KINDS.includes(facts.kind)) throw new Error('Not an item of this page.');
+    if (await store.get('items', facts.id)) return 0;
+    const type = {png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', mp4: 'video/mp4', wav: 'audio/wav'}[facts.name.split('.').pop()] || blob.type;
+    await keep(new Blob([blob], {type}), facts.kind, facts);
+    return 1;
+  },
+  async size() { return [...rows.values()].reduce((sum, row) => sum + row.blob.size, 0); },
+  async saveAll() {
+    const folder = await showDirectoryPicker({mode: 'readwrite'});
+    for (const row of rows.values()) {
+      const {blob, thumb, peaks: _, strip: __, ...facts} = row;
+      for (const [name, data] of [[row.name, blob], [`${row.name}.json`, JSON.stringify(facts, null, 1)]]) { const out = await (await folder.getFileHandle(name, {create: true})).createWritable(); await out.write(data); await out.close(); }
+    }
+    return rows.size;
+  },
+  async clear() { await store.clear('items'); for (const url of links.values()) URL.revokeObjectURL(url); links.clear(); },
+};
+// What was removed last time is erased now, once its Undo is long gone.
+for (const row of await store.all('items')) if (row.removed) await store.drop('items', row.id);
+for (const job of await store.all('jobs')) if (job.state === 'done' || job.state === 'cancelled') await store.drop('jobs', job.id);
+navigator.storage?.persist?.();
+work();
+// A tab that forgets has its own job list, so it does its own work.
+const workAlone = () => { if (store.forgetting()) work(`open-imagine-${newId()}`); };
+document.addEventListener('keeping-changed', workAlone);
+workAlone();

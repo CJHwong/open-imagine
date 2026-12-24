@@ -126,7 +126,7 @@ with sync_playwright() as tool:
     page.on("dialog", lambda dialog: dialog.accept())
     page.route("**/api/v1/models", mark_missing)
 
-    page.goto(URL + "/?workspace=image")
+    page.goto(URL + "/old?workspace=image")
     page.wait_for_function("document.querySelector('#backend-toggle')?.getAttribute('aria-busy') === 'false'")
     # The menu redraws when the model list arrives; a page that never marks a model times out here.
     try:
@@ -159,12 +159,12 @@ with sync_playwright() as tool:
     ratios = page.eval_on_selector_all("#size-chips .chip", "chips => chips.map(chip => chip.dataset.ratio)")
     check("IMG-12 Turbo keeps the same order", ratios == [*RATIOS, "3:2", "2:3"], ratios)
 
-    page.goto(URL + "/?workspace=video")
+    page.goto(URL + "/old?workspace=video")
     page.wait_for_selector("#video-modes input")
     modes = page.eval_on_selector_all("#video-modes input", "inputs => inputs.map(input => input.value)")
     check("SH-12 H3 Flash lists Edit second, as on Spark", modes == VIDEO_MODES, modes)
 
-    page.goto(URL + "/?workspace=voice")
+    page.goto(URL + "/old?workspace=voice")
     page.wait_for_selector('input[name="voice-mode"]')
     rows = menu_rows(page)
     check("SH-10 the voice menu puts the full AuK first", [row["name"] for row in rows] == VOICE_ORDER, rows)
@@ -190,11 +190,11 @@ with sync_playwright() as tool:
 
     note = page.evaluate("() => document.getElementById('voice-studio').capabilities?.loading?.note || ''")
     check("AU-06 the Mac AuK Flash names its own download, not the CUDA 18 GB", "18 GB" not in note and note, note)
-    page.goto(URL + "/?workspace=voice&lang=zh-TW")
+    page.goto(URL + "/old?workspace=voice&lang=zh-TW")
     page.wait_for_selector('input[name="voice-mode"]')
     note = page.evaluate("() => document.getElementById('voice-studio').capabilities?.loading?.note || ''")
     check("AU-06 the note reads in Chinese, for this build", "快取" in note and "18 GB" not in note, note)
-    page.goto(URL + "/?workspace=voice&lang=en")
+    page.goto(URL + "/old?workspace=voice&lang=en")
     page.wait_for_selector('input[name="voice-mode"]')
 
     check("no page errors", not errors, errors)

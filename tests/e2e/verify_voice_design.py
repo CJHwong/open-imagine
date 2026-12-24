@@ -21,7 +21,7 @@ with sync_playwright() as tool:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk_base"})
-    page.goto(URL + "/?workspace=voice")
+    page.goto(URL + "/old?workspace=voice")
     page.wait_for_function("document.getElementById('voice-studio').capabilities.modes.length === 3")
     check("Voice uses the shared run component", page.locator("#voice-generate > run-button").count() == 1)
     check(
@@ -172,7 +172,7 @@ with sync_playwright() as tool:
     for width, height in [(900, 600), (390, 700)]:
         compact = browser.new_context(viewport={"width": width, "height": height})
         narrow = compact.new_page()
-        narrow.goto(URL + "/?workspace=voice")
+        narrow.goto(URL + "/old?workspace=voice")
         narrow.wait_for_function("document.getElementById('voice-studio').capabilities.modes.length === 3")
         show_controls(narrow)
         narrow.locator('label[for="voice-mode-edit"]').click()

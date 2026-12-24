@@ -37,7 +37,7 @@ def shot(page, name):
 with sync_playwright() as p:
     browser = p.chromium.launch()
     page = browser.new_page(viewport={"width": 1280, "height": 850})
-    page.goto(URL + "/?lang=en")
+    page.goto(URL + "/old?lang=en")
     page.wait_for_function("typeof formApi !== 'undefined' && Boolean(formApi)")
     bar = page.locator("#shared-operation")
     cancel = page.locator("#shared-operation-cancel")
@@ -87,7 +87,7 @@ with sync_playwright() as p:
 
     touch = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, locale="zh-TW")
     phone = touch.new_page()
-    phone.goto(URL + "/?lang=zh-TW")
+    phone.goto(URL + "/old?lang=zh-TW")
     phone.wait_for_function("typeof formApi !== 'undefined' && Boolean(formApi)")
     operation = start_private(phone.request)
     phone.locator("#shared-operation[data-status=hidden]").wait_for()

@@ -36,7 +36,7 @@ def check_workspace(browser, base, workspace, saved, failures):
     )
     context.add_init_script(WATCH_NAMES)
     page = context.new_page()
-    suffix = "/" if saved else "/?workspace=" + workspace
+    suffix = "/old" if saved else "/old?workspace=" + workspace
     page.goto(base + suffix)
     studio = page.request.get(base + "/api/v1/state").json()["studio"]
     expected = studio[workspace]["capabilities"]["name"]
@@ -57,7 +57,7 @@ def check_model_switch(browser, base, failures):
     context.add_init_script("localStorage.setItem('studio-keep','off')")
     context.add_init_script(WATCH_NAMES)
     page = context.new_page()
-    page.goto(base + "/?workspace=video")
+    page.goto(base + "/old?workspace=video")
     studio = page.request.get(base + "/api/v1/state").json()["studio"]
     video = studio["video"]
     target = next(backend for backend in video["backends"] if backend["id"] != video["active"])
@@ -75,7 +75,7 @@ def check_workspace_navigation(browser, base, failures):
     context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
     context.add_init_script("localStorage.setItem('studio-keep','off')")
     page = context.new_page()
-    page.goto(base + "/?workspace=image")
+    page.goto(base + "/old?workspace=image")
     studio = page.request.get(base + "/api/v1/state").json()["studio"]
     expected = studio["video"]["capabilities"]["name"]
     expect(page.locator("#workspace-toggle")).to_be_enabled()
@@ -98,7 +98,7 @@ def check_invalid_workspace(browser, base, saved, failures):
         "localStorage.setItem('studio-keep','on');localStorage.setItem('studio-draft-workspace','constructor')"
     )
     page = context.new_page()
-    page.goto(base + ("/" if saved else "/?workspace=toString"))
+    page.goto(base + ("/old" if saved else "/old?workspace=toString"))
     page.wait_for_function("document.body.dataset.media !== undefined")
     actual = page.locator("body").get_attribute("data-media")
     record(failures, actual == "image", "invalid/" + ("saved" if saved else "query"), actual)

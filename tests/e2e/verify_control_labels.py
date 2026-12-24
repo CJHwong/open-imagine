@@ -20,7 +20,7 @@ def record(failures, condition, case, detail):
 
 
 def open_workspace(page, base, workspace):
-    page.goto(base + "/?workspace=" + workspace)
+    page.goto(base + "/old?workspace=" + workspace)
     expect(page.locator("body")).to_have_attribute("data-media", workspace)
     show_controls(page)
 

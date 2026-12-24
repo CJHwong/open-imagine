@@ -55,7 +55,7 @@ def check_case(browser, base, clip, width, locale, failures):
     )
     context.add_init_script("localStorage.setItem('studio-keep','off');localStorage.setItem('studio-autoplay','off')")
     page = context.new_page()
-    page.goto(base + "/?workspace=video&lang=" + locale)
+    page.goto(base + "/old?workspace=video&lang=" + locale)
     show_controls(page)
     page.locator('label[for="video-mode-edit"]').click()
     page.locator("#video-media-upload").set_input_files(str(clip))

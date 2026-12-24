@@ -7,7 +7,7 @@ from pathlib import Path
 WEB = Path(__file__).resolve().parents[2] / "studio" / "l4_frameworks_and_drivers" / "web"
 VENDOR = WEB / "vendor"
 OUTSIDE = ("cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "esm.sh")
-NAMES = ("lit.js", "abcjs.js", "lame.min.js", "htmx.min.js", "swagger-ui-bundle.js", "swagger-ui.css")
+NAMES = ("lit.js", "abcjs.js", "lame.min.js", "htmx.min.js", "mediabunny.js", "swagger-ui-bundle.js", "swagger-ui.css")
 
 
 def test_every_vendor_file_matches_its_manifest_digest():

@@ -58,7 +58,7 @@ with sync_playwright() as playwright:
     page.on("console", lambda message: message.type == "error" and errors.append(message.text))
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
-    page.goto(f"http://127.0.0.1:{PORT}/")
+    page.goto(f"http://127.0.0.1:{PORT}/old")
 
     check("the page opens on flux2", page.inner_text("h1") == "FLUX.2 klein 9B", page.inner_text("h1"))
     page.click("#backend-toggle")

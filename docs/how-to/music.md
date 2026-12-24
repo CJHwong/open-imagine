@@ -1,5 +1,7 @@
 # Generate music with YuE2
 
+> The steps below name the controls of the old page, at **http://127.0.0.1:8765/old**.
+
 Music offers two outputs: **Generate** makes a song, and **Compose** makes sheet music.
 A reference recording is the source, so it turns Generate into a cover and Compose into
 a transcription. Songs remain 48 kHz stereo; score-only results can be inspected, edited,

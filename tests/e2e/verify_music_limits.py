@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     page = browser.new_page()
-    page.goto(f"http://127.0.0.1:{sys.argv[1]}/?workspace=music&lang=en")
+    page.goto(f"http://127.0.0.1:{sys.argv[1]}/old?workspace=music&lang=en")
     style = page.locator("#music-style")
     page.wait_for_function("document.querySelector('#music-studio')?.capabilities")
     maximum = page.locator("#music-studio").evaluate("s => s.capabilities.max_style_characters")

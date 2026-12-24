@@ -63,7 +63,7 @@ def main():
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
         add_song(page, blob)
         bar = page.locator(".music-output-details:not([hidden])")
@@ -95,7 +95,7 @@ def main():
         offline = browser.new_context()
         offline_page = offline.new_page()
         offline_page.route("**/vendor/lame.min.js", lambda route: route.abort())
-        offline_page.goto(base + "/?workspace=music")
+        offline_page.goto(base + "/old?workspace=music")
         offline_page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
         add_song(offline_page, blob)
         with offline_page.expect_download(timeout=30000) as fallback:

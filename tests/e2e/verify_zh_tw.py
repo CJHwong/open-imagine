@@ -27,7 +27,7 @@ def inspect(page, state, models):
 
 
 def walk(page, workspace):
-    page.goto(f"{BASE}/?lang=zh-TW&workspace={workspace}")
+    page.goto(f"{BASE}/old?lang=zh-TW&workspace={workspace}")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     assert page.locator("html").get_attribute("lang") == "zh-TW"
     toggle = page.locator("#backend-toggle")

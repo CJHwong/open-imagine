@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import re
 import select
 import socket
 import socketserver
@@ -14,7 +15,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from studio.l1_entities.errors import (
     BackendBusy,
@@ -55,6 +56,23 @@ WEB = Path(__file__).with_name("web").resolve()
 # Only what a browser loads as code. The documents that sit beside them, this
 # design among them, are not served.
 PAGE_ASSETS = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+
+# The page is a folder of static files, served from the root. It carries its own examples,
+# so it needs more types than /page/ hands out.
+APP_ASSETS = PAGE_ASSETS | {
+    ".html": "text/html; charset=utf-8",
+    ".json": "application/json",
+    ".webmanifest": "application/manifest+json",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/plain; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".woff2": "font/woff2",
+    ".mp4": "video/mp4",
+    ".m4a": "audio/mp4",
+    ".wav": "audio/wav",
+}
 
 # Text goes out compressed when the client says it can take it. The page is 1.4 MB of
 # JavaScript, CSS and JSON, most of it text, and a link that carries 58 KB a second spends
@@ -307,8 +325,8 @@ def make_handler(
                 return
             if self._refused_private_key():
                 return
-            if path == "/":
-                # A handler without the API offers no optional workspace, and
+            if path == "/old":
+                # The page before this one, kept for a while. A handler without the API offers no optional workspace, and
                 # the presenter draws no tab for one it was not told about.
                 query = parse_qs(urlsplit(self.path).query)
                 self._send_revalidated(
@@ -342,7 +360,7 @@ def make_handler(
             elif path.startswith("/page/"):
                 self._send_page_asset(path.removeprefix("/page/"))
             else:
-                self._send("not found", status=404, content_type="text/plain")
+                self._send_app_file(path.removeprefix("/") or "index.html")
 
         def do_DELETE(self):
             if not self._from_this_page():
@@ -1321,12 +1339,40 @@ def make_handler(
                 return
             self._send_revalidated(asset.read_text(encoding="utf-8"), PAGE_ASSETS[asset.suffix])
 
+        def _send_app_file(self, name: str) -> None:
+            """One file of the page. The rules of `_send_page_asset` hold here too: the path
+            stays inside web/app/, and only a type the page uses goes out. A clip goes out in
+            parts, or Safari refuses it."""
+            root = WEB / "app"
+            asset = (root / unquote(name)).resolve()
+            if not asset.is_relative_to(root) or asset.suffix not in APP_ASSETS or not asset.is_file():
+                self._send("not found", status=404, content_type="text/plain")
+                return
+            content_type = APP_ASSETS[asset.suffix]
+            if content_type.startswith(("video/", "audio/")):
+                self._send_media_part(asset.read_bytes(), content_type)
+                return
+            self._send_file_revalidated(asset.read_bytes(), content_type)
+
+        def _send_media_part(self, payload: bytes, content_type: str) -> None:
+            """The bytes a player asked for, or the whole file when it named no usable range."""
+            headers = {"Accept-Ranges": "bytes"}
+            asked = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            if asked is None or int(asked[1]) >= len(payload):
+                self._send_bytes(payload, 200, content_type, headers, cache="no-cache")
+                return
+            first, last = int(asked[1]), min(int(asked[2] or len(payload)), len(payload) - 1)
+            headers["Content-Range"] = f"bytes {first}-{last}/{len(payload)}"
+            self._send_bytes(payload[first : last + 1], 206, content_type, headers, cache="no-cache")
+
         def _send_revalidated(self, body: str, content_type: str = "text/html; charset=utf-8") -> None:
             """The page and its modules, which a phone fetches over a slow pipe on every open.
             The browser keeps a copy and asks before each use whether it still holds. An
             unchanged file answers `304` with no body, and a changed one goes out whole, so a
             restart that changed a file is never served from the old copy."""
-            payload = body.encode("utf-8")
+            self._send_file_revalidated(body.encode("utf-8"), content_type)
+
+        def _send_file_revalidated(self, payload: bytes, content_type: str) -> None:
             tag = '"' + hashlib.sha256(payload).hexdigest()[:32] + '"'
             headers = {"ETag": tag}
             if tag in (one.strip() for one in self.headers.get("If-None-Match", "").split(",")):

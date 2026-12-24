@@ -94,7 +94,7 @@ def switch(page, backend):
         raise
     served = api(f"/api/v1/videos/backends/{backend}")
     mode = next(one for one in served.get("capabilities", served)["modes"] if one["id"] == "generate")
-    page.goto(BASE + "/?lang=en")
+    page.goto(BASE + "/old?lang=en")
     page.locator("#media-video-mode").click()
     page.wait_for_function(
         "([keyframes, pictures]) => document.getElementById('video-studio').maxReferences === keyframes"

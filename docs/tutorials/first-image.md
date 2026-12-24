@@ -1,5 +1,7 @@
 # Generate and edit your first image
 
+> The steps below name the controls of the old page, at **http://127.0.0.1:8765/old**.
+
 In this tutorial you will create an elevator opening onto a beach, then change the view to snow.
 You need an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/), and space for the default image model (about 32.5 GB).
 Development and model checks use a Mac with 64 GB of unified memory.

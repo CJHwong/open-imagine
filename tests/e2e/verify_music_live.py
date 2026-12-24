@@ -24,7 +24,7 @@ def main():
         page = browser.new_page(viewport={"width": 1440, "height": 1000})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(base + "/?workspace=music")
+        page.goto(base + "/old?workspace=music")
         page.locator("#music-style").fill("English, warm piano pop, clear vocals, piano, bass, 100 BPM")
         page.locator("#music-lyrics").fill("[Verse]\nMorning settles on the street\nEvery window keeps a beat")
         page.locator(".music-advanced-fields summary").click()

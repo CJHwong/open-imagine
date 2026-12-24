@@ -35,7 +35,7 @@ def main() -> int:
         page.route("**/backend", hold_switch)
         page.route("**/workspace", count_workspace)
         try:
-            page.goto(URL + "/")
+            page.goto(URL + "/old")
             page.wait_for_selector("#backend-toggle:not([disabled])", timeout=20000)
             page.click("#backend-toggle")
             page.wait_for_selector('#backend-menu [role="menuitemradio"][aria-checked="false"]', timeout=10000)

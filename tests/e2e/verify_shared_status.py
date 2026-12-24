@@ -15,7 +15,7 @@ URL = f"http://127.0.0.1:{sys.argv[1]}"
 with sync_playwright() as p:
     browser = p.chromium.launch()
     page = browser.new_page(viewport={"width": 1280, "height": 850})
-    page.goto(URL)
+    page.goto(URL + "/old")
     page.wait_for_function("typeof formApi !== 'undefined' && Boolean(formApi)")
     assert page.locator(".topbar .status, #status, #status-text").count() == 0
     assert page.locator("#shared-operation").is_hidden()
@@ -26,7 +26,7 @@ with sync_playwright() as p:
             page.close()
             page = browser.new_page(viewport={"width": 1280, "height": 850})
             page.add_init_script(f"localStorage.setItem('studio-keep', '{keeping}')")
-            page.goto(URL)
+            page.goto(URL + "/old")
             page.wait_for_function("typeof formApi !== 'undefined' && Boolean(formApi)")
             page.locator(f"label[for=mode-{mode}]").click()
             if mode == "edit":
@@ -62,7 +62,7 @@ with sync_playwright() as p:
     )
     page.close()
     page = browser.new_page(viewport={"width": 1280, "height": 850})
-    page.goto(URL)
+    page.goto(URL + "/old")
     page.wait_for_function("typeof formApi !== 'undefined' && Boolean(formApi)")
     page.locator("label[for=mode-edit]").click()
     for index, color in enumerate(("red", "blue"), 1):

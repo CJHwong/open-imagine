@@ -299,7 +299,7 @@ def main():
         page = context.new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(URL)
+        page.goto(URL + "/old")
         page.wait_for_function("Boolean(document.querySelector('music-studio')?.capabilities)")
         seed(page, blobs)
         page.reload()
@@ -355,7 +355,7 @@ def main():
         fresh = browser.new_context(viewport={"width": 1440, "height": 1000})
         target = fresh.new_page()
         target.on("pageerror", lambda error: errors.append(str(error)))
-        target.goto(URL)
+        target.goto(URL + "/old")
         target.wait_for_function("Boolean(document.querySelector('music-studio')?.capabilities)")
         # An import usually starts with no images, so the settings menu carries it
         # as well as the gallery browser does.
@@ -470,7 +470,7 @@ def main():
         audit = browser.new_context(viewport={"width": 1440, "height": 1000})
         auditor = audit.new_page()
         auditor.on("pageerror", lambda error: errors.append(str(error)))
-        auditor.goto(URL)
+        auditor.goto(URL + "/old")
         auditor.wait_for_function("Boolean(document.querySelector('music-studio')?.capabilities)")
         missing = Path(tempfile.mkdtemp()) / "missing-media.zip"
         with zipfile.ZipFile(missing, "w") as archive:
@@ -728,7 +728,7 @@ def main():
         older = browser.new_context(viewport={"width": 1440, "height": 1000})
         reader = older.new_page()
         reader.on("pageerror", lambda error: errors.append(str(error)))
-        reader.goto(URL)
+        reader.goto(URL + "/old")
         reader.wait_for_function("Boolean(document.querySelector('music-studio')?.capabilities)")
         open_menu(reader)
         with reader.expect_file_chooser() as chooser:
@@ -859,7 +859,7 @@ def main():
         mobile = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         phone = mobile.new_page()
         phone.on("pageerror", lambda error: errors.append(str(error)))
-        phone.goto(URL)
+        phone.goto(URL + "/old")
         phone.wait_for_function("Boolean(document.querySelector('music-studio')?.capabilities)")
         open_menu(phone)
         with phone.expect_file_chooser() as chooser:

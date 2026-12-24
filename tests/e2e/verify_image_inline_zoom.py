@@ -540,7 +540,7 @@ def check_case(browser, base, locale, width, height, failures, native_touch, whe
     )
     context.add_init_script("localStorage.setItem('studio-keep','off');localStorage.setItem('studio-compare','on')")
     page = context.new_page()
-    page.goto(base + "/?lang=" + locale)
+    page.goto(base + "/old?lang=" + locale)
     seed_edit(page, (1248, 832))
     page.locator("#image-stage .compare").click()
     case = f"{locale}/{width}x{height}"

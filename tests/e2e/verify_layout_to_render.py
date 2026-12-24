@@ -10,7 +10,7 @@ with sync_playwright() as playwright:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     base = f"http://127.0.0.1:{sys.argv[1]}"
-    page.goto(base + "/?workspace=video")
+    page.goto(base + "/old?workspace=video")
     page.locator("label[for=video-mode-edit]").click()
     page.locator("#video-adapters-toggle").click()
     page.locator("#video-adapters").get_by_role("menuitem", name="Layout to Render").click()
