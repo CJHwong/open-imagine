@@ -1,5 +1,5 @@
 // The one library: justified rows of everything made, with filters and nothing else.
-import {fetching, lineWords, waitingWords} from './status.js';
+import {fetching, lineWords, stopButton, waitingWords} from './status.js';
 import {tagged} from './typed.js';
 import {artOf, liveButton, handOver} from './song.js';
 import {$, KINDS, KIND_ICON, attempt, clock, describe, el, icon, isSound, local, peaks as peaksOf, src, state, toast} from './base.js';
@@ -230,7 +230,7 @@ function drawTheirs() {
   theirs.dataset.kind = kind || 'other';
   theirs.style.setProperty('--done', `${share}%`);
   theirs.replaceChildren(el('b', {textContent: 'Another job is running'}), el('div', {className: 'what'}, icon(KIND_ICON[kind] || 'time'), el('span', {textContent: state.other.download ? 'Downloading a model' : OTHER[kind] || 'Its details are private'})),
-    el('div', {className: 'job'}, started ? el('span', {textContent: clock(Math.max(0, Date.now() / 1000 - started))}) : null, step && total > 1 ? el('span', {textContent: `Step ${step} of ${total}`}) : null, queued ? el('span', {textContent: `${queued} more behind it`}) : null));
+    el('div', {className: 'job'}, started ? el('span', {textContent: clock(Math.max(0, Date.now() / 1000 - started))}) : null, step && total > 1 ? el('span', {textContent: `Step ${step} of ${total}`}) : null, queued ? el('span', {textContent: `${queued} more behind it`}) : null, stopButton()));
 }
 let steady = false;
 document.addEventListener('other-work', () => {

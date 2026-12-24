@@ -349,3 +349,4 @@ body.other-shown:not(.staged) #studio-note[data-other] { display: none; } @media
 }
 @media (prefers-reduced-motion: reduce) { #setup, #setup *, #setup-strip, #setup-strip * { transition-duration: 1ms !important; } }
 #setup label:has(:disabled:not(:checked)) .pickmark { visibility: hidden; }
+#studio-note .stop-other { margin-left: 8px; }

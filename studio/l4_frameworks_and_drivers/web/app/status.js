@@ -1,11 +1,11 @@
 // What the server is doing, told outside the wall: the tab's title, the screen lock, spoken progress, other people's work,
 // a model's first download, and saving inside the phone app.
-import {byHand, state} from './base.js';
+import {byHand, state, toast} from './base.js';
 import {tr} from './i18n.js';
 
 const wait = time => new Promise(resolve => setTimeout(resolve, time));
 async function json(path, body) {
-  const reply = await fetch(`/api/v1/${path}`, body === undefined ? {cache: 'no-store'} : {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+  const reply = await fetch(`/api/v1/${path}`, body === undefined ? {cache: 'no-store'} : {method: 'POST', ...body && {headers: {'content-type': 'application/json'}, body: JSON.stringify(body)}});   // null posts nothing: an unread body spoils the next request on the line
   const said = reply.status === 204 ? {} : await reply.json().catch(() => ({}));
   if (reply.ok) return said;
   throw Object.assign(new Error(said.error || `The server answered ${reply.status}.`), {status: reply.status});
@@ -54,7 +54,31 @@ export function lineWords(jobs) {
 }
 const MADE = {image: 'picture', video: 'clip', voice: 'voice', music: 'song'};
 /** Work that did not come from here. Only its kind and how far it is are kept: what it says is not this person's to read. */
-function seeOther(work) { state.other = work || null; document.dispatchEvent(new Event('other-work')); }
+function seeOther(work) { const was = state.other; state.other = work ? {...work, ...was?.id === work.id && {asked: was.asked, stopping: was.stopping}} : null; document.dispatchEvent(new Event('other-work')); }
+/** One GPU serves everybody, so anyone at a page may stop what holds it. A private run has no name here, and the server stops it without one. */
+async function stopOther(id) {
+  if (state.other?.id !== id || mineRunning) return;   // it ended, and what runs now may be yours
+  if (id) await json(`operations/${encodeURIComponent(id)}/cancel`, null);
+  else {
+    const reply = await fetch('/hidden/cancel', {method: 'POST'});
+    if (!reply.ok && reply.status !== 409) throw new Error(`The server answered ${reply.status}.`);   // 409: it ended just before
+  }
+  clearTimeout(nextLook);
+  await look();
+}
+/** The first press asks, because the work may be another person's. Both answers fade: private runs look alike, and the next one was not asked about. */
+export function stopButton() {
+  const id = state.other.id, asked = () => state.other?.asked > Date.now(), words = () => state.other?.stopping > Date.now() ? 'Stopping' : asked() ? 'Stop it for everyone?' : 'Stop';
+  const button = Object.assign(document.createElement('button'), {type: 'button', className: 'ghost stop-other', textContent: words(), async onclick() {
+    if (!asked()) { if (state.other) state.other.asked = Date.now() + 6000; button.textContent = words(); setTimeout(() => { button.textContent = words(); }, 6100); return; }
+    button.disabled = true;
+    state.other.stopping = Date.now() + 20000;
+    button.textContent = words();
+    try { await stopOther(id); } catch (error) { if (state.other) state.other.stopping = 0; button.disabled = false; toast(error.message); }
+  }});
+  button.disabled = state.other.stopping > Date.now();
+  return button;
+}
 let nextLook = 0, started = false, mineRunning = false, busyElsewhere = '';
 async function look() {
   if (document.visibilityState === 'visible') try {
@@ -69,7 +93,7 @@ async function look() {
   clearTimeout(nextLook);
   nextLook = setTimeout(look, busyElsewhere || mineRunning ? 3000 : matchMedia('(pointer: coarse)').matches ? 15000 : 5000);   // the answer is large, so an idle phone asks seldom
 }
-function note() { const box = document.getElementById('studio-note'); if (box && box.dataset.said !== busyElsewhere) { box.dataset.said = busyElsewhere; box.textContent = box.title = busyElsewhere; } if (box) box.toggleAttribute('data-other', !!state.other); }
+function note() { const box = document.getElementById('studio-note'); if (box && box.dataset.said !== busyElsewhere) { box.dataset.said = busyElsewhere; box.replaceChildren(busyElsewhere, ...state.other ? [stopButton()] : []); box.title = busyElsewhere; } if (box) box.toggleAttribute('data-other', !!state.other); }
 
 // ---- The screen stays on while something is being made ----------------------------------------------------------
 let wanted = false, lock = null, asking = false;

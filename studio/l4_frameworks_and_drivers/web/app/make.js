@@ -20,12 +20,13 @@ class Refused extends Error {}
 class Lost extends TypeError {}   // no answer: the line dropped, or the page is closing. A caller can wait on a TypeError
 const lost = error => error instanceof Lost;
 async function studio(path, {body, method, open, signal} = {}) {
-  const headers = {...open ? {} : {'X-Studio-Private-Key': localStorage.studioKey}, ...body ? {'content-type': 'application/json'} : {}};
-  const reply = await fetch(`/api/v1/${path}`, {method: method || (body ? 'POST' : 'GET'), headers, signal, body: body && JSON.stringify(body)}).catch(error => { throw error.name === 'AbortError' && signal?.aborted ? error : new Lost('The server does not answer. Try again in a moment.'); });
+  const said = body && Object.keys(body).length ? JSON.stringify(body) : undefined;   // a stop reads no body, and an unread one spoils the next request on the line
+  const headers = {...open ? {} : {'X-Studio-Private-Key': localStorage.studioKey}, ...said ? {'content-type': 'application/json'} : {}};
+  const reply = await fetch(`/api/v1/${path}`, {method: method || (body ? 'POST' : 'GET'), headers, signal, body: said}).catch(error => { throw error.name === 'AbortError' && signal?.aborted ? error : new Lost('The server does not answer. Try again in a moment.'); });
   if (reply.ok) return reply;
-  const said = await reply.json().catch(() => ({}));
-  if (reply.status >= 502) throw new Lost(said.error || 'No answer from the server.');
-  throw Object.assign(new Refused(reply.status === 404 ? 'The server no longer has this job. Make it again.' : said.error || `The server answered ${reply.status}.`), {code: said.code, backend: said.backend, status: reply.status});
+  const answer = await reply.json().catch(() => ({}));
+  if (reply.status >= 502) throw new Lost(answer.error || 'No answer from the server.');
+  throw Object.assign(new Refused(reply.status === 404 ? 'The server no longer has this job. Make it again.' : answer.error || `The server answered ${reply.status}.`), {code: answer.code, backend: answer.backend, status: reply.status});
 }
 export async function models() {
   const kinds = Object.fromEntries(Object.entries(ROUTE).map(([kind, [workspace, path]]) => [workspace, [kind, path]]));

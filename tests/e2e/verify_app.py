@@ -93,7 +93,7 @@ def check_private_window(browser, problems):
 
 
 def check_make(page):
-    expect(page.locator("#model")).to_contain_text("Qwen")
+    expect(page.locator("#model")).to_contain_text("Qwen", timeout=15000)
     page.fill("#text", PROMPT)
     page.click("#make")
     expect(page.locator(FINISHED)).to_have_count(1, timeout=30000)
@@ -152,6 +152,28 @@ def check_libraries(page):
     for file, name in (("mediabunny.js", "Conversion"), ("abcjs.js", "default")):
         assert page.evaluate("async ([file, name]) => name in await import(`/page/vendor/${file}`)", [file, name]), file
     print("PASS the media and score libraries load")
+
+
+def check_stop_other(page):
+    """One GPU serves every caller, so a person at the page can stop a run that is not theirs."""
+    for headers in ({}, {"X-Studio-Private-Key": "somebody-else-0123456789abcdef-0123456789"}):
+        body = {"kind": "image", "backend": "qwen_image_2_1", "mode": "generate", "prompt": "Not yours to read"}
+        body |= {"size": "1024x1024", "steps": 40}
+        sent = page.request.post(URL + "/api/v1/operations", data=body, headers=headers)
+        assert sent.ok, sent.text()
+        card = page.locator(".theirs")
+        expect(card).to_contain_text("Another job is running", timeout=15000)  # an idle page looks every 5 seconds
+        assert "Not yours" not in page.content()
+        card.get_by_role("button", name="Stop", exact=True).click()
+        card.get_by_role("button", name="Stop it for everyone?").click()
+        expect(card).to_have_count(0)
+        for _ in range(20):
+            record = page.request.get(f"{URL}/api/v1/operations/{sent.json()['id']}", headers=headers).json()
+            if record["status"] != "stopping":
+                break
+            page.wait_for_timeout(500)
+        assert record["status"] == "cancelled", record["status"]
+    print("PASS a run from elsewhere can be stopped, private or not, and its words never show")
 
 
 def check_kinds(page):
@@ -219,6 +241,7 @@ def main():
         check_private_window(browser, problems)
         check_private()
         check_earlier_works(context, problems)
+        check_stop_other(page)
         check_kinds(page)
         check_libraries(page)
         check_way_back(page)
