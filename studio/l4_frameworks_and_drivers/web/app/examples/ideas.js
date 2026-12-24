@@ -5,8 +5,8 @@ import * as chinese from './luck-zh.js';
 
 const spoken = {...luck, ...language === 'zh-TW' && chinese};   // what is said and sung follows the page; what is drawn stays in English
 // Each list is dealt like a deck: no part comes back before the whole list was used, also after a reload.
-const KEPT = 'luck2', decks = (() => { try { return JSON.parse(localStorage[KEPT] || '{}'); } catch { return {}; } })();   // a damaged deck is only shuffled again
-delete localStorage.luck;   // the decks of the shorter lists
+const KEPT = 'luck3', decks = (() => { try { return JSON.parse(localStorage[KEPT] || '{}'); } catch { return {}; } })();   // a damaged deck is only shuffled again
+delete localStorage.luck; delete localStorage.luck2;   // the decks of the shorter lists
 function shuffled(size) {
   const order = [...Array(size).keys()];
   for (let at = size - 1; at > 0; at--) { const other = Math.floor(Math.random() * (at + 1)); [order[at], order[other]] = [order[other], order[at]]; }
