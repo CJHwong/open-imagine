@@ -61,6 +61,15 @@ def test_a_missing_file_makes_the_model_missing_and_names_it(tmp_path):
     assert gateway(tmp_path, bundles).readiness("mlx") == ModelReadiness("mlx", MISSING, 3, ("Encoder",))
 
 
+def test_a_folder_that_lacks_a_file_counts_what_a_download_wrote_so_far(tmp_path):
+    folder = tmp_path / "weights"
+    folder.mkdir()
+    (folder / "part-1").write_bytes(b"xyz")
+    bundles = {"h3": (ModelAsset("Weights", str(folder), required=("part-1", "part-2")),)}
+
+    assert gateway(tmp_path, bundles).readiness("h3") == ModelReadiness("h3", MISSING, 3, ("Weights",))
+
+
 def test_a_single_file_counts_its_own_size(tmp_path):
     (tmp_path / "lora.safetensors").write_bytes(b"12345")
     bundles = {"a": (ModelAsset("Adapter", str(tmp_path / "lora.safetensors")),)}

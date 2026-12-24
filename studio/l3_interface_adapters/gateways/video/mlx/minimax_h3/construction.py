@@ -39,6 +39,8 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.runtime import (
     weights_ready,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.storage_assets import (
+    engine_assets,
+    flash_ready_assets,
     flash_storage_assets,
     storage_assets,
 )
@@ -158,7 +160,7 @@ PROVIDER = ModelProvider(
     storage_assets=storage_assets,
     storage_name="MiniMax H3",
     environments=environments,
-    setup='Install them as "Install the engine" in the H3 setup guide says, or pick another Video model.',
+    ready_assets=engine_assets,
 )
 
 # Flash peaks lower than base H3, and no run sampled a large Flash clip, so the gate charges the
@@ -172,5 +174,5 @@ FLASH_PROVIDER = ModelProvider(
     storage_assets=flash_storage_assets,
     storage_name="HyperFlow H3 Flash",
     environments=environments,
-    setup='Install them as "Install the Flash pack" in the H3 setup guide says, or pick another Video model.',
+    ready_assets=flash_ready_assets,
 )

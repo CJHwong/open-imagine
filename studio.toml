@@ -103,10 +103,9 @@ fetch_loras = false
 
 [minimax_h3]
 # Optional built-in Video model. See studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md.
-# Base H3 is offered beside Flash. Until its engine and weights are installed, a run
-# answers with the setup gap and downloads nothing.
-# H3 Flash, minimax_h3_flash, reads this section too, and Video opens on it. It needs the
-# h3-flash-dit-q8 pack in model_dir before its first run.
+# Base H3 is offered beside Flash. A prepare installs the engine and the weights of either one.
+# H3 Flash, minimax_h3_flash, reads this section too, and Video opens on it. Its
+# prepare builds the h3-flash-dit-q8 pack in model_dir.
 # An edit, reference clips and sounds, and pictures on Flash run on a second pack in model_dir:
 # h3-ref-dit-q8 for Base, h3-flash-ref-dit-q8 for Flash. Without it the studio refuses those
 # runs and names the pack. Remake runs on h3-dit-q8.

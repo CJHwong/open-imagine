@@ -398,17 +398,6 @@ def test_gateway_names_missing_engine_and_missing_weights(ready):
     )
 
 
-def test_a_prepare_fetches_no_h3_weights_so_each_model_names_the_step_that_installs_them():
-    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction import FLASH_PROVIDER, PROVIDER
-
-    assert PROVIDER.setup == (
-        'Install them as "Install the engine" in the H3 setup guide says, or pick another Video model.'
-    )
-    assert FLASH_PROVIDER.setup == (
-        'Install them as "Install the Flash pack" in the H3 setup guide says, or pick another Video model.'
-    )
-
-
 def test_flash_names_its_own_setup_step_when_its_weights_are_incomplete(flash_ready):
     (Path(flash_ready.settings["model_dir"]) / FLASH_PACK / "flash.json").unlink()
 
@@ -1034,12 +1023,17 @@ def test_flash_keeps_the_limit_of_nine_pictures(flash_pictures_ready):
 
 
 def test_a_prepare_builds_the_worker_environment_a_run_reads_offline(ready, monkeypatch):
-    built = []
+    built, installed = [], []
     monkeypatch.setattr(h3_gateway, "build_script_environment", built.append)
+    monkeypatch.setattr(h3_gateway, "install", lambda *places: installed.append(places))
 
     MinimaxH3BackendGateway(ready).prepare()
+    MinimaxH3FlashBackendGateway(ready).prepare()
 
-    assert built == [Path(h3_gateway.__file__).with_name("worker.py")]
+    folders = tuple(Path(ready.settings[name]) for name in ("engine_dir", "model_dir"))
+    assert installed == [(*folders, "h3-dit-q8"), (*folders, "h3-flash-dit-q8")]
+
+    assert built == [Path(h3_gateway.__file__).with_name("worker.py")] * 2
     assert built[0].is_file()
     ready.run_process.assert_not_called()
 

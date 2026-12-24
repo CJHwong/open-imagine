@@ -19,8 +19,8 @@ FLASH_PACKS = (FLASH_PACK, FLASH_PICTURE_PACK)
 # download, so a folder without it keeps every other kind of clip.
 REFERENCE_PACK = "h3-ref-dit-q8"
 # The pinned release that FLASH_PICTURE_PACK converts from: its `ref2va_int8_convrot` folder,
-# about 16 GB, under the MiniMax H3 Community License. Studio fetches no weights of its own, so a
-# refusal tells the user which recipe makes the pack.
+# about 16 GB, under the MiniMax H3 Community License. A prepare converts FLASH_PACK from the
+# `fl2va_int8_convrot` folder. It leaves the picture pack out, so a refusal names its recipe.
 FLASH_SOURCE = ("VideoRebirthAI/hyperflow-h3-flash", "61f1311bb1c8fac290d1c5121f4ebbb44525f446")
 PACK_SETUP = {
     REFERENCE_PACK: (
@@ -34,12 +34,9 @@ PACK_SETUP = {
 }
 
 
-def model_files(root: Path, pack: str = BASE_PACK) -> tuple[Path, ...]:
+def shared_files(root: Path) -> tuple[Path, ...]:
+    """What every transformer reads beside itself."""
     return (
-        root / pack / "model.safetensors.index.json",
-        root / pack / "config.json",
-        root / pack / "quant_config.json",
-        *((root / pack / "flash.json",) if pack in FLASH_PACKS else ()),
         root / "ddalcu-q8" / "text_encoder.safetensors",
         root / "ddalcu-q8" / "video_vae.safetensors",
         root / "ddalcu-q8" / "audio_vae.safetensors",
@@ -50,9 +47,29 @@ def model_files(root: Path, pack: str = BASE_PACK) -> tuple[Path, ...]:
     )
 
 
+def pack_files(root: Path, pack: str) -> tuple[Path, ...]:
+    names = ("model.safetensors.index.json", "config.json", "quant_config.json")
+    return tuple(root / pack / name for name in (*names, *(("flash.json",) if pack in FLASH_PACKS else ())))
+
+
+def model_files(root: Path, pack: str = BASE_PACK) -> tuple[Path, ...]:
+    return (*pack_files(root, pack), *shared_files(root))
+
+
+def _all_there(files: tuple[Path, ...]) -> bool:
+    return all(path.is_file() and path.stat().st_size for path in files)
+
+
+def shared_ready(root: Path) -> bool:
+    try:
+        return _all_there(shared_files(root))
+    except OSError:
+        return False
+
+
 def weights_ready(root: Path, pack: str = BASE_PACK) -> bool:
     try:
-        if any(not path.is_file() or not path.stat().st_size for path in model_files(root, pack)):
+        if not _all_there(model_files(root, pack)):
             return False
         folder = root / pack
         quant = json.loads((folder / "quant_config.json").read_text())

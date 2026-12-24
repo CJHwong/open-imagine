@@ -35,6 +35,7 @@ from .capabilities import (
     REMAKE_FORWARDS,
     VIDEO_TO_AUDIO,
 )
+from .install import install
 from .launcher import uv_launcher
 from .media import probe_media, probe_sound
 from .references import REFERENCE_EDGE
@@ -549,7 +550,13 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         return loras
 
     def prepare(self) -> None:
-        """Build the worker's environment, which a run reads offline and must not build."""
+        """Install what a run reads and must not fetch: the engine, the weights, the environment."""
+        settings = self._context.settings
+        install(
+            Path(settings.get("engine_dir", DEFAULT_ENGINE)).expanduser(),
+            Path(settings.get("model_dir", DEFAULT_MODELS)).expanduser(),
+            self._variant.pack,
+        )
         build_script_environment(Path(__file__).with_name("worker.py"))
 
     def load(self) -> None:

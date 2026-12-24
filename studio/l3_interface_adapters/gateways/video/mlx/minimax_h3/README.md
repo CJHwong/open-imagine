@@ -93,10 +93,23 @@ See "H3 Flash" below.
 
 ## Install the engine
 
-Use an Apple Silicon Mac with 64 GiB of unified memory, `uv` and ffmpeg/ffprobe on PATH.
-The DiT pack is 35.3 GB. The text encoder, VAEs and tokenizer add less.
+Use an Apple Silicon Mac with 64 GiB of unified memory, `uv`, git and ffmpeg/ffprobe on PATH.
 
-From the Open Imagine repository:
+The first clip on the page installs everything, and so does `uv run studio --prepare`. The prepare
+clones the engine at its pinned commit, downloads the weights and builds the worker's environment.
+It refuses at the start when the disk has no room. It skips each part that is complete, so a stopped
+prepare goes on where it was, and an install by hand stays as it is.
+
+| Model | Download | On disk |
+|---|---|---|
+| Text encoder and VAEs, which both models read | 34.1 GB | 34.1 GB |
+| Base H3 | 35.3 GB | 35.3 GB |
+| H3 Flash | 15.9 GB | about 20 GB, and 16 GB more until the conversion ends |
+
+Read the [model terms](#license) first: their territory excludes the EU, the UK, the Republic of
+Korea and the USA.
+
+To install base H3 by hand instead, run this from the Open Imagine repository:
 
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/mrbizarro/minimax-h3-mlx.git \
@@ -173,7 +186,8 @@ H3 trained to finish in six steps, where base H3 takes eight. Each step tells th
 it is at and the time that it steps to, and the model has three blocks fewer. Studio changes two
 functions of the loaded engine in memory for it, so the engine tree stays at its pinned commit.
 
-Flash uses the engine, the text encoder and the VAEs of base H3, so install base H3 first. Flash
+Flash uses the engine, the text encoder and the VAEs of base H3, and not its transformer. A prepare
+of Flash installs those parts, so base H3 is not needed first. Flash
 adds one transformer pack, `h3-flash-dit-q8`, in the same model folder. It reads the
 `[minimax_h3]` settings and has no section of its own.
 
@@ -185,6 +199,11 @@ No run tried a LoRA on the Flash weights, so one can fail or make a poor clip. A
 LoRA trained on base H3 can fit the distilled weights badly. Flash refuses Fast mode.
 
 ### Install the Flash pack
+
+A prepare does this. No pack in the engine's layout is published, so it downloads the INT8 release,
+converts it on the CPU, and deletes the download. On an M1 Pro with 32 GB, beside other work, the
+conversion took 12 minutes, and its files matched the pack on the M5 Pro byte for byte. These are
+the same steps by hand.
 
 Download the INT8 transformer and the model terms at the pinned revision. It is about 16 GB.
 
