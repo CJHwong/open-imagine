@@ -63,7 +63,13 @@ export const local = {
     }
     return rows.size;
   },
-  async clear() { await store.clear('items'); for (const url of links.values()) URL.revokeObjectURL(url); links.clear(); },
+  /** Work that is under way goes on. A failed job goes, since it holds the words it was asked with. */
+  async clear() {
+    await store.clear('items');
+    for (const job of await store.all('jobs')) if (job.state !== 'working') await store.drop('jobs', job.id);
+    for (const url of links.values()) URL.revokeObjectURL(url);
+    links.clear();
+  },
 };
 for (const row of await store.all('items')) if (isMusic(row)) await store.put('items', {...row, kind: 'song'});
 // What was removed last time is erased now, once its Undo is long gone.

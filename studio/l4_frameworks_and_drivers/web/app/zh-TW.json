@@ -22,7 +22,7 @@
     "Save all to a folder": "全部存到資料夾",
     "Bring back a backup": "還原備份",
     "Erase all": "全部清除",
-    "Erase everything here? This cannot be undone.": "要清除這裡的所有內容嗎？清除後無法復原。",
+    "Erase everything, also what the old page keeps in this browser? This cannot be undone.": "要清除所有內容嗎？舊版頁面存在這個瀏覽器裡的作品和草稿也會一併清除，清除後無法復原。",
     "Keep it": "保留",
     "Show": "顯示",
     "Project": "專案",

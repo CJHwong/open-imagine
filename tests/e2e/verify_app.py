@@ -132,6 +132,69 @@ def check_earlier_works(context, problems):
     print("PASS a work of the old page comes over, once")
 
 
+# Every record in the databases of the old page, and in the new page's own.
+KEPT_ROWS = """async () => {
+  const rows = {};
+  for (const {name} of await indexedDB.databases()) {
+    const db = await new Promise(done => { const request = indexedDB.open(name); request.onsuccess = () => done(request.result); });
+    for (const part of db.objectStoreNames) {
+      const count = db.transaction(part).objectStore(part).count();
+      rows[`${name}/${part}`] = await new Promise(done => { count.onsuccess = () => done(count.result); });
+    }
+    db.close();
+  }
+  return rows;
+}"""
+KEEP_DRAFT = """async () => {
+  const db = await new Promise(done => {
+    const request = indexedDB.open('studio-drafts', 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains('inputs')) request.result.createObjectStore('inputs');
+    };
+    request.onsuccess = () => done(request.result);
+  });
+  const write = db.transaction('inputs', 'readwrite');
+  write.objectStore('inputs').put({prompt: 'a secret'}, 'verify');
+  await new Promise(done => { write.oncomplete = done; });
+  db.close();
+}"""
+
+
+def erase_all(page):
+    page.click("#prefs-open")
+    page.locator("#prefs [role=tab]", has_text="This browser").click()
+    page.click("#kept-clear")
+    page.click("#kept-yes")
+    expect(page.locator("#toast")).to_contain_text("Everything is erased")
+
+
+def check_erase(context, problems):
+    """Erasing takes the old page's works and drafts too, but never from a sample gallery."""
+    old = opened(context, "/old", problems)
+    old.evaluate(KEEP_EARLIER, EARLIER)
+    old.evaluate(KEEP_DRAFT)
+    page = opened(context, "/?full=12", problems)
+    erase_all(page)
+    rows = page.evaluate(KEPT_ROWS)
+    assert rows["studio/images"] == 1 and rows["studio-drafts/inputs"] >= 1, rows
+    page.close()
+    page = opened(context, "/", problems)
+    expect(page.locator(FINISHED).first).to_be_visible()
+    page.fill("#text", "Zanzibar umbrella 4471")
+    erase_all(page)
+    rows = page.evaluate(KEPT_ROWS)
+    assert set(rows.values()) == {0}, rows
+    assert "umbrella 4471" not in page.evaluate("JSON.stringify(localStorage)")
+    page.reload()
+    page.wait_for_timeout(800)
+    expect(page.locator(FINISHED)).to_have_count(0)
+    expect(page.locator("#text")).to_have_value("")
+    old.reload()
+    old.close()
+    page.close()
+    print("PASS erasing everything takes what the old page keeps too")
+
+
 def check_private():
     with urllib.request.urlopen(URL + "/api/v1/state") as answer:
         assert PROMPT not in json.dumps(json.load(answer))
@@ -415,6 +478,7 @@ def main():
         check_sounds(context, problems)
         check_phone_app(browser, problems)
         check_open_song(browser, problems)
+        check_erase(context, problems)
         check_message(browser, problems)
         check_moving_examples(browser, problems)
         check_first_run(browser, problems)

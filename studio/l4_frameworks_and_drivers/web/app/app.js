@@ -24,10 +24,10 @@ import {exampleActs} from './examples/examples.js';
 import {calm, gliding, move} from './motion.js';
 import {modelSight} from './sights.js';
 import {hasIdea, idea} from './examples/ideas.js';
-import {fromBrowser} from './earlier.js';
+import {eraseEarlier, fromBrowser, hasEarlier} from './earlier.js';
 import {bringBack, drawFilter, drawPicked, libraryActs, save, select, star} from './library.js';
 import {canHelp, openWords} from './words.js';
-import {cannotKeep} from './store.js';
+import {cannotKeep, isSample} from './store.js';
 
 const current = () => { const action = actionNow($('text').value), model = action && modelNow(action), controls = action && action.modes ? controlsFor(action, model) : [], values = action ? valuesOf(action, model) : {}; return {action, model, controls, values}; };
 
@@ -462,13 +462,22 @@ async function follow() {
   if (!state.models.length) try { await readModels(); } catch (error) { console.warn('Still no model list:', error.message); }   // the server was away when the page opened
   await attempt(refresh); setTimeout(follow, 1500); }
 const megabytes = size => size < 1e6 ? 'under 1 MB' : size < 1e9 ? `${Math.round(size / 1e6)} MB` : `${(size / 1e9).toFixed(1)} GB`;
-async function drawKept() { $('kept-facts').textContent = `${state.items.length} item${state.items.length === 1 ? '' : 's'}, ${megabytes(await local.size())}. Clearing this browser's data erases them.`; $('kept-save').disabled = $('kept-zip').disabled = $('kept-clear').disabled = !state.items.length; $('kept-save').hidden = !window.showDirectoryPicker; }
+async function drawKept() { $('kept-facts').textContent = `${state.items.length} item${state.items.length === 1 ? '' : 's'}, ${megabytes(await local.size())}. Clearing this browser's data erases them.`; $('kept-save').disabled = $('kept-zip').disabled = !state.items.length; $('kept-clear').disabled = !state.items.length && !await hasEarlier(); $('kept-save').hidden = !window.showDirectoryPicker; }
 $('kept-save').onclick = () => attempt(async () => { try { toast(`Saved ${await local.saveAll()} items with their settings.`); } catch (error) { if (error.name !== 'AbortError') throw error; } });
 $('kept-zip').onclick = () => attempt(() => save(state.items, true));
 $('kept-back').onchange = event => attempt(async () => { $('kept').hidePopover?.(); await bringBack([...event.target.files]); event.target.value = ''; });
 $('kept-clear').onclick = () => { $('kept-sure').hidden = false; $('kept-yes').focus(); };
 $('kept-no').onclick = () => { $('kept-sure').hidden = true; };
-$('kept-yes').onclick = () => attempt(async () => { $('kept').hidePopover(); $('kept-sure').hidden = true; close(); state.used = []; await local.clear(); await load(); redraw(); toast('Everything is erased from this browser.'); });
+async function eraseAll() {
+  if (!isSample()) await eraseEarlier();   // a sample gallery never touches what is really kept
+  await local.clear();
+  state.used = []; state.template = null;
+  $('text').value = $('lyrics').value = '';
+  await load();
+  await refresh();
+  redraw();   // the draft is written again, now without words
+}
+$('kept-yes').onclick = () => attempt(async () => { $('kept').hidePopover(); $('kept-sure').hidden = true; close(); await eraseAll(); toast('Everything is erased from this browser.'); });
 function tab(name) { gliding(() => turn(name)); }
 function turn(name) {
   for (const one of ['settings', 'details']) { $(`tab-${one}`).setAttribute('aria-selected', String(one === name)); const pane = $(`pane-${one}`), was = pane.hidden; pane.hidden = one !== name; if (was && one === name) move(pane, [{opacity: 0, transform: `translateX(${name === 'details' ? 14 : -14}px)`}, {opacity: 1, transform: 'none'}], 220); }
