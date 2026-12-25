@@ -513,11 +513,11 @@ function panel(open = !document.body.classList.contains('paneled'), keep = true)
 }
 /** A phone shows the gallery or the box, one at a time. Wider windows show both, so there this changes nothing you see. */
 const PHONE = matchMedia('(max-width: 599px)');
-/** On a phone the gallery's own header scrolls away with it, and what acts on the works stands in the row that stays. */
+/** On a phone what acts on the works stands in the gallery's own row, below the bar. Both stay while the gallery scrolls. */
 function header() {
   const inside = PHONE.matches && document.body.dataset.place === 'wall' && !document.body.classList.contains('fresh');
-  if (inside === $('scroll').contains($('bar'))) return;
-  if (inside) { $('scroll').prepend($('bar')); $('bar').after($('setup-strip')); $('mine').append($('filter-open'), $('pick')); } else { $('main').prepend($('bar')); $('scroll').before($('setup-strip')); $('prefs-open').before($('filter-open'), $('pick')); }
+  if (inside === $('mine').contains($('pick'))) return;
+  if (inside) { $('scroll').prepend($('setup-strip')); $('mine').append($('filter-open'), $('pick')); } else { $('scroll').before($('setup-strip')); $('prefs-open').before($('filter-open'), $('pick')); }
 }
 PHONE.addEventListener('change', header);
 new MutationObserver(header).observe(document.body, {attributes: true, attributeFilter: ['class', 'data-place']});

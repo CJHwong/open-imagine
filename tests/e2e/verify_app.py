@@ -434,6 +434,28 @@ def check_moving_examples(browser, problems):
     print("PASS the clip examples move")
 
 
+def check_phone_bar_stays(browser, problems):
+    """The bar and the row of the works stay in place while a long gallery scrolls under them."""
+    context = browser.new_context(viewport={"width": 390, "height": 800}, locale="en-US")
+    page = opened(context, "/", problems)
+    page.locator("#text").fill(PROMPT)
+    page.locator("#make").click()
+    page.locator('#places [data-place="wall"]').click()
+    expect(page.locator(FINISHED).first).to_be_visible(timeout=30_000)
+    expect(page.locator("#mine #pick")).to_be_visible()
+    page.evaluate("document.getElementById('walls').style.minHeight = '3000px'")
+    page.evaluate("document.getElementById('scroll').scrollTop = 900")
+    page.wait_for_function("document.getElementById('scroll').scrollTop === 900")
+    bar, row = (page.locator(name).bounding_box() for name in ("#bar", "#mine"))
+    assert bar["y"] == 0, f"the bar left the top of the screen: {bar}"
+    assert abs(row["y"] - bar["height"]) <= 1, f"the row of the works is not below the bar: {row}, {bar}"
+    # The wall counts from the top of the scrolled area. Counted from the page, the month would change late.
+    wall = page.evaluate("document.getElementById('walls').offsetTop")
+    assert wall < bar["height"], f"the wall still counts the bar: {wall}"
+    context.close()
+    print("PASS the bar stays at the top of a phone while the gallery scrolls")
+
+
 def check_phone_app(browser, problems):
     """The phone app adds these three to the page. Its own listener refuses the pairing routes."""
     context = browser.new_context(viewport={"width": 390, "height": 800}, locale="en-US")
@@ -477,6 +499,7 @@ def main():
         check_way_back(page)
         check_sounds(context, problems)
         check_phone_app(browser, problems)
+        check_phone_bar_stays(browser, problems)
         check_open_song(browser, problems)
         check_erase(context, problems)
         check_message(browser, problems)
