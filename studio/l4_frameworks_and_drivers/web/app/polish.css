@@ -224,11 +224,10 @@ body:not([data-place=make]) #panel-top:has(#tab-details:not([hidden])) [role=tab
 #last > #studio-note { flex: 0 1 auto; min-width: 0; max-width: none; margin-left: auto; font-size: 13px; line-height: 18px; } #last > #studio-note:not(:empty) + #note { margin-left: 0; } #last > #studio-note:not(:empty) + #note:not(:empty)::before { content: ""; display: inline-block; width: 1px; height: 12px; margin: 0 10px 0 2px; background: var(--edge); vertical-align: -1px; }
 @container main (max-width: 640px) { #last:has(> #studio-note:not(:empty)) { flex-wrap: wrap; } #last > #studio-note:not(:empty) { order: 9; flex: 1 0 100%; margin: 0; padding: 2px 10px 2px; } #last > #studio-note:not(:empty) + #note { margin-left: auto; } #last > #studio-note:not(:empty) + #note:not(:empty)::before { display: none; } }
 @container main (min-width: 761px) { #search { flex: 0 1 200px; min-width: 116px; } }
-/* The gallery on a phone: its header goes away with it, one slim row stays */
+/* The gallery on a phone: the bar and one slim row stay above the works */
 @media (max-width: 599px) {
-  #main:not(:has(> #bar)) { grid-template-rows: minmax(0, 1fr); } #scroll > #bar { margin: 0 -14px; } #scroll > #bar #kinds { margin-top: 2px; }
   #mine > .ghost { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--soft); position: relative; } #mine > .ghost .i { display: block; width: 20px; height: 20px; } #mine > .ghost span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } #mine > #filter-open { margin-left: auto; } #mine > #pick { margin-right: -10px; }
-  #when[hidden] { display: none; } #scroll:has(> #bar) { padding-top: 0; }
+  #when[hidden] { display: none; } #scroll { position: relative; }   /* the wall measures its place from here, not from under the bar */
 }
 @media (max-width: 599px) { body[data-place=make]:not(.fresh, .staged) #box { margin-top: 12px; } }
 @media (max-width: 599px) { body[data-place=make]:not(.fresh, .staged) #panel { z-index: 0; } body[data-place=make]:not(.fresh, .staged) #places { z-index: 6; } }   /* the page scrolls under the places */
