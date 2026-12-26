@@ -87,13 +87,20 @@ class StudioInputs with WidgetsBindingObserver {
     if (decoded is! Map<String, dynamic> || decoded['id'] is! int) return;
     if (decoded['document'] != document) return;
     final method = decoded['method'];
-    if (method != 'clipboardDescribe' && method != 'clipboardRead') return;
+    final Object? sent = decoded['base64'];
+    final writes = method == 'clipboardWrite' && sent is String;
+    if (method != 'clipboardDescribe' && method != 'clipboardRead' && !writes) {
+      return;
+    }
     if (document != _document || !await _atStudio()) return;
     Map<String, Object?> reply;
     try {
       reply = {
         'ok': true,
-        'value': await _channel.invokeMethod<Object?>(method as String),
+        'value': await _channel.invokeMethod<Object?>(
+          method as String,
+          writes ? {'base64': sent} : null,
+        ),
       };
     } on PlatformException catch (error) {
       reply = {'ok': false, 'error': error.code};
@@ -137,14 +144,14 @@ const _clipboardScript = r'''
   const documentId = __STUDIO_DOCUMENT__;
   let serial = 0;
   const pending = new Map();
-  const request = method => new Promise((resolve, reject) => {
+  const request = (method, more) => new Promise((resolve, reject) => {
     const id = ++serial;
     const timer = setTimeout(() => {
       pending.delete(id);
       reject(new Error('clipboard_timeout'));
     }, 15000);
     pending.set(id, {resolve, reject, timer});
-    StudioInputsBridge.postMessage(JSON.stringify({document: documentId, id, method}));
+    StudioInputsBridge.postMessage(JSON.stringify({document: documentId, id, method, ...more}));
   });
   window.StudioInputReply = (document, id, reply) => {
     if (document !== documentId) return;
@@ -158,6 +165,7 @@ const _clipboardScript = r'''
   window.StudioClipboard = {
     describe: () => request('clipboardDescribe'),
     read: () => request('clipboardRead'),
+    write: base64 => request('clipboardWrite', {base64}),
   };
   window.dispatchEvent(new Event('studio-clipboard-changed'));
 })();

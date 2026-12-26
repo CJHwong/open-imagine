@@ -3,6 +3,7 @@ package com.hoss.open_imagine_phone
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -39,6 +40,7 @@ class StudioInputs(private val activity: Activity, private val channel: MethodCh
             "pickFiles" -> pickFiles(call, result)
             "clipboardDescribe" -> result.success(describeClipboard())
             "clipboardRead" -> readClipboard(result)
+            "clipboardWrite" -> writeClipboard(call, result)
             else -> result.notImplemented()
         }
     }
@@ -136,6 +138,28 @@ class StudioInputs(private val activity: Activity, private val channel: MethodCh
                 activity.runOnUiThread { result.error("clipboard_unreadable", "Cannot read the copied file.", null) }
             } catch (error: SecurityException) {
                 activity.runOnUiThread { result.error("clipboard_denied", "Android denies access to the copied file.", null) }
+            }
+        }
+    }
+
+    /** The WebView takes a picture from the page, reports success and copies nothing. */
+    private fun writeClipboard(call: MethodCall, result: MethodChannel.Result) {
+        val encoded = call.argument<String>("base64")
+        if (encoded == null) {
+            result.error("clipboard_unreadable", "The page sent no picture.", null)
+            return
+        }
+        reader.execute {
+            try {
+                val uri = SharedPicture.put(activity, Base64.decode(encoded, Base64.DEFAULT))
+                activity.runOnUiThread {
+                    clipboard.setPrimaryClip(ClipData.newUri(activity.contentResolver, "Open Imagine", uri))
+                    result.success(null)
+                }
+            } catch (error: IOException) {
+                activity.runOnUiThread { result.error("clipboard_unwritable", error.message, null) }
+            } catch (error: IllegalArgumentException) {
+                activity.runOnUiThread { result.error("clipboard_unreadable", error.message, null) }
             }
         }
     }

@@ -108,6 +108,27 @@ void main() {
     expect(scripts.single, contains('StudioInputReply'));
   });
 
+  test('a picture from the page goes to the clipboard of the phone', () async {
+    await inputs.receive(
+      jsonEncode({
+        'document': 0,
+        'id': 1,
+        'method': 'clipboardWrite',
+        'base64': 'iVBORw0K',
+      }),
+    );
+    expect(calls.single.method, 'clipboardWrite');
+    expect(calls.single.arguments, {'base64': 'iVBORw0K'});
+    expect(scripts.single, contains('"ok":true'));
+  });
+
+  test('a write without a picture does nothing', () async {
+    await inputs.receive(
+      jsonEncode({'document': 0, 'id': 1, 'method': 'clipboardWrite'}),
+    );
+    expect(calls, isEmpty);
+  });
+
   test('clipboard messages cannot invoke unrelated native methods', () async {
     await inputs.receive(
       jsonEncode({'document': 0, 'id': 1, 'method': 'pickFiles'}),
