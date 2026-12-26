@@ -15,6 +15,9 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
+/** The page shows this one in its own words, because the person can act on it. */
+private class NoSpaceException(message: String) : IOException(message)
+
 class MainActivity : FlutterActivity() {
 
     private lateinit var studioInputs: StudioInputs
@@ -64,6 +67,8 @@ class MainActivity : FlutterActivity() {
                     writer.execute {
                         try {
                             result.success(saveFile(name, mime, bytes))
+                        } catch (error: NoSpaceException) {
+                            result.error("no-space", error.message, bytes.size)
                         } catch (error: Exception) {
                             result.error("save-failed", error.message ?: "the file was not saved", null)
                         }
@@ -106,7 +111,7 @@ class MainActivity : FlutterActivity() {
         val directory = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
         val free = directory.usableSpace
         if (free in 1 until bytes.size.toLong() + SPACE_MARGIN_BYTES) {
-            throw IOException("Not enough free storage to save this file. ${bytes.size} bytes are needed.")
+            throw NoSpaceException("Not enough free storage to save this file. ${bytes.size} bytes are needed.")
         }
     }
 

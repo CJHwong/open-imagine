@@ -98,5 +98,117 @@
     }
   },
   "studioRemovedPhone": "This studio removed this phone.",
-  "studioRemovedDetail": "Scan a new code on the studio to pair again."
+  "studioRemovedDetail": "Scan a new code on the studio to pair again.",
+  "noticeImage": "Image",
+  "noticeVideo": "Video",
+  "noticeAudio": "Audio",
+  "noticeOther": "Generation",
+  "makingImage": "Generating an image",
+  "makingVideo": "Generating a video",
+  "makingAudio": "Generating audio",
+  "makingOther": "Generating",
+  "stagePreparing": "Preparing",
+  "stageRunning": "Running",
+  "stagePercent": "{stage}, {percent}%",
+  "@stagePercent": {
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "runFinished": "{media} finished",
+  "@runFinished": {
+    "placeholders": {
+      "media": {
+        "type": "String"
+      }
+    }
+  },
+  "runFailed": "{media} failed",
+  "@runFailed": {
+    "placeholders": {
+      "media": {
+        "type": "String"
+      }
+    }
+  },
+  "runStopped": "{media} stopped",
+  "@runStopped": {
+    "placeholders": {
+      "media": {
+        "type": "String"
+      }
+    }
+  },
+  "runEnded": "{media} run ended",
+  "@runEnded": {
+    "placeholders": {
+      "media": {
+        "type": "String"
+      }
+    }
+  },
+  "operationSucceeded": "Operation {shortId} succeeded.",
+  "@operationSucceeded": {
+    "placeholders": {
+      "shortId": {
+        "type": "String"
+      }
+    }
+  },
+  "operationFailed": "Operation {shortId} failed.",
+  "@operationFailed": {
+    "placeholders": {
+      "shortId": {
+        "type": "String"
+      }
+    }
+  },
+  "operationStopped": "Operation {shortId} was stopped.",
+  "@operationStopped": {
+    "placeholders": {
+      "shortId": {
+        "type": "String"
+      }
+    }
+  },
+  "operationEnded": "Operation {shortId} ended.",
+  "@operationEnded": {
+    "placeholders": {
+      "shortId": {
+        "type": "String"
+      }
+    }
+  },
+  "tapToReturn": "Tap to return to the studio.",
+  "progressChannel": "Generation progress",
+  "progressChannelHint": "A run that is still going.",
+  "doneChannel": "Generation finished",
+  "doneChannelHint": "A run that has finished.",
+  "sentences": "{first} {second}",
+  "@sentences": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "saveTooLarge": "the download is too large",
+  "saveNotWhole": "the download did not arrive whole",
+  "saveNoSpace": "not enough free storage, this file needs {size} MB",
+  "@saveNoSpace": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "saveNotWritten": "Android did not write the file"
 }

@@ -154,6 +154,14 @@ SystemUiOverlayStyle barStyle(PageBars? bars) {
   );
 }
 
+/// Why Android did not save a file, in the words of the app. Android's own message is English
+/// and technical, so it goes to the log.
+String saveProblem(AppLocalizations text, PlatformException error) {
+  final size = error.details;
+  if (error.code != 'no-space' || size is! int) return text.saveNotWritten;
+  return text.saveNoSpace('${(size / (1024 * 1024)).ceil()}');
+}
+
 /// How long one load of the page may take before it counts as stuck.
 const Duration pageLoadLimit = Duration(seconds: 20);
 
@@ -427,7 +435,7 @@ class _StudioPageState extends State<StudioPage> {
         // The transfer is dropped whole, and its remaining chunks are ignored until
         // the next begin.
         _download = null;
-        _notify(l10n.couldNotSave('the download is too large'));
+        _notify(l10n.couldNotSave(l10n.saveTooLarge));
       }
     } else if (kind == 'end') {
       final download = _download;
@@ -435,7 +443,7 @@ class _StudioPageState extends State<StudioPage> {
       _download = null;
       final bytes = download.finish();
       if (bytes == null) {
-        _notify(l10n.couldNotSave('the download did not arrive whole'));
+        _notify(l10n.couldNotSave(l10n.saveNotWhole));
         return;
       }
       try {
@@ -446,7 +454,8 @@ class _StudioPageState extends State<StudioPage> {
         });
         _notify(l10n.saved(download.name));
       } on PlatformException catch (error) {
-        _notify(l10n.couldNotSave(error.message ?? ''));
+        debugPrint('The file was not saved (${error.message}).');
+        _notify(l10n.couldNotSave(saveProblem(l10n, error)));
       }
     }
   }

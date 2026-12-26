@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'l10n/app_localizations.dart';
 import 'probe.dart';
 
 /// The shade's view of a run. `RunWatch` follows the run and calls this. A running run becomes one progress notice backed by
@@ -24,7 +26,17 @@ class RunNotifications {
   static bool _runSeen = false;
   static DateTime _updatedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// The words in the phone's language, chosen as the screens of the app choose theirs. A
+  /// notice has no screen to ask, because it also changes while the app is in the background.
+  static AppLocalizations get _text => lookupAppLocalizations(
+    basicLocaleListResolution(
+      PlatformDispatcher.instance.locales,
+      AppLocalizations.supportedLocales,
+    ),
+  );
+
   static Future<void> initialize() async {
+    final text = _text;
     await _plugin.initialize(
       settings: const InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
@@ -35,10 +47,10 @@ class RunNotifications {
           AndroidFlutterLocalNotificationsPlugin
         >();
     await android?.createNotificationChannel(
-      const AndroidNotificationChannel(
+      AndroidNotificationChannel(
         _progressChannel,
-        'Generation progress',
-        description: 'A run that is still going.',
+        text.progressChannel,
+        description: text.progressChannelHint,
         importance: Importance.low,
         playSound: false,
         enableVibration: false,
@@ -46,18 +58,18 @@ class RunNotifications {
       ),
     );
     await android?.createNotificationChannel(
-      const AndroidNotificationChannel(
+      AndroidNotificationChannel(
         _doneChannel,
-        'Generation finished',
-        description: 'A run that has finished.',
+        text.doneChannel,
+        description: text.doneChannelHint,
         importance: Importance.defaultImportance,
       ),
     );
     FlutterForegroundTask.init(
       androidNotificationOptions: AndroidNotificationOptions(
         channelId: _progressChannel,
-        channelName: 'Generation progress',
-        channelDescription: 'A run that is still going.',
+        channelName: text.progressChannel,
+        channelDescription: text.progressChannelHint,
         channelImportance: NotificationChannelImportance.LOW,
         priority: NotificationPriority.LOW,
         enableVibration: false,
@@ -112,11 +124,12 @@ class RunNotifications {
       _serviceRunning = true;
       return;
     }
+    final text = _text;
     final result = await FlutterForegroundTask.startService(
       serviceId: _progressId,
       serviceTypes: const [ForegroundServiceTypes.dataSync],
-      notificationTitle: _title(progress.kind),
-      notificationText: _body(progress),
+      notificationTitle: runningTitle(text, progress.kind),
+      notificationText: runningBody(text, progress),
     );
     if (result is ServiceRequestSuccess) {
       _serviceRunning = true;
@@ -134,15 +147,16 @@ class RunNotifications {
   }
 
   static Future<void> _post(RunProgress progress) async {
+    final text = _text;
     await _plugin.show(
       id: _progressId,
-      title: _title(progress.kind),
-      body: _body(progress),
+      title: runningTitle(text, progress.kind),
+      body: runningBody(text, progress),
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           _progressChannel,
-          'Generation progress',
-          channelDescription: 'A run that is still going.',
+          text.progressChannel,
+          channelDescription: text.progressChannelHint,
           importance: Importance.low,
           priority: Priority.low,
           showProgress: true,
@@ -165,15 +179,16 @@ class RunNotifications {
     _runSeen = false;
     await _plugin.cancel(id: _progressId);
     await _stopService();
+    final text = _text;
     await _plugin.show(
       id: _doneId,
-      title: completionTitle(kind, outcome?.status ?? ''),
-      body: completionBody(outcome),
-      notificationDetails: const NotificationDetails(
+      title: completionTitle(text, kind, outcome?.status ?? ''),
+      body: completionBody(text, outcome),
+      notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           _doneChannel,
-          'Generation finished',
-          channelDescription: 'A run that has finished.',
+          text.doneChannel,
+          channelDescription: text.doneChannelHint,
           importance: Importance.defaultImportance,
           priority: Priority.defaultPriority,
           autoCancel: true,
@@ -183,42 +198,52 @@ class RunNotifications {
   }
 
   /// How the notice names the end of a run. Pure, so a test reads it without a plugin.
-  static String completionTitle(String kind, String status) {
+  static String completionTitle(
+    AppLocalizations text,
+    String kind,
+    String status,
+  ) {
     final media = switch (kind) {
-      'image' => 'Image',
-      'video' => 'Video',
-      'music' || 'voice' => 'Audio',
-      _ => 'Generation',
+      'image' => text.noticeImage,
+      'video' => text.noticeVideo,
+      'music' || 'voice' => text.noticeAudio,
+      _ => text.noticeOther,
     };
     return switch (status) {
-      'succeeded' => '$media finished',
-      'failed' => '$media failed',
-      'cancelled' || 'interrupted' => '$media stopped',
+      'succeeded' => text.runFinished(media),
+      'failed' => text.runFailed(media),
+      'cancelled' || 'interrupted' => text.runStopped(media),
       // Nobody can say how it ended, so the notice does not promise a result.
-      _ => '$media run ended',
+      _ => text.runEnded(media),
     };
   }
 
-  static String completionBody(RunOutcome? outcome) {
-    if (outcome == null) return 'Tap to return to the studio.';
-    final status = switch (outcome.status) {
-      'succeeded' => 'succeeded',
-      'failed' => 'failed',
-      'cancelled' || 'interrupted' => 'was stopped',
-      _ => 'ended',
+  static String completionBody(AppLocalizations text, RunOutcome? outcome) {
+    if (outcome == null) return text.tapToReturn;
+    final id = outcome.shortId;
+    final ending = switch (outcome.status) {
+      'succeeded' => text.operationSucceeded(id),
+      'failed' => text.operationFailed(id),
+      'cancelled' || 'interrupted' => text.operationStopped(id),
+      _ => text.operationEnded(id),
     };
-    return 'Operation ${outcome.shortId} $status. Tap to return to the studio.';
+    return text.sentences(ending, text.tapToReturn);
   }
 
-  static String _title(String kind) => switch (kind) {
-    'image' => 'Generating an image',
-    'video' => 'Generating a video',
-    'music' || 'voice' => 'Generating audio',
-    _ => 'Generating',
-  };
+  static String runningTitle(AppLocalizations text, String kind) =>
+      switch (kind) {
+        'image' => text.makingImage,
+        'video' => text.makingVideo,
+        'music' || 'voice' => text.makingAudio,
+        _ => text.makingOther,
+      };
 
-  static String _body(RunProgress progress) {
-    final stage = progress.stage == 'preparing' ? 'Preparing' : 'Running';
-    return progress.total > 0 ? '$stage, ${progress.percent}%' : stage;
+  static String runningBody(AppLocalizations text, RunProgress progress) {
+    final stage = progress.stage == 'preparing'
+        ? text.stagePreparing
+        : text.stageRunning;
+    return progress.total > 0
+        ? text.stagePercent(stage, '${progress.percent}')
+        : stage;
   }
 }
