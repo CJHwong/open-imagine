@@ -122,6 +122,11 @@ class EditCheckTest(unittest.TestCase):
         self.assertTrue(self.failed(findings, "export_length"))
         self.assertTrue(self.failed(findings, "export_audio"))
 
+    def test_a_title_on_black_after_the_last_shot_belongs_to_the_film(self):
+        shots = [{"start": 0, "duration": 4.0}]
+        self.assertEqual(edit_check.film_length({"shots": shots}), 4.0)
+        self.assertEqual(edit_check.film_length({"shots": shots, "titles": [{"start": 4.2, "end": 6.5}]}), 6.5)
+
     def test_command_writes_a_report_and_exits_nonzero_on_a_fail(self):
         shot = self.shot("SH01", "testsrc", 1.0, 2.0)
         (self.root / "edit.json").write_text(json.dumps({"shots": [{**shot, "start": 0}], "subtitles": []}))

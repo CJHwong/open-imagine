@@ -2,14 +2,19 @@
 """Build the review board, import feedback, preview dependency impact, and gate storyboard readiness and video submission."""
 
 import argparse
+import contextlib
 import copy
 import datetime
+import fcntl
 import hashlib
 import json
+import os
 import pathlib
 import re
 import sys
 import tempfile
+import time
+import uuid
 
 PROFILES = {
     "drama": {},
@@ -28,12 +33,20 @@ def profile_settings(p):
     return {**PROFILES[profile(p)], **p["settings"]}
 
 
+def planned_shots(p):
+    """Shots of the agreed plan. One the producer adds in the editor has no board card and its place is in the cut."""
+    return [s for s in p["shots"] if s.get("added_by") != "editor"]
+
+
 def generated_shots(p):
-    """Shots the pipeline renders; real footage skips the storyboard gates."""
-    return [s for s in p["shots"] if s.get("source", "generated") == "generated"]
+    """Planned shots the pipeline renders; real footage skips the storyboard gates."""
+    return [s for s in planned_shots(p) if s.get("source", "generated") == "generated"]
 
 
 def selected(node):
+    """The chosen take, or an empty one for a shot or an asset that has words and no take yet."""
+    if node.get("selected") is None:
+        return {}
     return next(v for v in node["versions"] if v["id"] == node["selected"])
 
 
@@ -55,7 +68,7 @@ def validate(p):
     nodes = {n["id"]: n for n in p["assets"] + p["shots"]}
     for n in p["assets"] + p["shots"]:
         vs = [v["id"] for v in n["versions"]]
-        if len(vs) != len(set(vs)) or n["selected"] not in vs:
+        if len(vs) != len(set(vs)) or n.get("selected") not in [None, *vs]:
             raise ValueError(f"Invalid versions/selection: {n['id']}")
         for v in n["versions"]:
             for i in v.get("inputs", []):
@@ -87,17 +100,23 @@ def validate(p):
     for s in p["shots"]:
         if s.get("source", "generated") not in ("generated", "footage"):
             raise ValueError(f"{s['id']}: source must be generated or footage")
-    shots = sorted(p["shots"], key=lambda s: s["start"])
+    validate_timeline(p)
+
+
+def validate_timeline(p):
+    """The plan runs back to back to its target. A film started in the editor has no target; its cut is edit.json."""
+    settings = p["settings"]
+    shots = sorted(planned_shots(p), key=lambda s: s["start"])
     end = 0
     generated = {s["id"] for s in generated_shots(p)}
     for s in shots:
-        ceiling = p["settings"]["max_shot_seconds"] if s["id"] in generated else float("inf")
+        ceiling = settings.get("max_shot_seconds", float("inf")) if s["id"] in generated else float("inf")
         if s["duration"] <= 0 or s["duration"] > ceiling:
             raise ValueError(f"Shot duration violates project setting: {s['id']}")
         if abs(s["start"] - end) > 0.01:
             raise ValueError(f"Timeline gap/overlap before {s['id']}")
         end = s["start"] + s["duration"]
-    if abs(end - p["settings"]["target_seconds"]) > 0.05:
+    if "target_seconds" in settings and abs(end - settings["target_seconds"]) > 0.05:
         raise ValueError("Timeline does not match target duration")
 
 
@@ -108,7 +127,7 @@ def stale_nodes(p):
         before = set(stale)
         for n in p["assets"] + p["shots"]:
             if any(
-                i["version"] != nodes[input_id(i)]["selected"] or input_id(i) in stale
+                i["version"] != nodes[input_id(i)].get("selected") or input_id(i) in stale
                 for i in selected(n).get("inputs", [])
             ):
                 stale.add(n["id"])
@@ -192,7 +211,7 @@ def apply_feedback(p, feedback, path):
                 raise ValueError("Duplicate/unknown node in feedback")
             seen.add(f["id"])
             node = nodes[f["id"]]
-            if f.get("base_selected") != node["selected"]:
+            if f.get("base_selected") != node.get("selected"):
                 raise ValueError(f"Selection conflict: {node['id']}")
             versions = {v["id"]: v for v in node["versions"]}
             if f.get("selected") not in versions:
@@ -217,7 +236,7 @@ def apply_feedback(p, feedback, path):
             "previous_choices": [
                 {
                     "id": n["id"],
-                    "selected": n["selected"],
+                    "selected": n.get("selected"),
                     "review_status": selected(n).get("review_status", "unreviewed"),
                     "notes": selected(n).get("notes", ""),
                 }
@@ -577,6 +596,8 @@ def gate(p, path, shot_ids):
     unknown = set(shot_ids or []) - {s["id"] for s in generated_shots(p)}
     if unknown:
         raise ValueError(f"Unknown shot IDs: {sorted(unknown)}")
+    if p.get("delegation"):
+        return []
     problems = readiness(p, path, shot_ids)
     if problems:
         return problems
@@ -692,6 +713,22 @@ def approve(p, path, text, waive_review=False):
     return out
 
 
+def delegate(p, user_words, takes, per_shot):
+    """The producer hands over the making of this film, in their own words and up to a number of takes.
+
+    It stands in for the board approval. The limit still holds, and the producer's notes still come first."""
+    if not user_words.strip():
+        raise ValueError("Record the producer's own words that hand the making over")
+    if takes < 1 or per_shot < 1:
+        raise ValueError("A delegation needs a limit on takes")
+    out = copy.deepcopy(p)
+    out["delegation"] = {"at": now(), "user_words": user_words, "takes": takes, "per_shot": per_shot}
+    out["settings"] |= {"video_attempt_limit": takes, "video_attempts_per_shot": per_shot}
+    out.setdefault("history", []).append({"kind": "delegation", **out["delegation"]})
+    out["revision"] += 1
+    return out
+
+
 def note(p, user_words, interpretation):
     out = copy.deepcopy(p)
     out.setdefault("history", []).append(
@@ -750,15 +787,48 @@ def validate_media_paths(p, path):
             raise ValueError(f"Registered media is missing: {value}")
 
 
+CUT = "07-edit/edit.json"
+PICTURES = ("storyboard_image", "reference", "image")
+
+
+def opened_on(version, root):
+    """The photo a take began with, from what the runner sent. A take is only a clip, and the page needs a picture."""
+    record = root / (version.get("provenance", {}).get("request") or "")
+    if not version.get("video") or any(version.get(key) for key in PICTURES) or not record.is_file():
+        return None
+    sent = json.loads(record.read_text()).get("job", {}).get("references", [])
+    photo = next((one["path"] for one in sent if one["kind"] == "keyframe" and not one.get("frame_index")), "")
+    inside = (root / photo).resolve().is_relative_to(root)
+    return photo if photo and inside and (root / photo).is_file() else None
+
+
+def follow_the_cut(data, root):
+    """Put the shots of the page where they stand in the finished film. The plan knows only the lengths it hoped for."""
+    if not data.get("exports") or not (root / CUT).is_file():
+        return
+    cut = json.loads((root / CUT).read_text())
+    parts = {part["id"]: part for part in reversed(cut["shots"])}
+    for shot in data["shots"]:
+        shot |= {key: parts[shot["id"]][key] for key in ("start", "duration") if shot["id"] in parts}
+    ends = [part["start"] + part["duration"] for part in cut["shots"]] + [one["end"] for one in cut.get("titles", [])]
+    data["settings"]["target_seconds"] = round(max(ends, default=0), 3)
+
+
 def build(p, path):
     validate_media_paths(p, path)
-    data = copy.deepcopy(p)
+    data, root = copy.deepcopy(p), path.resolve().parent
+    follow_the_cut(data, root)
     data["_stale"] = stale_nodes(p)
+    # The board shows takes. A shot that only has words is in the editor, and joins the board with its first take.
+    for collection in ("assets", "shots"):
+        data[collection] = [node for node in data[collection] if node.get("selected")]
     if PROFILES[profile(p)].get("aspect_ratio"):
         data["settings"].setdefault("aspect_ratio", PROFILES[profile(p)]["aspect_ratio"])
     void = set(void_approvals(p, path))
     for node in data["assets"] + data["shots"]:
         for version in node["versions"]:
+            if photo := opened_on(version, root):
+                version["reference"] = photo
             if (node["id"], version["id"]) in void:
                 version.update(review_status="unreviewed", approval_void=True)
     encoded = (
@@ -777,6 +847,43 @@ def write_atomic(path, obj):
     tmp.replace(path)
 
 
+@contextlib.contextmanager
+def only_writer(folder):
+    """Agents and scripts on this machine take turns. The producer's editor cannot see this lock; see `update`."""
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(handle)
+
+
+SETTLE_SECONDS = 0.25
+
+
+def landed(path, stamp):
+    """Whether a write is still there once an editor that read the file before it has had time to save."""
+    time.sleep(SETTLE_SECONDS)
+    return json.loads(path.read_text()).get("last_write", {}).get("agent") == stamp
+
+
+def update(path, change, check=lambda data: None, attempts=8):
+    """Change a shared JSON file on top of what it holds now, and do it again when the editor saved in between."""
+    with only_writer(path.parent):
+        for _ in range(attempts):
+            before = path.read_text()
+            out = change(json.loads(before))
+            check(out)
+            stamp = uuid.uuid4().hex
+            out["last_write"] = {**out.get("last_write", {}), "agent": stamp}
+            if path.read_text() != before:
+                continue
+            write_atomic(path, out)
+            if landed(path, stamp):
+                return out
+    raise RuntimeError(f"{path.name} keeps changing; nothing was saved. Try again when the producer pauses.")
+
+
 STAGE_FOLDERS = (
     "00-brief",
     "01-source",
@@ -787,6 +894,7 @@ STAGE_FOLDERS = (
     "06-shots",
     "07-edit",
     "08-exports",
+    "activity",
     "review",
     "work",
 )
@@ -867,6 +975,7 @@ def main():
         "verdict",
         "check",
         "approve",
+        "delegate",
         "note",
         "tree",
     ]:
@@ -886,6 +995,12 @@ def main():
             c.add_argument(
                 "--waive-review", action="store_true", help="The producer accepts the failed blind review as it stands"
             )
+        if command == "delegate":
+            c.add_argument(
+                "--user-words", required=True, help="The producer's words that hand the making over, verbatim"
+            )
+            c.add_argument("--takes", type=int, required=True, help="Video takes for the whole film")
+            c.add_argument("--per-shot", type=int, default=6)
         if command == "note":
             c.add_argument("--user-words", required=True, help="The producer's feedback, verbatim")
             c.add_argument("--interpretation", required=True)
@@ -925,19 +1040,26 @@ def main():
     if args.command == "build":
         print(build(p, path))
         return
-    if args.command == "feedback":
-        out = apply_feedback(p, json.loads(args.feedback.read_text()), path)
-    elif args.command == "verdict":
-        out = record_verdict(p, path, json.loads(args.verdict.read_text()))
-    elif args.command == "check":
-        out = record_check(p, path, args.kind, json.loads(args.verdict.read_text()))
-    elif args.command == "approve":
-        out = approve(p, path, args.user_words, args.waive_review)
-    else:
-        out = note(p, args.user_words, args.interpretation)
-    validate(out)
-    write_atomic(path, out)
+    out = update(path, change_for(args, path), validate)
     print(build(out, path))
+
+
+def change_for(args, path):
+    """The one change a write command makes, as a function of the project as it is at that moment."""
+    if args.command == "feedback":
+        feedback = json.loads(args.feedback.read_text())
+        return lambda p: apply_feedback(p, feedback, path)
+    if args.command == "verdict":
+        verdict = json.loads(args.verdict.read_text())
+        return lambda p: record_verdict(p, path, verdict)
+    if args.command == "check":
+        verdict = json.loads(args.verdict.read_text())
+        return lambda p: record_check(p, path, args.kind, verdict)
+    if args.command == "approve":
+        return lambda p: approve(p, path, args.user_words, args.waive_review)
+    if args.command == "delegate":
+        return lambda p: delegate(p, args.user_words, args.takes, args.per_shot)
+    return lambda p: note(p, args.user_words, args.interpretation)
 
 
 if __name__ == "__main__":

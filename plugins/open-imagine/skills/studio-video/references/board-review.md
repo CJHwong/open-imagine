@@ -110,14 +110,15 @@ Answer with JSON only: `{"verdict": "pass or fail", "findings": [{"relationship"
 
 ## Sound check brief
 
-Give the reviewer the sound script with each line's written direction, the measurements from `sound_check.py --words`, each shot's purpose and the attention line of its layout card, and the project's sound sources: who is heard, from where, and whether they are seen. Nothing else.
+Give the reviewer the sound script with each line's written direction, the measurements from `sound_check.py --words`, each shot's purpose and the attention line of its layout card, the project's sound sources (who is heard, from where, and whether they are seen), and the locked portrait of each speaker who is seen. Nothing else.
 
 You check the soundtrack's takes against their written direction. You cannot hear them, so judge only what the numbers and the script show, and mark acting itself `unassessable`.
 
 1. Words: the transcription must match the script line. A dropped, added or wrong word fails.
 2. Fit: every line must fit its shot.
 3. Delivery against direction: compare pitch range, pauses and loudness range with the direction and with the speaker's other lines. A direction of shock, stammering or hesitation needs a pause. Mockery, boasting or anger needs a wider pitch range than the same speaker's calm lines. A take whose numbers contradict its direction fails.
-4. Sources: every crowd or offscreen sound needs a source that the frames show or that the script has established. Several takes meant as different people (a laughing table) must differ in median pitch. Takes within a few hertz of each other read as one voice repeated, and fail.
-5. Mark acting, timing feel and lip sync `unassessable`. The producer's listening judges them; list each line for the producer to play.
+4. Casting: a line with a `problem` fails, because the model got no description of the voice. For a speaker on screen, compare `asked` with the portrait you were given: age, gender presentation, build and accent must agree with the picture, and the median pitch must be possible for that person. A Mandarin line asks for a Taiwanese Mandarin accent, unless the brief records the producer's words for another one. Mark how well the voice suits the face `unassessable`, and list the portrait and the take for the producer to judge together.
+5. Sources: every crowd or offscreen sound needs a source that the frames show or that the script has established. Several takes meant as different people (a laughing table) must differ in median pitch. Takes within a few hertz of each other read as one voice repeated, and fail.
+6. Mark acting, timing feel and lip sync `unassessable`. The producer's listening judges them; list each line for the producer to play.
 
 Answer with JSON only: `{"verdict": "pass or fail", "findings": [{"relationship": "what must hold", "shots": ["SH01"], "result": "pass, fail or unassessable", "evidence": "what the pixels or numbers show"}]}`, with shot IDs in `shots`. The verdict is `pass` only when no finding fails.

@@ -29,6 +29,8 @@ Skip it for one talking head, a head turn, or conventional coverage. Multiple re
 
 Build white walls so the silhouettes read. Model only what changes occlusion or a route: door frames, stairs, columns, counters. Leave surface texture out. Detail here costs prompt constraints later and adds nothing at this stage.
 
+That holds for a motion guide beside a separate look image. When the 3D frame itself becomes the photo, as in `film.py photo`, dress what a wide shot sees: a plain set comes back as a doll's house. See [stage.md](stage.md#the-set).
+
 ## Choose the proxy tier
 
 | Tier | Proxy | Use for | Limit |

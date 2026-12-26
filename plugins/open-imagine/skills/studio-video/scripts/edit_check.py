@@ -225,6 +225,12 @@ def judge_text(readings, expected, accepted=frozenset()):
     return findings
 
 
+def film_length(edit):
+    """A film ends with its last shot, or with a title that stands on black after it."""
+    ends = [shot["start"] + shot["duration"] for shot in edit["shots"]]
+    return max(ends + [title["end"] for title in edit.get("titles", [])])
+
+
 def check_export(path, total):
     length, streams = probe(path)
     findings = [
@@ -284,8 +290,7 @@ def main():
         accepted = {tuple(item.split(":", 1)) for item in args.accept_text}
         findings += judge_text(read_text(root, text_shots(shots)), set(args.expect_text), accepted)
     if args.export:
-        total = max(shot["start"] + shot["duration"] for shot in edit["shots"])
-        findings += check_export(args.export, total)
+        findings += check_export(args.export, film_length(edit))
     problems = [f for f in findings if f["result"] == "fail"]
     print(
         json.dumps(

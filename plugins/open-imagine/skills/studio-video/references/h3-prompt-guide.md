@@ -29,7 +29,11 @@ Follow [source-direction.md](source-direction.md), [source-recast.md](source-rec
 5. A simple request stays simple. One short description and two sound fields are enough for one
    text clip. Do not pad a small request into a long rewrite.
 6. H3 has no negative prompt. Write what happens, not what must not happen.
-7. One clip carries one continuous action. A cut must add new information.
+7. One generation can hold several shots. Use this for a scene in one place, within the frame limit
+   of the platform: [Several shots in one generation](#several-shots-in-one-generation).
+   A cut must add new information. [Official]
+8. In every shot, say where each person and animal is, on which side of a door, a table or a window,
+   and where the camera stands. The model picks a side when the words do not.
 
 ## Local names
 
@@ -227,7 +231,9 @@ The visible retention markers are `fully_preserved`, `partially_preserved`,
 
 `detailed_description` is the main body. Establish the style in one or two sentences before
 `[Shot 1]`, then describe each shot in playback order. Name the reference label at its first
-clear appearance and say what it provides there. [Official] The guide's 350 to 500 word range
+clear appearance and say what it provides there. Give every shot its composition, positions, light,
+actions, camera and sound. [Official] Write all sections in English. Only speech and visible text
+keep their own language. [Official] The guide's 350 to 500 word range
 is guidance for a generation rewrite, not a local limit. A simple clip does not need that
 length.
 
@@ -247,6 +253,7 @@ fields. Do not force six sections into a simple request.
   or `the shot switches to` for an ordinary cut. A cut must add new information about subject,
   space, state, viewpoint or time. If only distance or a small angle changes, use camera motion.
   [Official]
+- Use a dissolve, a fade or a wipe only when the producer asks for one. [Official]
 - The final shot number and the clip duration must agree. The local alignment sentence uses
   `[Shot N]` to name the final shot. [Local]
 
@@ -280,11 +287,14 @@ The two children (S1,S2) shout together, <d>[English] Wait for us!</d>
 
 - Speaker IDs are stable: `(S1)`, `(S2)`, `(S1,S2)` for simultaneous speakers. A character who
   never vocalizes gets no ID. [Official]
+- A new speaker needs an age, a gender, a pitch, a timbre, a rate or an accent, and whether they are
+  on or off screen. [Official]
+- For Mandarin, write `Taiwanese Mandarin accent` in the voice description, unless the producer names another accent.
 - Put the voice description, ID, action and delivery outside `<d>`. Put only the language tag
   and the spoken content inside. [Official]
 - For voiceover, use the exact phrase `says in an off-screen voiceover`, then state that the
   on-screen character's lips stay closed. [Official]
-- Use `<scenetrans>` when a line crosses a cut, and `<cutoff>` when the end of the clip cuts a
+- Use `<scenetrans>` in both parts of a line that crosses a cut, and `<cutoff>` when the end of the clip cuts a
   line. State that the audio continues across the cut. [Official]
 - Put visible on-screen text in English double quotation marks and preserve it verbatim. The
   official example keeps the Chinese sign text inside the quotes. [Official]
@@ -426,6 +436,7 @@ happens, how it sounds, how a line is delivered, and how each reference is used.
    sets `pictures = false`; the runtime does not refuse plain pictures. [Local]
 9. Is Remake or a transformer LoRA running on Flash? It requires Base. [Local]
 10. Does the prompt describe one continuous take while the text also asks for a cut? Choose one.
+    With several shots, do the door, the props and each person keep their side in every shot?
 11. Does the prompt call the camera locked while describing a travel? Choose one.
 12. Does the prompt ask for exact words without a drive or reference recording? Add one or
     accept an approximate performance.
@@ -448,6 +459,38 @@ repository.
 integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium-wide shot frames a baker opening the shutters of a small street bakery before sunrise. The camera pushes in with small amplitude at slow speed as she sets a fresh loaf on the wooden counter.
 
 overall_soundscape: A metal shutter scrapes upward over a quiet street. A tray settles on wood and the doorbell rings once.
+
+non_diegetic_music: N/A
+```
+
+### Several shots in one generation
+
+The shots of one generation share the room, the light, the faces and the sound, because the model
+makes them together. Shots from separate generations share only what each prompt repeats.
+
+1. Check the frame limit of the platform. CUDA takes 345 frames (14.38 seconds). MLX takes 175
+   (7.29 seconds). The official guide gives no number of shots per second. Two to four fit 14 seconds.
+2. Write the fixed facts once, before `[Shot 1]`: the side of the door, the side of the counter,
+   and the side of any threshold that the camera stays on.
+3. In each shot, name who is where, which way they face, and what is behind them. The official guide
+   asks for positions per shot. It gives no rule for screen direction across a cut, so the repeated
+   sides are this guide's own advice.
+4. Give each reference its label at first use, then the same label in every later shot.
+5. Put each cut on a time inside the clip. Leave a spoken line at least its own length.
+6. If one shot fails, replace that part between its first and last frame
+   ([FL2V](#action-between-two-frames)). Do not remake the scene.
+
+345 frames, 14.38 seconds, four shots, three pictures.
+
+```text
+detailed_description:
+Live-action, cinematic, realistic night, warm lamp light inside, cold blue rain outside. The camera stays inside the shop in every shot. The glass sliding door is always at the left of the picture, the counter always at the right.
+[Shot 1] A wide static shot of the shop from <Picture 3>. The old cook from <Picture 1> stands behind the counter at the right and wipes it. At the left the cat from <Picture 2> sits outside in the rain, behind the closed glass door, and looks in. The cook lifts his head and looks left to the door.
+[Shot 2] At 00:03.500, the camera cuts to a low close shot from the shop floor toward the closed glass door. The wet cat sits outside behind the glass, faces the camera and meows once.
+[Shot 3] At 00:05.800, the shot cuts to a medium shot from inside at knee height. The door at the left now stands open. The cook kneels inside, right of the doorway, turned left toward the cat, and sets a white bowl on the floor just inside the door. The old man (S1), low, slightly hoarse, gentle, Taiwanese Mandarin accent, says softly: <d>[Chinese] 今天只剩一碗，給你吧。</d>
+[Shot 4] At 00:10.800, the shot cuts to a low medium shot from inside. In front at the left the cat eats from the same white bowl near the open door. Behind it at the right the cook sits on a wooden stool before the counter and watches the cat.
+
+overall_soundscape: Steady rain runs through all four shots without a gap.
 
 non_diegetic_music: N/A
 ```

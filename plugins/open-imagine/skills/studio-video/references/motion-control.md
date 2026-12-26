@@ -84,6 +84,18 @@ When the requested result includes visible lip sync, a silent take, generic mout
 ### Lip sync comparison (2026-12-20)
 
 Use H3 Flash with the line as `audio` and `"role": "drive"`. The clip keeps the supplied track as its sound, and the mouth follows it.
+The track starts with the clip. If the line belongs 2.4 s into the shot, put 2.4 s of silence before
+it and send a track as long as the clip. A bare line of 2.3 s gave a mouth that opened after the
+voice had ended (Spark, 1280x704, 2026-12-25). `start_seconds` skips into the track; it adds no silence.
+
+Give a spoken shot one job. One 8 s medium shot was made with two sets of words, the same padded line and the same
+start frame (H3 Flash, Spark, 2026-12-25). The first take had a glance back, a turn, the line and two
+cast pictures beside the start frame: score -0.11, and the lips hardly moved. The other set had the start
+frame alone, a still camera, and these words: "First she looks straight into the camera with her lips
+closed. Then she speaks one quick sentence straight to the camera. Her lips and jaw move clearly with
+every syllable. The moment the sentence ends she shuts her mouth." Two takes scored
+0.84 and 0.83 (controls 0.34 and 0.33). Several things changed at once, so this shows a recipe that
+works, not which part did it.
 
 Measured on a DGX Spark, CUDA studio path. One 5.6 s English line with a 0.5 s pause, one close single at 576x1024 from a neutral, closed-mouth start frame, seeds 7, 8 and 9 per model. The score is the correlation between the inner-lip opening (Apple Vision landmarks) and the track's loudness per frame, at the best lag within six frames; the control is the same score against the reversed track.
 

@@ -28,6 +28,10 @@ uv run python <skill-dir>/scripts/production_runner.py /abs/project.json run que
 uv run python <skill-dir>/scripts/production_runner.py /abs/project.json export 05-board/animatic.mp4 --label "Timed storyboard" --kind animatic
 ```
 
+For one job without a queue file, or an operation you already sent, `scripts/live.py` has `make` and
+`follow`. Both report their steps into the folder ([live film](live-film.md)). The runner registers
+each take in `project.json` when it starts, so do not add the version yourself.
+
 Each attempt keeps its request, reference snapshots, client ID, accepted operation,
 terminal status and completion hash beside its output. An uncertain POST or partial
 download is preserved for recovery, never submitted again automatically. A new
@@ -35,7 +39,9 @@ attempt needs a new output path. Valid completed media is checked before resumin
 The export command registers the named file first and rebuilds the shared page;
 it does not reconstruct shots or alter their approval hashes.
 
-Video jobs additionally name `shot`. Their request and reference specifications
+Video jobs additionally name `shot`. A job that answers the producer's note (`"answers": "<note id>"`)
+skips the two rules below, the matching entry and the attempt limits, and gets one take of that shot; see
+[live-film.md](live-film.md#notes-and-the-video-gate). For every other video job, the request and reference specifications
 must exactly match one of that shot's `staging.submission_specs` entries (or its
 single `staging.submission_spec`). These fields are covered by the existing shot
 approval hash. List intended seed choices before review. Each entry has the shape
@@ -68,4 +74,5 @@ For endpoint/intermediate-frame references and motion-onset defects, read [motio
 
 A video keyframe uses `{"name", "image", "frame_index", "strength"}`. `image` takes the PNG bytes as base64. An image reference takes `png_base64` instead. Do not swap the two: the video parser rejects `png_base64` with "Could not read that video reference image". `frame_index` is zero-based. `strength` follows the capability record's range; H3 keyframes declare exactly 1.0.
 
-Between jobs, `POST /api/v1/memory/release`. The server refuses a media request when it has no safe memory estimate. [limits.md](limits.md#the-servers-memory-gate) lists the measured sizes for a 64 GiB machine.
+On a server that you own, `POST /api/v1/memory/release` between jobs. On a server that the producer
+uses too, leave it: it would unload their model. The server refuses a media request when it has no safe memory estimate. [limits.md](limits.md#the-servers-memory-gate) lists the measured sizes for a 64 GiB machine.

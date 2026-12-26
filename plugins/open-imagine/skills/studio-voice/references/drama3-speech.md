@@ -14,6 +14,8 @@ An original, restrained announcement example:
 
 The [emotion guide](https://docs.fish.audio/developer-guide/core-features/emotions) distinguishes newer square-bracket cues from legacy parenthesized syntax. The [fine-control guide](https://docs.fish.audio/developer-guide/core-features/fine-grained-control) still includes older experimental parenthesized effects; do not combine all examples indiscriminately. Phoneme tags can survive normal text normalization. Disabling normalization affects surrounding text such as numbers and dates and is not necessary just to insert phonemes. A normalization language setting is not an accent/voice selector.
 
+For Mandarin, the cue names the accent as [Mandarin is Taiwanese Mandarin](../SKILL.md#mandarin-is-taiwanese-mandarin) says. Without it the model picks an accent by itself.
+
 ## Pronunciation and dictionaries
 
 Use phonemes for a demonstrated ambiguous name or term, not every ordinary word. Keep punctuation outside `<|phoneme_start|>…<|phoneme_end|>` and retain the readable script alongside the submitted phonetic form.

@@ -100,6 +100,8 @@ tested examples. In short:
 
 - Style names the language, genre, mood, instruments, vocal character and intended tempo in
   full sentences. A genre word alone is thin.
+- For Mandarin singing, write `Taiwanese Mandarin pronunciation` in the style, unless the producer
+  names another accent.
 - Lyrics carry section tags and actual words. Keep production notes and arrangement
   instructions out of the lyrics.
 - For an instrumental, leave the lyrics blank and send `instrumental: true`. Blank lyrics

@@ -19,6 +19,7 @@ Create every project at `~/open-imagine-productions/<slug>-<YYYY-MM-DD>/`, unles
   06-shots/      <SHOT>/v001/clip.mp4
   07-edit/       edit.json (clip paths relative to the project root) and the edit checks
   08-exports/    deliverables only
+  activity/      agent.jsonl and editor.jsonl, what each side did ([live film](live-film.md))
   review/        review packets and reports, rebuilt from the project
   work/          scripts, logs, server discovery dumps and scratch
 ```
@@ -29,6 +30,8 @@ Create every project at `~/open-imagine-productions/<slug>-<YYYY-MM-DD>/`, unles
 4. Scripts and logs go in `work/`. A batch takes its settings as arguments. Do not copy a script per batch.
    Nothing needed to resume lives only in `work/`: the runner keeps its record in `<output>.run/` beside
    each output, and pending operation IDs go in `project.json`.
+   While a job runs, `<output>.run/progress.json` holds its state, step and total, and the version in
+   `project.json` has `render_status: "rendering"`.
 5. `08-exports/` holds only the files the producer receives. Reports go in `review/` or `07-edit/`.
 6. For a project made under this contract, run `python3 <skill-dir>/scripts/review.py tree /abs/project.json`
    before you show a board and before delivery. It names every file outside this contract. A project made
@@ -62,7 +65,7 @@ A compact example of the data shape follows. Create actual assets and shot conte
 }
 ```
 
-IDs are stable; version IDs are unique within their owner. `selected` is the chosen take, not an approval. Asset kinds commonly include `character`, `setting`, `voice`, and `dialogue`. Voice versions may expose `audio` (casting sample or scripted performance), `reference_audio` (exact clone reference), `transcript`, and `description`. Dialogue asset versions pin the voice version in `inputs`. Record script text and speaker, and place timings in the shot or a separate dialogue timeline if needed. A shot's `dialogue` entries carry `speaker`, `line`, `at` (seconds into the shot), `audio` (the selected take) and `direction` (the written delivery the take was generated with). `sound_files` lists the effect and ambience files the shot plays. `checks.cast` and `checks.sound` hold the recorded cast and sound verdicts with the hashes of the files they judged. A version may carry `generation`: the ordered steps that made its picture or clip, earliest first, each `{step, backend, mode, seed, settings, prompt, references: [{index, path, role}], operation_id, elapsed}`. A reference that is itself generated contributes its own steps before the step that used it. A dialogue entry carries `generation` for its take the same way (a clone take lists its clone reference as an audio reference), and the shot's `sound_generation` maps each `sound_files` path to its steps. Build these from the request and metadata files saved beside each output, never from memory.
+IDs are stable; version IDs are unique within their owner. `selected` is the chosen take, not an approval. Asset kinds commonly include `character`, `setting`, `voice`, and `dialogue`. Voice versions may expose `audio` (casting sample or scripted performance), `reference_audio` (exact clone reference), `transcript`, and `description`. Dialogue asset versions pin the voice version in `inputs`. A `character` carries `voice_description`, how this person sounds; the editor puts it in front of the direction of each of their lines. Record script text and speaker, and place timings in the shot or a separate dialogue timeline if needed. A shot's `dialogue` entries carry `speaker`, `line`, `at` (seconds into the shot), `audio` (the selected take) and `direction` (the written delivery the take was generated with). `sound_files` lists the effect and ambience files the shot plays. `checks.cast` and `checks.sound` hold the recorded cast and sound verdicts with the hashes of the files they judged. A version may carry `generation`: the ordered steps that made its picture or clip, earliest first, each `{step, backend, mode, seed, settings, prompt, references: [{index, path, role}], operation_id, elapsed}`. A reference that is itself generated contributes its own steps before the step that used it. A dialogue entry carries `generation` for its take the same way (a clone take lists its clone reference as an audio reference), and the shot's `sound_generation` maps each `sound_files` path to its steps. Build these from the request and metadata files saved beside each output, never from memory.
 
 Input `use` controls iteration impact:
 
@@ -70,7 +73,7 @@ Input `use` controls iteration impact:
 - `video_conditioning`: regenerate video because its supplied conditioning changed.
 - `audio`: regenerate the dependent dialogue asset when necessary, then update captions and mix; do not regenerate silent picture merely because the soundtrack changed.
 
-`render_status` describes production (`planned`, `complete`, `blocked`, `failed`, or `stale`). `review_status` describes the reviewed take (`unreviewed`, `approved`, or `revise`). When `review.py feedback` imports an approval, it records `approved_sha256`, the hash of the take's clip, else its frame, else its audio. If those bytes change later, the board shows the take as unreviewed with `approval_void`. An approval recorded before pinning has no hash and stays as it is. A blocked still preview has no `video` field; missing motion is not substituted silently. Failed operations may be recorded in provenance or a version's `error`.
+`render_status` describes production (`planned`, `rendering` while a job runs, `complete`, `blocked`, `failed`, or `stale`). `review_status` describes the reviewed take (`unreviewed`, `approved`, or `revise`). When `review.py feedback` imports an approval, it records `approved_sha256`, the hash of the take's clip, else its frame, else its audio. If those bytes change later, the board shows the take as unreviewed with `approval_void`. An approval recorded before pinning has no hash and stays as it is. A blocked still preview has no `video` field; missing motion is not substituted silently. Failed operations may be recorded in provenance or a version's `error`.
 
 A take conditioned on an earlier shot may use `{shot_id, version, use: "preceding_cut_frame", frame_index}` (or `selected_end_frame`). Each dependency identifies exactly one asset or shot. Validate target kind/version and cycles; propagate stale versions and change impact through shot continuations as well as assets. Save the actual extracted guide image locally in provenance; naming a frame does not prove it was supplied.
 
@@ -148,6 +151,10 @@ History entries of kind `user_feedback` keep `user_words` (verbatim) beside `int
 Store scene-wide physical phases and cut/attention purposes in production documents or per-shot plans. Keep intended states separate from observed take results. Quality records should identify actual take/time range, review mode, observed defect and pass-for-demo/revise/reject/unassessed outcome. Do not overwrite historical failures with planned fixes or equate structural validation with motion/story approval.
 
 Optional `production` holds stage descriptions, capability assumptions, render/finish profiles, and design-document links. Optional per-shot `production_plan` holds `route`, `reason`, `action`, `camera`, `layout`, `finish`, and `acceptance` criteria. Keep these intended next-iteration choices separate from existing versions' actual provenance. See [production-design.md](production-design.md) for stage contracts and change impact.
+
+`production_plan.positions` is one line on where everyone is when the shot starts. `production_plan.references` lists the assets a shot uses. `production_plan.looks` chooses which of their versions it uses: `{"MINA": [{"version": "v002", "when": "start"}, {"version": "v005", "when": "end"}]}`. `when` is `start`, `end` or empty for the whole shot. An asset without an entry uses its `selected` version. Before you make a take, read `looks` and send every chosen picture. Name each one in the prompt with its time in the shot, and pin its version in the take's `inputs`. When a shot needs another side, mood or outfit, add a version with a short `look` name, such as `"look": "angry"`, and put it in that shot's `looks`. Leave `selected` as it is, because every other shot uses it. The producer sets the same fields in the film editor.
+
+The editor keeps its Undo steps in `work/editor/steps.json`. Do not edit or delete that file.
 
 For motion planning, `production_plan` may include `reference_strategy`, `motion_entry` and `handles`. These are descriptions of intended roles, action already underway and handle budgets, not executable API fields. Pin actual conditioning guides in take inputs/provenance with role, frame index/time and strength, plus local image paths when created. Record actual editorial source in/out frames, fps and duration on the take; keep source and timeline times distinct. `storyboard_image` can identify an explicit planned frame independently of a take's reference/preview. All registered live media must stay inside the project and exist.
 

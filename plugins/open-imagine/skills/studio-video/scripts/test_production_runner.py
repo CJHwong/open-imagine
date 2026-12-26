@@ -2,11 +2,13 @@
 
 import base64
 import copy
+import io
 import json
 import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -14,6 +16,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).parent))
 import production_runner as runner
 import review
+from PIL import Image
 from test_review import PASSING_VERDICT, make_project
 
 
@@ -88,6 +91,94 @@ class ProductionRunnerTests(unittest.TestCase):
                     runner.gate_job(self.project, self.job)
                 p.write_bytes(name.encode())
         self.slot.call.assert_not_called()
+
+    def test_a_delegated_film_needs_no_board_approval(self):
+        self.project.write_text(json.dumps(review.delegate(self.data, "You take over from here.", 6, 2)))
+        self.slot.call.side_effect = TimeoutError("stop after capturing request")
+        with self.assertRaises(TimeoutError):
+            runner.run_job(self.slot, self.project, self.job)
+        self.slot.call.assert_called_once()
+
+    def test_a_delegated_film_stops_at_its_limit(self):
+        self.project.write_text(json.dumps(review.delegate(self.data, "You take over from here.", 1, 1)))
+        earlier = self.root / "earlier.mp4.run"
+        earlier.mkdir()
+        (earlier / "submitted.json").write_text(json.dumps({"kind": "video", "shot": "SH01"}))
+        with self.assertRaisesRegex(RuntimeError, "budget exhausted"):
+            runner.run_job(self.slot, self.project, self.job)
+        self.slot.call.assert_not_called()
+
+    def ambience(self, number=1, width=512):
+        name = f"RAIN-{number}"
+        if not any(one["id"] == name for one in self.data["assets"]):
+            self.data["assets"].append({"id": name, "kind": "ambience", "versions": [], "selected": None})
+        self.project.write_text(json.dumps(self.data))
+        request = {"kind": "video", "mode": "generate", "seed": 1, "width": width}
+        return {"name": name, "out": f"{name}.mp4", "allowance_seconds": 0, "request": request, "asset": name}
+
+    def test_an_ambience_is_no_take_of_a_shot(self):
+        self.data["settings"] = {}
+        for number in range(3):
+            job = self.ambience(number)
+            self.slot.call.side_effect = TimeoutError("stop after capturing request")
+            with self.assertRaises(TimeoutError):
+                runner.run_job(self.slot, self.project, job)
+        self.assertEqual(self.slot.call.call_count, 3, "neither the gate nor the limit on takes is about a sound")
+        self.data["settings"] = {"video_attempt_limit": 1, "video_attempts_per_shot": 1}
+        self.project.write_text(json.dumps(self.data))
+        runner.require_budget(self.project, self.job)
+
+    def test_a_large_clip_is_no_ambience(self):
+        with self.assertRaisesRegex(ValueError, "differs"):
+            runner.gate_job(self.project, self.ambience(width=1280))
+
+    def test_a_job_the_server_did_not_take_counts_as_no_take(self):
+        self.project.write_text(json.dumps(review.delegate(self.data, "You take over from here.", 1, 1)))
+        refused = urllib.error.URLError(ConnectionRefusedError(61, "refused"))
+        for number, error in enumerate((runner.live.Away("off"), runner.live.Refused("422 bad prompt"), refused)):
+            self.slot.call.side_effect = error
+            with self.subTest(error=error), self.assertRaises(type(error)):
+                runner.run_job(self.slot, self.project, {**self.job, "out": f"take-{number}.mp4"})
+        runner.require_budget(self.project, self.job)
+        self.assertTrue((self.root / "take-0.mp4.run/not-taken.json").is_file())
+
+    def test_a_result_is_fetched_again_after_a_run_was_killed_during_the_download(self):
+        folder, out = self.root / "take.mp4.run", self.root / "take.mp4"
+        folder.mkdir()
+        (folder / "terminal.json").write_text("{}")
+        making = Mock(kind="video", folder=folder)
+        self.slot.call.side_effect = [json.dumps({"status": "succeeded", "id": "op1"}).encode(), b"film"] * 2
+        with patch.object(runner, "validate_media"):
+            runner.collect(self.slot, "op1", out, making)
+            runner.collect(self.slot, "op1", out, making)
+        self.assertEqual(out.read_bytes(), b"film")
+        self.assertEqual([path.name for path in self.root.glob("*.part")], [])
+        self.slot.call.side_effect = [json.dumps({"status": "succeeded", "id": "op2"}).encode(), b"another film"]
+        with patch.object(runner, "validate_media"), self.assertRaisesRegex(RuntimeError, "could not be saved"):
+            runner.collect(self.slot, "op2", out, making)
+        self.assertEqual(out.read_bytes(), b"film", "a take is never written over")
+
+    def picture_of(self, backend):
+        """One picture job. The server answers with a grey picture that carries a grid of two pixels."""
+        grid, answer = Image.new("RGB", (32, 32)), io.BytesIO()
+        grid.putdata([(120,) * 3 if (x + y) % 2 else (100,) * 3 for y in range(32) for x in range(32)])
+        grid.save(answer, "PNG")
+        result = {"images": [{"png_base64": base64.b64encode(answer.getvalue()).decode()}]}
+        self.slot.call.side_effect = [b'{"id": "op"}', b'{"status": "succeeded"}', json.dumps(result).encode()]
+        job = {"name": "photo", "out": "photo.png", "allowance_seconds": 0, "references": []}
+        job["request"] = {"kind": "image", "backend": backend, "seed": 1, "prompt": "sand"}
+        runner.run_job(self.slot, self.project, job)
+        runner.run_job(self.slot, self.project, job)  # finished work is recognised, and nothing is asked again
+        return (self.root / "photo.png").read_bytes(), answer.getvalue()
+
+    def test_the_grid_of_the_picture_model_is_taken_away(self):
+        saved, answer = self.picture_of("qwen_image_2_1_turbo")
+        inside = Image.open(io.BytesIO(saved)).crop((1, 1, 31, 31))
+        self.assertEqual(inside.getextrema(), ((110, 110),) * 3)
+        self.assertEqual((self.root / "photo.png.run/answer.png").read_bytes(), answer)
+
+    def test_a_picture_of_another_model_stays_as_it_came(self):
+        self.assertEqual(*self.picture_of("minimax_h3_image"))
 
     def test_no_inline_or_external_audio(self):
         for track in ({"path": "../elsewhere.wav"}, {"path": "SH01.png", "data": "inline"}):
@@ -235,7 +326,7 @@ class ProductionRunnerTests(unittest.TestCase):
             folder = self.root / f"prior-{number}"
             folder.mkdir()
             runner.save(folder / "submitted.json", {"kind": "video", "shot": "SH01"})
-        with self.assertRaisesRegex(RuntimeError, "budget exhausted"):
+        with self.assertRaisesRegex(RuntimeError, "budget exhausted.*SH01 has 2 of its 2 takes.*film 2 of"):
             runner.run_job(self.slot, self.project, self.job)
         self.slot.call.assert_not_called()
 
