@@ -49,7 +49,9 @@ function drawBar() {
   const name = $('name').querySelector('.ui-name');
   name.textContent = name.title = document.title = project.manifest.title || project.manifest.id;
   $('undo').disabled = !project.done.length; $('redo').disabled = !project.undone.length;
-  $('state').textContent = project.conflict ? 'Not saved' : project.dirty ? 'Saving' : 'Saved';
+  $('state').textContent = project.conflict || project.saveFailed ? 'Not saved' : project.dirty ? 'Saving' : 'Saved';
+  $('retry-save').hidden = !project.saveFailed || !!project.conflict;
+  $('conflict').hidden = !project.conflict;
   $('total').textContent = timecode(project.length);
   $('open-adjust').disabled = !hasFacts(); $('open-adjust').setAttribute('aria-pressed', String(app.side === 'adjust'));
   $('play').replaceChildren(icon(player.playing ? 'pause' : 'play')); $('play').setAttribute('aria-label', player.playing ? 'Pause' : 'Play');
@@ -514,7 +516,7 @@ async function save() {
   const {project} = app, mine = exporting = {}, face = $('export').lastElementChild;
   delete $('export').dataset.folds;
   try {
-    await project.save();
+    if (!await project.save() || project.dirty) return;
     const [wide, tall] = app.size().map(side => side - side % 2), blob = await render(project, [wide, tall], share => { if (mine.stop) throw new DOMException('Stopped', 'AbortError'); face.textContent = `${Math.round(share * 100)}%, stop`; });
     const slug = project.manifest.id.replace(/-\d{4}-\d\d-\d\d$/, ''), taken = (await project.folder.names('08-exports')).map(([name]) => Number(/-v(\d+)\.mp4$/.exec(name)?.[1] || 0)), path = `08-exports/${slug}-v${String(Math.max(0, ...taken) + 1).padStart(3, '0')}.mp4`;
     await project.folder.write(path, blob);
@@ -613,8 +615,25 @@ Object.assign(globalThis, {editorOpen: openHandle, editorCreate: (handle, facts)
 // ---- Buttons and keys ----------------------------------------------------------------------------------------------------
 const on = (id, act) => { $(id).onclick = event => attempt(() => act(event)); };
 on('open', chooseFolder);
-async function leave() { const handle = app.project?.folder.handle; delete sessionStorage.film; await app.project?.save(); close(); if (handle) await sketch(handle); await drawStart(); }
-on('home', () => history.back());
+let leaving = false;
+async function leave() {
+  if (leaving) return;
+  const {project} = app;
+  leaving = true;
+  try {
+    if (!await project.save() || project.dirty || app.project !== project) return;
+    delete sessionStorage.film;
+    close();
+    await sketch(project.folder.handle);
+    await drawStart();
+  } finally {
+    leaving = false;
+    // Back already popped the film entry. Keep the editor and make Back usable again.
+    if (app.project === project && !history.state?.film) history.pushState({film: true}, '');
+  }
+}
+on('home', () => { if (!leaving) history.back(); });
+on('retry-save', () => app.project.save());
 addEventListener('popstate', event => { if (!event.state?.film && app.project) attempt(leave); else if (event.state?.film && !app.project) history.back(); });
 on('undo', () => app.project.undo()); on('redo', () => app.project.redo()); on('export', save);
 /** The words make room for the picture, or come back. The page remembers it. */
@@ -641,7 +660,7 @@ const opens = (button, id, make) => on(button, event => showWindow(id, $(button)
 opens('name', 'film-facts', filmParts); opens('help', 'guide', guideParts); on('open-adjust', () => beside(app.side !== 'adjust', app.adjust)); on('agent', () => beside(!app.notes.open, app.notes.show));
 addEventListener('pointerdown', event => { if (event.target.closest?.('#box, #takes')) holding(true); }, true);
 for (const name of ['pointerup', 'pointercancel']) addEventListener(name, () => setTimeout(() => holding(false)), true);
-on('theirs', async () => { $('conflict').hidden = true; await app.project.resolve(true); }); on('mine', async () => { $('conflict').hidden = true; await app.project.resolve(false); });
+on('theirs', () => app.project.resolve(true)); on('mine', () => app.project.resolve(false));
 const KEYS = {
   ' ': () => $('play').click(), s: () => app.split(), n: () => $('snap').click(), '+': () => line.zoom(line.scale * 1.4), '=': () => line.zoom(line.scale * 1.4), '-': () => line.zoom(line.scale / 1.4), '0': () => line.fit(),
   ArrowLeft: event => app.seek(player.time - (event.shiftKey ? 1 : 1 / FPS)), ArrowRight: event => app.seek(player.time + (event.shiftKey ? 1 : 1 / FPS)), Home: () => app.seek(0), End: () => app.seek(app.project.length),

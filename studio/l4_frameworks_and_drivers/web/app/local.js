@@ -1,5 +1,5 @@
 // Answers the page's questions from this browser.
-import {ask, keep, models, plan, stop, work, newId} from './make.js';
+import {ask, askAll, discard, keep, models, plan, retry, stop, visibleJob, work, newId} from './make.js';
 import {strip} from './media.js';
 import {prepare} from './import.js';
 import {waveStrip} from './sound.js';
@@ -26,10 +26,10 @@ export const local = {
     for (const row of found) if (!row.removed) rows.set(row.id, row);
     return [...rows.values()].sort((a, b) => b.at - a.at).map(({blob, thumb, peaks: _, ...facts}) => facts);
   },
-  jobs: async () => (await store.all('jobs')).filter(job => job.state !== 'cancelled').sort((a, b) => b.at - a.at).map(({steps, ...job}) => job),
-  models, ask, stop,
+  jobs: async () => (await store.all('jobs')).filter(job => job.state !== 'cancelled').sort((a, b) => b.at - a.at).map(visibleJob),
+  models, ask, askAll, retry, stop,
   plan: wish => plan(wish, (wish.media || []).map(one => ({...one, item: rows.get(one.id)}))),
-  dismiss: id => store.drop('jobs', id),
+  dismiss: id => stop(id, 'failed'),
   /** `making` is what the box is set to make. Without that hint a long sound is taken for music, and the person can say otherwise. */
   async upload(given, making) {
     const file = await prepare(given);
@@ -63,10 +63,10 @@ export const local = {
     }
     return rows.size;
   },
-  /** Work that is under way goes on. A failed job goes, since it holds the words it was asked with. */
   async clear() {
-    await store.clear('items');
-    for (const job of await store.all('jobs')) if (job.state !== 'working') await store.drop('jobs', job.id);
+    const jobs = await store.erase();
+    for (const job of jobs) discard(job);
+    rows.clear();
     for (const url of links.values()) URL.revokeObjectURL(url);
     links.clear();
   },

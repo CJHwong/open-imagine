@@ -14,7 +14,7 @@ const END = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'vid
 const SPEAKING = 'One continuous close shot of this person speaking to the camera, natural blinking, lips following every word, then resting closed. The camera holds still.';
 localStorage.studioKey ||= [...crypto.getRandomValues(new Uint8Array(32))].map(one => one.toString(16).padStart(2, '0')).join('');
 const wait = time => new Promise(resolve => setTimeout(resolve, time));
-export const newId = () => `${Date.now()}-${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`;
+export function newId() { return `${Date.now()}-${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`; }
 
 class Refused extends Error {}
 class Lost extends TypeError {}   // no answer: the line dropped, or the page is closing. A caller can wait on a TypeError
@@ -149,11 +149,15 @@ async function handIn(mine, mark, build, save) {
 /** One Studio operation of a job. A step that finished is not run again after a reload. */
 async function step(job, name, doing, build) {
   const steps = job.steps ??= {}, mine = steps[name] ??= {};
-  const save = async more => { Object.assign(job, more); const now = await store.get('jobs', job.id); if (!now || now.state === 'cancelled') { await forget(mine); throw new Stopped(); } await store.put('jobs', job); };
+  const save = async more => {
+    Object.assign(job, more);
+    if (!await store.changeJob(job.id, 'working', () => job)) throw new Stopped();
+  };
   if (mine.blob) return mine.blob;
   if (!mine.operation) {
     mine.operation = await handIn(mine, `${job.id}-${name}`, build, save);
-    await save({doing: 'In line', size: '', operation: mine.operation});
+    try { await save({doing: 'In line', size: '', operation: mine.operation}); }
+    catch (error) { if (error instanceof Stopped) discard(job); throw error; }   // erased during submission
   }
   for (;;) {
     let record;
@@ -161,7 +165,7 @@ async function step(job, name, doing, build) {
     catch (error) { if (error instanceof Refused) throw error; await save({doing: 'Reconnecting to the server'}); await wait(4000); continue; }   // the server still works on it
     if (record.lora_skips?.length) mine.notes = {loraSkips: record.lora_skips};   // sent with the finished job
     if (record.status === 'succeeded') break;
-    if (['failed', 'cancelled', 'canceled', 'interrupted'].includes(record.status)) { await forget(mine); throw record.status === 'failed' ? new Refused(record.error || 'The engine stopped.') : new Stopped(); }
+    if (['failed', 'cancelled', 'canceled', 'interrupted'].includes(record.status)) { throw record.status === 'failed' ? new Refused(record.error || 'The engine stopped.') : new Stopped(); }
     const running = record.status === 'running';
     if (record.memory_check) job.memory = record.memory_check;
     if (record.progress?.total) mine.moving = true;   // finishing work after the last step reports no steps either
@@ -175,8 +179,7 @@ async function step(job, name, doing, build) {
   }
   mine.blob = made.type.startsWith('video/') ? await label(made) : made;
   if (job.wish.kind === 'song') mine.notes = await notesOf(mine.operation, studio, job.wish.options?.abc);
-  await store.put('jobs', job);
-  await forget(mine);
+  await save({});   // keep the server copy until the gallery transaction commits
   return mine.blob;
 }
 /** Take the job and its result off the server. It also expires there within the hour. */
@@ -223,23 +226,65 @@ const DO = {
   join: (job, wish, used) => join(used.map(({item}) => item.blob), [used[0].item.width, used[0].item.height]),
 };
 Object.assign(DO, songJobs({step, bodyOf, bytes, Refused}));
+async function describe(blob, kind, more) {
+  const type = END[blob.type] ? blob.type : TYPE[kind], id = more.id || newId();
+  return {id, kind, at: Date.now() / 1000, made: true, project: 'Library', name: `${id}.${END[type]}`, stack: id, blob: blob.type === type ? blob : new Blob([blob], {type}), ...more, ...await read(blob, kind)};
+}
 export async function keep(blob, kind, more) {
-  const type = END[blob.type] ? blob.type : TYPE[kind], id = more.id || newId(), row = {id, kind, at: Date.now() / 1000, made: true, project: 'Library', name: `${id}.${END[type]}`, stack: id, blob: blob.type === type ? blob : new Blob([blob], {type}), ...more, ...await read(blob, kind)};
+  const row = await describe(blob, kind, more);
   await store.put('items', row);
   return row;
+}
+// If even the failure notice will not fit, leave the last checkpoint on disk and
+// pause it in this tab. Reload can still resume from the same private operation.
+const paused = new Map();
+export function visibleJob({steps, ...job}) { return {...job, ...paused.get(job.id)}; }
+export async function retry(id) {
+  if (paused.delete(id)) return;
+  await store.changeJob(id, 'failed', ({error, resumable, ...job}) => ({...job, state: 'working', doing: 'Saving it'}));
+}
+const stepsOf = job => Object.values(job.steps || {});
+async function release(job) {
+  await Promise.all(stepsOf(job).map(forget));
+}
+/** The library has already let this job go. A disconnected server cannot block Erase. */
+export async function discard(job) {
+  paused.delete(job.id);
+  if (job.state === 'working' && job.operation) await studio(`operations/${job.operation}/cancel`, {body: {}}).catch(error => console.warn('Already over:', error.message));
+  await release(job);
 }
 async function finish(job) {
   const {wish} = job;
   try {
-    const rows = await Promise.all((wish.media || []).map(async one => ({...one, item: await store.get('items', one.id)})));
-    if (rows.some(one => !one.item)) throw new Refused('Something this was made from has been removed.');
-    const blob = await DO[wish.do || 'run'](job, wish, rows), {mask, ...recipe} = wish;
-    const item = await keep(blob, wish.kind, {id: job.id, text: wish.text, recipe, stack: wish.batch || wish.takeOf || job.id, ...job.steps?.main?.notes, ...job.started && {took: Date.now() / 1000 - job.started}, ...job.memory && {memory: job.memory}});
-    await store.put('jobs', {id: job.id, at: job.at, state: 'done', wish: {kind: wish.kind}, item: item.id});
+    // A submitted operation needs no inputs to fetch its result. The user may have
+    // removed them to make room. Redo still needs the original clip for the splice.
+    const main = job.steps?.main, submitted = main?.operation || main?.blob;
+    const action = submitted && ['talk', 'effect', 'art'].includes(wish.do) ? 'run' : wish.do || 'run';
+    const inputs = submitted && ['run', 'compose', 'render', 'mash', 'retake'].includes(action) ? [] : wish.media || [];
+    const rows = await Promise.all(inputs.map(async one => ({...one, item: await store.get('items', one.id)})));
+    if (rows.some(one => !one.item)) throw new Error('Something this was made from has been removed.');
+    const blob = await DO[action](job, wish, rows), {mask, ...recipe} = wish;
+    const item = await describe(blob, wish.kind, {id: job.id, text: wish.text, recipe, stack: wish.batch || wish.takeOf || job.id, ...job.steps?.main?.notes, ...job.started && {took: Date.now() / 1000 - job.started}, ...job.memory && {memory: job.memory}});
+    const completed = {id: job.id, at: job.at, state: 'done', wish: {kind: wish.kind}, item: item.id};
+    if (await store.changeJob(job.id, 'working', () => completed, item)) await release(job);
   } catch (error) {
-    if (error instanceof Stopped) { await store.drop('jobs', job.id); return; }
+    if (error instanceof Stopped) {
+      if (await store.changeJob(job.id, 'working', () => null)) await release(job);
+      return;
+    }
     console.error(error);
-    await store.put('jobs', {id: job.id, at: job.at, wish, state: 'failed', error: error.message});
+    const resumable = stepsOf(job).some(step => step.operation || step.blob) && !(error instanceof Refused);
+    const notice = {state: 'failed', error: error.message, resumable};
+    try {
+      // Reuse the last durable checkpoint. If the blob itself did not fit, that
+      // checkpoint has its operation ID and Retry fetches it without a new POST.
+      const failed = saved => ({...(resumable ? saved : {id: job.id, at: job.at, wish}), ...notice});
+      const before = await store.changeJob(job.id, 'working', failed);
+      if (before && !resumable) await release(job);
+    } catch (failure) {
+      console.warn('The job is paused:', failure.message);
+      paused.set(job.id, notice);
+    }
   }
 }
 /** One tab does the work, whichever holds the lock. The others read the same job list. */
@@ -250,20 +295,21 @@ export function work(name = 'open-imagine-work') {
     working = true;
     for (;;) {
       if (name !== 'open-imagine-work' && !store.forgetting()) { working = false; work(); return; }   // the list is shared with other tabs again
-      const next = (await store.all('jobs')).filter(job => job.state === 'working').sort((a, b) => a.at - b.at)[0];
+      const next = (await store.all('jobs')).filter(job => job.state === 'working' && !paused.has(job.id)).sort((a, b) => a.at - b.at)[0];
       if (next) await finish(next); else await wait(500);
     }
   });
 }
-export async function ask({count = 1, ...wish}) {
-  const batch = count > 1 ? newId() : undefined, seed = wish.seed ?? crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
-  for (let index = 0; index < count; index++) await store.put('jobs', {id: newId(), at: Date.now() / 1000 + index / 1000, state: 'working', doing: 'In line', wish: {...wish, batch, seed: seed + index}});
+export function ask(wish) { return askAll([wish]); }
+export function askAll(wishes) {
+  let at = Date.now();
+  return store.enqueue(wishes.flatMap(({count = 1, ...wish}) => {
+    const batch = count > 1 ? newId() : undefined, seed = wish.seed ?? crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
+    return Array.from({length: count}, (_, index) => ({id: newId(), at: at++ / 1000, state: 'working', doing: 'In line', wish: {...wish, batch, seed: seed + index}}));
+  }));
 }
-export async function stop(id) {
-  const job = await store.get('jobs', id);
-  if (job?.state !== 'working') return;
-  await store.put('jobs', {...job, state: 'cancelled'});
-  if (job.operation) await studio(`operations/${job.operation}/cancel`, {body: {}}).catch(error => console.warn('Already over:', error.message));
-  if (!job.operation) await store.drop('jobs', id);
+export async function stop(id, state = 'working') {
+  const job = await store.changeJob(id, paused.has(id) ? 'working' : state, () => null);
+  if (job) discard(job);
 }
 export {studio, bodyOf, gridOf, forget};

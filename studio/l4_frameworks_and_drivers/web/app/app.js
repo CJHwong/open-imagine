@@ -359,7 +359,7 @@ async function make(event) {
   const now = current(), {wish, count, each} = wishNow(), marked = lift();
   wish.about = Math.round(about / count) || 0;
   const wishes = each ? wish.media.map(one => ({...wish, media: [one], text: wordsFor(one, wish.text)})) : [wish];
-  for (const one of wishes) await local.ask({...one, count});
+  await local.askAll(wishes.map(one => ({...one, count})));
   const used = [...state.used], pinned = now.action.id;   // words and inputs stay, so the next try is one change away
   Object.assign(state, {kind: '', project: '', find: '', model_find: '', mode_find: '', starred: false});
   $('find').value = '';   // so the new one is in sight
@@ -457,12 +457,19 @@ async function refresh() {
   state.jobs = jobs;
   tell(jobs);
   if (fresh) await load(); else if (busy || different) drawWall();
+  if (different && !state.items.length && !busy) await drawKept();
 }
 async function follow() {
   if (!state.models.length) try { await readModels(); } catch (error) { console.warn('Still no model list:', error.message); }   // the server was away when the page opened
   await attempt(refresh); setTimeout(follow, 1500); }
 const megabytes = size => size < 1e6 ? 'under 1 MB' : size < 1e9 ? `${Math.round(size / 1e6)} MB` : `${(size / 1e9).toFixed(1)} GB`;
-async function drawKept() { $('kept-facts').textContent = `${state.items.length} item${state.items.length === 1 ? '' : 's'}, ${megabytes(await local.size())}. Clearing this browser's data erases them.`; $('kept-save').disabled = $('kept-zip').disabled = !state.items.length; $('kept-clear').disabled = !state.items.length && !await hasEarlier(); $('kept-save').hidden = !window.showDirectoryPicker; }
+async function drawKept() {
+  $('kept-facts').textContent = `${state.items.length} item${state.items.length === 1 ? '' : 's'}, ${megabytes(await local.size())}. Clearing this browser's data erases them.`;
+  $('kept-save').disabled = $('kept-zip').disabled = !state.items.length;
+  $('kept-save').hidden = !window.showDirectoryPicker;
+  $('kept-clear').disabled = !state.items.length && !$('text').value && !$('lyrics').value && !(await local.jobs()).length && !await hasEarlier();
+}
+$('prefs-open').addEventListener('click', () => attempt(drawKept));
 $('kept-save').onclick = () => attempt(async () => { try { toast(`Saved ${await local.saveAll()} items with their settings.`); } catch (error) { if (error.name !== 'AbortError') throw error; } });
 $('kept-zip').onclick = () => attempt(() => save(state.items, true));
 $('kept-back').onchange = event => attempt(async () => { $('kept').hidePopover?.(); await bringBack([...event.target.files]); event.target.value = ''; });
@@ -471,8 +478,9 @@ $('kept-no').onclick = () => { $('kept-sure').hidden = true; };
 async function eraseAll() {
   if (!isSample()) await eraseEarlier();   // a sample gallery never touches what is really kept
   await local.clear();
-  state.used = []; state.template = null;
+  Object.assign(state, {used: [], roles: {}, values: {}, pinned: null, mask: null, template: null});
   $('text').value = $('lyrics').value = '';
+  if (!isSample()) localStorage.removeItem('draft');
   await load();
   await refresh();
   redraw();   // the draft is written again, now without words

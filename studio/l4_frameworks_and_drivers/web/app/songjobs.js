@@ -29,7 +29,6 @@ export const songJobs = ({step, bodyOf, bytes, Refused}) => ({
       if (brief.prompt?.trim()) words = coverImagePrompt(brief.prompt);
     } catch (error) { if (!(error instanceof Refused)) throw error; console.warn('The cover uses the lyrics as they are:', error.message); }
     const first = JSON.parse(await (await step(job, 'main', 'Painting the cover', () => ({kind: 'image', backend: wish.model, mode: 'generate', prompt: words, count: 1, seed: wish.seed, ...wish.options}))).text()).images[0];
-    await store.put('items', {...await store.get('items', wish.song), art: job.id});
     return bytes(first.png_base64, 'image/png');
   },
   trimSound: (job, wish, used) => cutSound(used[0].item.blob, wish.part),
