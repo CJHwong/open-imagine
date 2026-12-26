@@ -85,5 +85,6 @@
   "saveTooLarge": "檔案太大。",
   "saveNotWhole": "檔案沒有完整傳到手機。",
   "saveNoSpace": "手機儲存空間不足，這個檔案需要 {size} MB。",
-  "saveNotWritten": "Android 沒有寫入檔案。"
+  "saveNotWritten": "Android 沒有寫入檔案。",
+  "couldNotShare": "無法分享：{error}"
 }

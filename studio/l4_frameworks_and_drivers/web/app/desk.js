@@ -3,6 +3,7 @@ import {$, attempt, describe, local, src, state, toast} from './base.js';
 import {b64} from './media.js';
 import {closeMenu, context, menuOpen, openMenu} from './context.js';
 import {save, select, star, toggle} from './library.js';
+import {handOver} from './status.js';
 import {close, removeOpen, toggleMark} from './stage.js';
 import {stacks} from './wall.js';
 
@@ -44,6 +45,7 @@ function choices(item) {
     item.made && item.text && clipboard?.writeText && ['Copy words', 'text', async () => { await clipboard.writeText(item.text); toast('Words copied.'); }],
     item.kind === 'picture' && (appClipboard() || clipboard)?.write && ['Copy picture', 'image', () => copyPicture(item)],
     ['Save', 'download', () => save([item])],
+    appClipboard()?.shares && ['Share', 'share', async () => { const file = await local.file(item.id); await handOver(file.blob, file.name, true); }],
     null,
     [item.starred ? 'Not a favourite' : 'Favourite', 'star', async () => { await star([item]); if (state.open?.id === item.id) { state.open = state.items.find(one => one.id === item.id); $('star').setAttribute('aria-pressed', String(!!state.open.starred)); } }],
     !state.open && ['Select', 'picked', () => { select(true); toggle(stackOf(item)); }],
@@ -65,6 +67,7 @@ addEventListener('contextmenu', event => {
 // ---- One press outside closes a menu, and does nothing else ---------------------------------------------------
 let swallow = false, timer = 0, start = null;
 document.addEventListener('pointerdown', event => {
+  if (carried) carried.held = false;   // a second finger, or a new touch after an end that the page never got
   const open = document.querySelector(LISTS), outside = open && !open.contains(event.target), button = event.target.closest?.('button');
   swallow = !!outside && !event.target.closest?.('[popovertarget]') && (open === context && event.button === 0 || PHONE.matches || !!button?.id && button.id === $('menu').dataset.from && open === $('menu'));
   if (outside && open === context) closeMenu();
@@ -73,10 +76,10 @@ document.addEventListener('pointerdown', event => {
   const item = event.pointerType === 'touch' && event.isPrimary && !outside && !state.picked && !event.target.closest('.use, .star, button:not(.open), canvas, .split, input') && itemOf(event.target);
   if (!item) return;
   start = [event.clientX, event.clientY];
-  timer = setTimeout(() => { swallow = true; navigator.vibrate?.(8); openContext(item, ...start); }, HOLD);
+  timer = setTimeout(() => { swallow = true; navigator.vibrate?.(8); openContext(item, ...start); if (goesOut(item)) pickUp(item, start); }, HOLD);
 }, true);
 document.addEventListener('pointermove', event => { if (start && Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 10) { clearTimeout(timer); start = null; } }, true);
-for (const over of ['pointerup', 'pointercancel']) document.addEventListener(over, () => clearTimeout(timer), true);
+for (const over of ['pointerup', 'pointercancel']) document.addEventListener(over, () => { clearTimeout(timer); if (carried) carried.held = false; }, true);
 document.addEventListener('click', event => { if (swallow && event.isTrusted) { swallow = false; event.preventDefault(); event.stopPropagation(); } }, true);
 
 // ---- Back closes what is open, one thing for each press -----------------------------------------------------------
@@ -150,6 +153,7 @@ document.addEventListener('touchcancel', settle);
 // ---- Dragging a thing from the gallery into the box ----------------------------------------------------------------
 let dragged = null;
 document.addEventListener('dragstart', event => {
+  if (start && goesOut(itemOf(event.target))) { event.preventDefault(); return; }   // the app carries it, below
   dragged = event.target.matches?.('.tile[data-id]') ? itemOf(event.target) : null;
   if (!dragged) { if (!event.target.closest?.(TEXT)) event.preventDefault(); return; }
   event.dataTransfer.effectAllowed = 'copy';
@@ -165,6 +169,37 @@ addEventListener('drop', event => {
   document.body.classList.remove('dragging');
   if (event.target.closest?.('#box, #panel') && !state.used.some(one => one.id === dragged.id)) acts.use(dragged);
 }, true);
+
+// ---- Hold a picture and move the finger: it leaves for another app -------------------------------------------------------
+// The WebView's own drag carries only words, so the phone app starts one that carries the file. It can end in the box too.
+let carried = null;
+const goesOut = item => item?.kind === 'picture' && !!appClipboard()?.drag;
+function pickUp(item, from) {
+  const ready = local.file(item.id).then(async ({blob, name}) => { await appClipboard().offer(await b64(blob), name); return true; }).catch(error => { console.warn('The picture stays here:', error.message); return false; });
+  carried = {item, from, ready, held: true};
+}
+document.addEventListener('touchmove', event => {
+  if (!carried?.held) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const {clientX, clientY} = event.touches[0];
+  if (Math.hypot(clientX - carried.from[0], clientY - carried.from[1]) > 16) takeOut(carried);
+}, {passive: false, capture: true});
+async function takeOut(leaving) {
+  if (leaving.gone) return;
+  leaving.gone = true;
+  swallow = false;   // no click follows a finger that moved
+  settle();
+  closeMenu();
+  if (!await leaving.ready || !leaving.held) return;   // the finger let go while the file was on its way
+  dragged = leaving.item;
+  document.body.classList.add('dragging');
+  try { await appClipboard().drag(); }
+  finally {
+    document.body.classList.remove('dragging');
+    setTimeout(() => { if (dragged === leaving.item) dragged = null; }, 500);   // the drop in the box and this answer come by two roads
+  }
+}
 
 // ---- Keys and clicks a desktop expects -------------------------------------------------------------------------------
 let anchor = null;

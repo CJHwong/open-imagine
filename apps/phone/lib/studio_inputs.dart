@@ -88,8 +88,13 @@ class StudioInputs with WidgetsBindingObserver {
     if (decoded['document'] != document) return;
     final method = decoded['method'];
     final Object? sent = decoded['base64'];
-    final writes = method == 'clipboardWrite' && sent is String;
-    if (method != 'clipboardDescribe' && method != 'clipboardRead' && !writes) {
+    final writes =
+        (method == 'clipboardWrite' || method == 'pictureOffer') &&
+        sent is String;
+    if (method != 'clipboardDescribe' &&
+        method != 'clipboardRead' &&
+        method != 'pictureDrag' &&
+        !writes) {
       return;
     }
     if (document != _document || !await _atStudio()) return;
@@ -99,7 +104,7 @@ class StudioInputs with WidgetsBindingObserver {
         'ok': true,
         'value': await _channel.invokeMethod<Object?>(
           method as String,
-          writes ? {'base64': sent} : null,
+          writes ? {'base64': sent, 'name': ?decoded['name']} : null,
         ),
       };
     } on PlatformException catch (error) {
@@ -144,12 +149,12 @@ const _clipboardScript = r'''
   const documentId = __STUDIO_DOCUMENT__;
   let serial = 0;
   const pending = new Map();
-  const request = (method, more) => new Promise((resolve, reject) => {
+  const request = (method, more, patience = 15000) => new Promise((resolve, reject) => {
     const id = ++serial;
-    const timer = setTimeout(() => {
+    const timer = patience && setTimeout(() => {
       pending.delete(id);
       reject(new Error('clipboard_timeout'));
-    }, 15000);
+    }, patience);
     pending.set(id, {resolve, reject, timer});
     StudioInputsBridge.postMessage(JSON.stringify({document: documentId, id, method, ...more}));
   });
@@ -166,6 +171,9 @@ const _clipboardScript = r'''
     describe: () => request('clipboardDescribe'),
     read: () => request('clipboardRead'),
     write: base64 => request('clipboardWrite', {base64}),
+    offer: (base64, name) => request('pictureOffer', {base64, name}),
+    drag: () => request('pictureDrag', {}, 0),   // answers when the finger lets go, however long that takes
+    shares: true,
   };
   window.dispatchEvent(new Event('studio-clipboard-changed'));
 })();

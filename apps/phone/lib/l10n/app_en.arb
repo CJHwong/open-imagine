@@ -210,5 +210,13 @@
       }
     }
   },
-  "saveNotWritten": "Android did not write the file"
+  "saveNotWritten": "Android did not write the file",
+  "couldNotShare": "Could not share: {error}",
+  "@couldNotShare": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  }
 }

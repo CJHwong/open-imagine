@@ -20,6 +20,7 @@ import java.util.concurrent.Executors
 
 class StudioInputs(private val activity: Activity, private val channel: MethodChannel) {
     private val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    private val drag = PictureDrag(activity)
     private val reader = Executors.newSingleThreadExecutor()
     private var microphoneResult: MethodChannel.Result? = null
     private var pickerResult: MethodChannel.Result? = null
@@ -41,6 +42,8 @@ class StudioInputs(private val activity: Activity, private val channel: MethodCh
             "clipboardDescribe" -> result.success(describeClipboard())
             "clipboardRead" -> readClipboard(result)
             "clipboardWrite" -> writeClipboard(call, result)
+            "pictureOffer" -> offerPicture(call, result)
+            "pictureDrag" -> drag.start { result.success(it) }
             else -> result.notImplemented()
         }
     }
@@ -144,22 +147,30 @@ class StudioInputs(private val activity: Activity, private val channel: MethodCh
 
     /** The WebView takes a picture from the page, reports success and copies nothing. */
     private fun writeClipboard(call: MethodCall, result: MethodChannel.Result) {
-        val encoded = call.argument<String>("base64")
-        if (encoded == null) {
-            result.error("clipboard_unreadable", "The page sent no picture.", null)
-            return
+        withPicture(call, result, { SharedFile.address(activity, SharedFile.put(activity, SharedFile.Way.CLIPBOARD, "open-imagine.png", it)) }) { uri ->
+            clipboard.setPrimaryClip(ClipData.newUri(activity.contentResolver, "Open Imagine", uri))
         }
+    }
+
+    private fun offerPicture(call: MethodCall, result: MethodChannel.Result) {
+        val name = call.argument<String>("name") ?: "open-imagine.png"
+        withPicture(call, result, { drag.prepare(name, it) }) {}
+    }
+
+    /** Decodes and writes off the main thread, then finishes on it. */
+    private fun <Made> withPicture(call: MethodCall, result: MethodChannel.Result, write: (ByteArray) -> Made, finish: (Made) -> Unit) {
+        val encoded = call.argument<String>("base64") ?: ""
         reader.execute {
             try {
-                val uri = SharedPicture.put(activity, Base64.decode(encoded, Base64.DEFAULT))
+                val made = write(Base64.decode(encoded, Base64.DEFAULT))
                 activity.runOnUiThread {
-                    clipboard.setPrimaryClip(ClipData.newUri(activity.contentResolver, "Open Imagine", uri))
+                    finish(made)
                     result.success(null)
                 }
             } catch (error: IOException) {
-                activity.runOnUiThread { result.error("clipboard_unwritable", error.message, null) }
+                activity.runOnUiThread { result.error("picture_unwritable", error.message, null) }
             } catch (error: IllegalArgumentException) {
-                activity.runOnUiThread { result.error("clipboard_unreadable", error.message, null) }
+                activity.runOnUiThread { result.error("picture_unreadable", error.message, null) }
             }
         }
     }

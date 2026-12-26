@@ -40,15 +40,15 @@
             android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
             android:foregroundServiceType="dataSync"
             android:exported="false" />
-        <!-- Not open to other apps by itself. The clipboard passes on the right to read one picture. -->
+        <!-- Not open to other apps by itself. A copy, a drag or a share passes on the right to read one file. -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.pictures"
+            android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/shared_pictures" />
+                android:resource="@xml/shared_files" />
         </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

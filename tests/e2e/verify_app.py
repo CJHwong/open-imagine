@@ -564,6 +564,69 @@ def check_phone_gallery(browser, problems):
     print("PASS nothing lies on the works of a phone, and picked works can be saved and removed")
 
 
+def check_carry_out(browser, problems):
+    """In the phone app a held picture leaves with the finger, and a hold without a move is the menu."""
+    context = browser.new_context(viewport={"width": 390, "height": 800}, has_touch=True, locale="en-US")
+    page = opened(context, "/", problems)
+    page.fill("#text", PROMPT)
+    page.click("#make")
+    page.locator('#places [data-place="wall"]').click()
+    expect(page.locator(FINISHED)).to_have_count(1, timeout=30000)
+    page.evaluate("""() => {
+      window.went = [];
+      window.StudioClipboard = {
+        offer: async (base64, name) => { went.push(`offer ${atob(base64).slice(1, 4)} ${name.split('.').pop()}`); },
+        drag: async () => { went.push('drag'); },
+      };
+    }""")
+    box = page.locator(FINISHED).bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + 60
+    finger = context.new_cdp_session(page)
+
+    def touch(kind, *spots):
+        finger.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": a, "y": b} for a, b in spots]})
+
+    menu = page.locator("#context")
+    touch("touchStart", (x, y))
+    expect(menu).to_be_visible()
+    touch("touchEnd")
+    page.wait_for_function("went.length === 1")
+    expect(menu).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+
+    page.evaluate("went.length = 0")
+    touch("touchStart", (x, y))
+    expect(menu).to_be_visible()
+    touch("touchStart", (x, y), (x + 60, y + 60))
+    for step in range(1, 5):
+        touch("touchMove", (x - 8 * step, y), (x + 60 + 8 * step, y + 60))
+    page.wait_for_timeout(300)
+    touch("touchEnd")
+    assert "drag" not in page.evaluate("went"), "a second finger takes the picture away"
+
+    page.evaluate("went.length = 0")
+    touch("touchStart", (x, y))
+    expect(menu).to_be_visible()
+    for step in range(1, 5):
+        touch("touchMove", (x + 8 * step, y + 8 * step))
+    page.wait_for_function("went.includes('drag')")
+    expect(menu).to_be_hidden()
+    touch("touchEnd")
+    assert page.evaluate("went") == ["offer PNG png", "drag"], page.evaluate("went")
+
+    # Android's drop and its answer to the drag come by two roads, so the answer can be first.
+    page.evaluate("""() => {
+      const files = new DataTransfer();
+      files.items.add(new File(['x'], 'copy.png', {type: 'image/png'}));
+      document.querySelector('#box').dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: files}));
+    }""")
+    expect(page.locator("#wall .tile[data-id].used")).to_have_count(1)
+    expect(page.locator("#wall .tile[data-id]")).to_have_count(1)  # the work itself, and no second copy
+    context.close()
+    print("PASS a held picture leaves with the finger, and a hold alone opens the menu")
+
+
 def check_unfolded(browser, problems):
     """On an unfolded phone the box is one row while the gallery scrolls, and whole when it is pressed."""
     context, page = phone(browser, problems, 750)
@@ -645,6 +708,19 @@ def check_phone_app(browser, problems):
     page.get_by_text("Copy picture", exact=True).click()
     expect(page.locator("#toast")).to_contain_text("Picture copied.")
     assert base64.b64decode(page.evaluate("copied")).startswith(b"\x89PNG"), "the app gets no picture to copy"
+    page.locator(FINISHED).click(button="right")
+    expect(page.get_by_text("Share", exact=True)).to_have_count(0)  # an older app would save the file instead
+    page.keyboard.press("Escape")
+    page.evaluate("""() => {
+      window.parts = [];
+      window.StudioBridge = {postMessage: word => parts.push(JSON.parse(word))};
+      window.StudioClipboard.shares = true;
+    }""")
+    page.locator(FINISHED).click(button="right")
+    page.get_by_text("Share", exact=True).click()
+    page.wait_for_function("parts.at(-1)?.kind === 'end'")
+    first = page.evaluate("parts[0]")
+    assert first["share"] is True and first["mime"] == "image/png" and first["name"].endswith(".png"), first
     context.close()
     print("PASS the phone app gets its connection button, its paste, and the ending of a run")
 
@@ -675,6 +751,8 @@ def main():
             check_phone_back(browser, problems)
             check_phone_gallery(browser, problems)
             check_unfolded(browser, problems)
+        if BROWSER in ("chrome", "chromium"):  # the touches come over its own protocol, and Android's WebView is one
+            check_carry_out(browser, problems)
         check_open_song(browser, problems)
         check_erase(context, problems)
         check_message(browser, problems)
