@@ -46,35 +46,49 @@ void main() {
 }
 
 void outcomeTests() {
-  test('the newest operation and its terminal status are read', () async {
+  test('the page key opens a private run, its id and its ending', () async {
+    final key = 'ab' * 32;
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     server.listen((request) async {
-      request.response.headers.contentType = ContentType.json;
+      final known = request.headers.value('X-Studio-Private-Key') == key;
+      final path = request.uri.path;
+      request.response.statusCode = known || path.endsWith('state') ? 200 : 404;
       request.response.write(
-        '{"active": null, "busy": false, "operations": ['
-        '{"id": "3f2a1b07c9", "status": "failed"},'
-        '{"id": "older", "status": "succeeded"}], "queue": {}, "studio": {}}',
+        !known
+            ? '{"active": null, "operations": []}'
+            : switch (path) {
+                '/api/v1/progress' =>
+                  '{"running": true, "kind": "image", "stage": "running", "step": 2, "total": 8}',
+                '/api/v1/state' => '{"active": {"id": "3f2a1b07c9"}}',
+                '/api/v1/operations/3f2a1b07c9' =>
+                  '{"kind": "image", "status": "failed"}',
+                '/api/v1/operations/5ab1' =>
+                  '{"kind": "video", "status": "running", "progress": {"stage": "running", "step": 1, "total": 4}}',
+                _ => '{}',
+              },
       );
       await request.response.close();
     });
 
-    final outcome = await readOutcome(server.port);
+    expect((await readProgress(server.port)).hidden, isTrue);
+    expect(await readActive(server.port), isNull);
+    final unknown = await readOperation(server.port, '3f2a1b07c9');
+    expect(
+      (unknown.failed, unknown.progress, unknown.outcome),
+      (false, null, null),
+    );
 
-    expect(outcome?.id, '3f2a1b07c9');
-    expect(outcome?.status, 'failed');
-    expect(outcome?.shortId, '3f2a1b07');
-  });
-
-  test('a state with no operation reads as nothing to name', () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => server.close(force: true));
-    server.listen((request) async {
-      request.response.write('{"active": null, "operations": []}');
-      await request.response.close();
-    });
-
-    expect(await readOutcome(server.port), isNull);
+    final reply = await readProgress(server.port, key: key);
+    expect(reply.progress?.percent, 25);
+    expect(await readActive(server.port, key: key), '3f2a1b07c9');
+    final over = await readOperation(server.port, '3f2a1b07c9', key: key);
+    expect(over.outcome?.status, 'failed');
+    expect(over.outcome?.shortId, '3f2a1b07');
+    final going = await readOperation(server.port, '5ab1', key: key);
+    expect((going.progress?.kind, going.progress?.percent), ('video', 25));
+    final broken = await readOperation(server.port, 'other', key: key);
+    expect(broken.failed, isTrue);
   });
 
   test(

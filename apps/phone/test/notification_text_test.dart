@@ -26,8 +26,15 @@ void main() {
     expect(RunNotifications.completionBody(outcome), contains('was stopped'));
   });
 
+  test('a run that the studio lost in a restart is named as stopped', () {
+    expect(
+      RunNotifications.completionTitle('image', 'interrupted'),
+      'Image stopped',
+    );
+  });
+
   test('a completion with no operation to read still names the media', () {
-    expect(RunNotifications.completionTitle('voice', ''), 'Audio finished');
+    expect(RunNotifications.completionTitle('voice', ''), 'Audio run ended');
     expect(
       RunNotifications.completionBody(null),
       'Tap to return to the studio.',

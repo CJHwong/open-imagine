@@ -184,6 +184,9 @@ allows unknown sources. Replace that signing config before distributing it.
   static library behind an FFI plugin.
 - The pipe stops when Android kills the app. A foreground service shows progress during
   an active run. Android can still stop the process.
+- The page makes its jobs private, so the studio answers `404` to any other caller. The page
+  gives its key to the app over `PhoneBridge`, and the app follows the run with it for the
+  notices. The app keeps the key in memory only. A notice never shows a prompt.
 - Downloads from a `blob:` URL may not reach the Android download manager. Viewing and
   generating work; saving a generated file may not.
 - The app binds the phone's loopback only. The studio's listener binds the Mac's

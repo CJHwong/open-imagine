@@ -11,6 +11,7 @@ import 'l10n/app_localizations.dart';
 import 'notifications.dart';
 import 'incoming_download.dart';
 import 'probe.dart';
+import 'run_watch.dart';
 import 'connection_recovery.dart';
 import 'connection_sheet.dart';
 import 'studio_inputs.dart';
@@ -242,10 +243,15 @@ class _StudioPageState extends State<StudioPage> {
   late final StudioInputs _inputs;
   IncomingDownload? _download;
   bool _loading = true;
-  bool _reading = false;
-  // Bumped when the page goes away. A read that finishes afterwards must not post a
-  // notification for a run nobody is watching any more.
-  int _epoch = 0;
+  // The page makes its jobs private, and only a caller with this key may see them.
+  String? _key;
+  late final RunWatch _runs = RunWatch(
+    progress: () => readProgress(widget.port, key: _key),
+    active: () => readActive(widget.port, key: _key),
+    operation: (id) => readOperation(widget.port, id, key: _key),
+    running: RunNotifications.running,
+    ended: RunNotifications.ended,
+  );
   String? _error;
   PageBars? _bars;
   Timer? _progress;
@@ -313,6 +319,9 @@ class _StudioPageState extends State<StudioPage> {
             'PhoneBridge',
             onMessageReceived: (message) {
               if (message.message == 'connection') _showConnection();
+              _key = readKey(message.message) ?? _key;
+              final ending = readEnding(message.message);
+              if (ending != null) _runs.tell(ending);
               final bars = readBars(message.message);
               if (bars != null && mounted) setState(() => _bars = bars);
             },
@@ -366,7 +375,7 @@ class _StudioPageState extends State<StudioPage> {
           );
     unawaited(_open());
     // Android can suspend the WebView while a run continues on the Mac.
-    _progress = Timer.periodic(const Duration(seconds: 1), (_) => _read());
+    _progress = Timer.periodic(const Duration(seconds: 1), (_) => _runs.poll());
   }
 
   Future<void> _tellPage(String script) async {
@@ -402,28 +411,6 @@ class _StudioPageState extends State<StudioPage> {
         _loading = false;
         _error = AppLocalizations.of(context).couldNotReach;
       });
-    }
-  }
-
-  Future<void> _read() async {
-    if (_reading) return;
-    _reading = true;
-    final epoch = _epoch;
-    try {
-      final progress = await readProgress(widget.port);
-      // A read started before dispose() finishes after it, and observing then would
-      // bring the foreground notification back.
-      if (!mounted || epoch != _epoch) return;
-      // The progress route says a run ended, not how it ended. One more read names the
-      // operation and its terminal status, so the notice does not call a failure
-      // "finished".
-      final outcome = progress.progress?.running == false
-          ? await readOutcome(widget.port)
-          : null;
-      if (!mounted || epoch != _epoch) return;
-      await RunNotifications.observe(progress, outcome: outcome);
-    } finally {
-      _reading = false;
     }
   }
 
@@ -488,7 +475,7 @@ class _StudioPageState extends State<StudioPage> {
 
   @override
   void dispose() {
-    _epoch++;
+    _runs.close();
     _inputs.dispose();
     _progress?.cancel();
     _watchdog.dispose();
