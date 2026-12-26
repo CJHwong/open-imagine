@@ -19,6 +19,18 @@ This document records the rules that the code alone does not show.
 - `earlier.js` also reads a backup file of the old page, for a browser at another address.
 - A change to a stored format needs an upgrade step, for both pages.
 
+## The film editor
+
+The film editor stands at `/film/`. Nothing on the page links to it yet, on purpose: work on it
+is paused. Its files are in `web/app/film/`, and it uses the modules, themes and Chinese words of
+the page.
+
+- It opens a project folder on the user's own disk, the same folder that the video skill makes.
+  This needs Chrome or Edge, at `https` or on the same machine.
+- It is made for a window of 1000 px or wider. On a phone the desk is wider than the screen.
+- `film/demo/` is a small film to try it with. The browser keeps its copy apart from real films.
+- `film/parts/` shows every part of the editor on one page.
+
 ## Models
 
 - `USUAL` in `models.js` names the default model of each kind. It comes first in every list.

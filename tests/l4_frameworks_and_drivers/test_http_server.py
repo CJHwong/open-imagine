@@ -285,6 +285,29 @@ def test_the_root_route_serves_the_page(served):
     assert call(served[1], "/app.js")[:2] == (200, "text/javascript; charset=utf-8")
 
 
+def test_a_page_that_opens_many_files_at_once_loses_none():
+    """A browser opens six connections at once. The waiting line of Python's server holds five,
+    and the system resets the rest: a page then misses a file and stays blank."""
+    server = http_server.StudioHTTPServer(("127.0.0.1", 0), http_server.BaseHTTPRequestHandler)
+    waiting = []
+    try:
+        for _ in range(48):
+            waiting.append(socket.create_connection(("127.0.0.1", server.server_port), timeout=2))
+    finally:
+        for connection in waiting:
+            connection.close()
+        server.server_close()
+    assert len(waiting) == 48
+
+
+@pytest.mark.parametrize("path", ["/film/", "/film"])
+def test_a_folder_of_the_page_answers_with_its_own_page(served, path):
+    """The film editor lives in a folder, and `/film/` said "not found"."""
+    status, content_type, body = call(served[1], path)
+    assert (status, content_type) == (200, "text/html; charset=utf-8")
+    assert 'src="film/editor.js"' in body
+
+
 def test_every_file_of_the_page_has_a_type_the_route_knows():
     """A file with an unknown type answers 404, and the page then misses it in silence."""
     files = [path for path in (http_server.WEB / "app").rglob("*") if path.is_file()]
