@@ -68,6 +68,7 @@ APP_ASSETS = PAGE_ASSETS | {
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".jpg": "image/jpeg",
+    ".webp": "image/webp",
     ".woff2": "font/woff2",
     ".mp4": "video/mp4",
     ".m4a": "audio/mp4",
@@ -240,6 +241,8 @@ class StudioHTTPServer(ThreadingHTTPServer):
     # Set on the listener the phone pipe forwards to: the studio port the phone binds on its
     # own side, which its Host header names. That listener serves no /connect route.
     phone_host_port: int | None = None
+    # Connections that wait to be accepted. The default is 5, and a browser opens 6 at once.
+    request_queue_size = 128
 
     def server_bind(self) -> None:
         """Bind without asking a resolver to name this address.
@@ -1342,9 +1345,11 @@ def make_handler(
         def _send_app_file(self, name: str) -> None:
             """One file of the page. The rules of `_send_page_asset` hold here too: the path
             stays inside web/app/, and only a type the page uses goes out. A clip goes out in
-            parts, or Safari refuses it."""
+            parts, or Safari refuses it. A folder answers with its own index.html, if it has one."""
             root = WEB / "app"
             asset = (root / unquote(name)).resolve()
+            if asset.is_dir():
+                asset = asset / "index.html"
             if not asset.is_relative_to(root) or asset.suffix not in APP_ASSETS or not asset.is_file():
                 self._send("not found", status=404, content_type="text/plain")
                 return

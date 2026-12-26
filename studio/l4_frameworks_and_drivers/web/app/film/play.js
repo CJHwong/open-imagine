@@ -193,7 +193,7 @@ export class Player {
 // ---- Export -----------------------------------------------------------------------------------------------
 /** The whole film as one MP4. `said` hears the share that is done and may throw to stop it. */
 export async function render(project, [wide, tall], said) {
-  const {AudioBufferSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output, canEncodeAudio} = await import('../mediabunny.js');   // only an export needs it
+  const {AudioBufferSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output, canEncodeAudio} = await import('/page/vendor/mediabunny.js');   // only an export needs it
   const empty = project.edit.shots.find(segment => !segment.clip);
   if (empty) throw new Error(`${empty.id} is still empty. Make it or delete it, then export.`);
   const total = Math.round(project.length * FPS);
