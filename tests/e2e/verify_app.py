@@ -12,6 +12,7 @@ that the old page keeps comes over, and each page leads to the other. The Studio
 prompt of a run from this page, so the check also reads the public state.
 """
 
+import base64
 import io
 import json
 import re
@@ -638,6 +639,12 @@ def check_phone_app(browser, problems):
     endings = page.evaluate("told.filter(word => word.startsWith('ended '))")
     assert len(endings) == 1, endings
     assert re.fullmatch("ended [0-9a-f]{32} succeeded", endings[0]), endings
+    # Android's WebView takes a picture for the clipboard, reports success and copies nothing.
+    page.evaluate("window.StudioClipboard = {write: async base64 => { window.copied = base64; }}")
+    page.locator(FINISHED).click(button="right")
+    page.get_by_text("Copy picture", exact=True).click()
+    expect(page.locator("#toast")).to_contain_text("Picture copied.")
+    assert base64.b64decode(page.evaluate("copied")).startswith(b"\x89PNG"), "the app gets no picture to copy"
     context.close()
     print("PASS the phone app gets its connection button, its paste, and the ending of a run")
 

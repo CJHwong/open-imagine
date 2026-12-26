@@ -1,5 +1,6 @@
 // What makes the page behave like an app: its own right-click menu, sheets on a phone, Back closes what is open, swipes, dragging and keys.
 import {$, attempt, describe, local, src, state, toast} from './base.js';
+import {b64} from './media.js';
 import {closeMenu, context, menuOpen, openMenu} from './context.js';
 import {save, select, star, toggle} from './library.js';
 import {close, removeOpen, toggleMark} from './stage.js';
@@ -22,13 +23,15 @@ async function remove(item) {
   acts.redraw();
   toast('Removed. It is erased when you next open the page.', 'Undo', () => attempt(async () => { await local.remove(item.id, false); await acts.load(); }));
 }
+const appClipboard = () => window.StudioClipboard;
 async function copyPicture(item) {
   const drawn = (async () => {
     const face = await createImageBitmap(await (await fetch(src('media', item))).blob()), sheet = new OffscreenCanvas(face.width, face.height);
     sheet.getContext('2d').drawImage(face, 0, 0);
     return sheet.convertToBlob({type: 'image/png'});
   })();
-  await navigator.clipboard.write([new ClipboardItem({'image/png': drawn})]);
+  if (appClipboard()) await appClipboard().write(await b64(await drawn));   // Android's WebView takes a picture, reports success and copies nothing
+  else await navigator.clipboard.write([new ClipboardItem({'image/png': drawn})]);
   toast('Picture copied.');
 }
 function choices(item) {
@@ -39,7 +42,7 @@ function choices(item) {
     recipe && ['Make it again', 'undo', () => acts.restore(recipe)],
     null,
     item.made && item.text && clipboard?.writeText && ['Copy words', 'text', async () => { await clipboard.writeText(item.text); toast('Words copied.'); }],
-    item.kind === 'picture' && clipboard?.write && ['Copy picture', 'image', () => copyPicture(item)],
+    item.kind === 'picture' && (appClipboard() || clipboard)?.write && ['Copy picture', 'image', () => copyPicture(item)],
     ['Save', 'download', () => save([item])],
     null,
     [item.starred ? 'Not a favourite' : 'Favourite', 'star', async () => { await star([item]); if (state.open?.id === item.id) { state.open = state.items.find(one => one.id === item.id); $('star').setAttribute('aria-pressed', String(!!state.open.starred)); } }],
