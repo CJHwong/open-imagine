@@ -503,6 +503,17 @@ def check_phone_back(browser, problems):
             page.wait_for_function(f"want => ({OPEN})() === want", arg=want)
             depth = len([one for one in want.split(",") if one])
             page.wait_for_function("depth => (history.state?.layers || 0) === depth", arg=depth)
+    # A search is one of them, and Back writes no entry of its own while it clears the words.
+    page.locator("#find").evaluate(
+        "node => { node.value = 'paper'; node.dispatchEvent(new Event('input', {bubbles: true})); }"
+    )
+    page.wait_for_function("history.state?.layers === 1")
+    page.evaluate(
+        "window.wrote = 0; const push = history.pushState; history.pushState = function (...given) { wrote++; return push.apply(this, given); }; history.back()"
+    )
+    page.wait_for_function("!document.getElementById('find').value && !history.state?.layers")
+    page.wait_for_timeout(200)
+    assert page.evaluate("wrote") == 0, "Back wrote an entry while it cleared the search"
     # What is closed by its own button takes its entry along, so Back never has a press that does nothing.
     page.locator(tile).first.tap()
     page.locator("#about").tap()
@@ -555,12 +566,36 @@ def check_phone_gallery(browser, problems):
 def check_unfolded(browser, problems):
     """On an unfolded phone the box is one row while the gallery scrolls, and whole when it is pressed."""
     context, page = phone(browser, problems, 750)
-    page.evaluate("document.activeElement.blur(); document.getElementById('walls').style.minHeight = '3000px'")
+    # A short gallery: the smaller box must not change how far it scrolls, or the box opens and closes in turn.
+    page.evaluate("""() => { document.activeElement.blur(); window.flips = 0; let was = false;
+      new MutationObserver(() => { const now = document.body.classList.contains('slim'); if (now !== was) { was = now; flips++; } }).observe(document.body, {attributes: true}); }""")
+    for high in (920, 980) if BROWSER != "webkit" else ():  # a phone of WebKit takes no wheel
+        page.set_viewport_size({"width": 750, "height": high})
+        page.evaluate("document.getElementById('scroll').scrollTop = 0")
+        page.wait_for_timeout(300)
+        page.evaluate("flips = 0")
+        page.mouse.move(300, 300)
+        for _ in range(14):
+            page.mouse.wheel(0, 40)
+            page.wait_for_timeout(50)
+        assert page.evaluate("flips") == 1, f"the box opens and closes in turn on a screen of {high} px"
+    page.set_viewport_size({"width": 750, "height": 800})
+    page.evaluate(
+        "document.getElementById('scroll').scrollTop = 0; document.getElementById('walls').style.minHeight = '3000px'"
+    )
+    page.wait_for_function("!document.body.classList.contains('slim')")
     whole = page.locator("#box").bounding_box()["height"]
     page.evaluate("document.getElementById('scroll').scrollTop = 600")
     page.wait_for_function("document.body.classList.contains('slim')")
     assert page.locator("#box").bounding_box()["height"] < whole * 0.6
     page.locator("#text").tap()
+    page.wait_for_function("!document.body.classList.contains('slim')")
+    # Back at the top with the words still in hand, the box stays whole after a look at a work.
+    page.evaluate("document.getElementById('scroll').scrollTop = 0")
+    page.locator(f"{FINISHED} .open").first.tap()
+    page.wait_for_function("document.body.classList.contains('staged')")
+    page.locator("#close").tap()
+    page.wait_for_function("!document.body.classList.contains('staged')")
     page.wait_for_function("!document.body.classList.contains('slim')")
     page.evaluate("document.activeElement.blur(); document.getElementById('scroll').scrollTop = 700")
     page.wait_for_function("document.body.classList.contains('slim')")
@@ -590,8 +625,10 @@ def check_phone_app(browser, problems):
     told = page.evaluate("told")
     assert re.fullmatch("bars #[0-9a-f]{6} #[0-9a-f]{6}", told[0]), told
     assert told[-1] == "connection", told
-    page.evaluate("document.documentElement.style.setProperty('--safe-top', '0px')")
-    assert page.locator("#bar").evaluate("node => getComputedStyle(node).paddingTop") == "8px"
+    page.evaluate("document.documentElement.style.setProperty('--safe-top', '30px')")
+    assert page.locator("#bar").evaluate("node => getComputedStyle(node).paddingTop") == "30px", (
+        "the page does not read the inset that the app sets"
+    )
     context.close()
     print("PASS the phone app gets its connection button and its paste")
 

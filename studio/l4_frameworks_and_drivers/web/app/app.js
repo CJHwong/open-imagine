@@ -35,21 +35,20 @@ const current = () => { const action = actionNow($('text').value), model = actio
 let seen = '';
 /** While something is open the box is one slim row of what you can do with it. It opens when you press or type in it. */
 /** On an unfolded phone or a tablet it is that row too while you scroll through the gallery, so the works get the screen. */
-let engaged = false, looking, browsing = false;
+let engaged = false, looking;
 const BROWSE = matchMedia('(min-width: 600px) and (pointer: coarse)');
+const browsing = () => BROWSE.matches && !document.body.classList.contains('fresh') && !state.used.length && !state.mask && $('scroll').scrollTop > 120;
 function dressBox(now) {
   if (looking !== state.open?.id) { looking = state.open?.id; engaged = false; if ($('box').contains(document.activeElement)) document.activeElement.blur(); }
-  const slim = (state.open ? state.used.length < 2 : browsing && BROWSE.matches && !state.used.length) && !engaged && !state.mask;
+  const slim = !engaged && (state.open ? state.used.length < 2 && !state.mask : browsing());
   document.body.classList.toggle('slim', slim);
   $('lyrics').hidden = slim || !now.action?.lyrics;
   if (slim) $('song-help').hidden = true;
 }
-function engage() { if (!engaged && (state.open || browsing)) { engaged = true; redraw(); } }
+function engage() { if (!engaged && (state.open || browsing())) { engaged = true; redraw(); } }
 $('scroll').addEventListener('scroll', () => {
   if (state.open || !BROWSE.matches || $('box').contains(document.activeElement)) return;
-  const on = !document.body.classList.contains('fresh') && $('scroll').scrollTop > 120;
-  if (on === browsing && !engaged) return;
-  browsing = on;
+  if (browsing() === document.body.classList.contains('slim')) return;
   engaged = false;
   redraw();
 }, {passive: true});
@@ -57,8 +56,9 @@ $('box').addEventListener('click', engage);
 $('box').addEventListener('focusin', event => { if (event.target.matches('textarea')) engage(); });
 // After the press has done its work: the page moves when the box shrinks, and a press on a line or a bar would miss.
 $('show').addEventListener('click', () => { if (engaged && state.open && !$('mark').matches('[aria-pressed=true]')) { engaged = false; document.activeElement?.blur?.(); redraw(); } });
-/** The gallery and the viewer leave room for the box at their foot. */
-function boxed() { const high = `${$('box').offsetHeight}px`; for (const part of ['main', 'scroll', 'stage']) $(part).style.setProperty('--box', high); }
+/** The gallery and the viewer leave room for the box at their foot. The gallery keeps the room of the whole box while the box is one
+    row: with less room it would scroll less far, and near its end that opens the box again. */
+function boxed() { const high = `${$('box').offsetHeight}px`, row = document.body.classList.contains('slim'); for (const part of row ? ['main', 'stage'] : ['main', 'scroll', 'stage']) $(part).style.setProperty('--box', high); }
 let shownFor = '';   // the job and model the panel was last drawn for
 function redraw(quiet) { if (quiet) draw(true); else gliding(() => draw(false)); }
 function draw(quiet) {

@@ -84,7 +84,7 @@ const TOUCH = matchMedia('(pointer: coarse)'), body = document.body;
 let depth = history.state?.layers || 0, leaving = false;
 /** What is open, from the bottom to the top, each as the way to close it. */
 const layers = () => [
-  TOUCH.matches && state.find && (() => { $('find').value = ''; $('find').dispatchEvent(new Event('input')); $('find').blur(); }),
+  TOUCH.matches && state.find && (() => { $('find').value = ''; $('find').dispatchEvent(new Event('input', {bubbles: true})); $('find').blur(); }),
   state.picked && (() => select(false)),
   PHONE.matches && !body.classList.contains('fresh') && body.dataset.place === 'make' && (() => acts.go('wall')),
   state.open && close,
@@ -110,7 +110,7 @@ addEventListener('popstate', () => {
   guard();
 });
 new MutationObserver(guard).observe(body, {subtree: true, attributes: true, attributeFilter: ['open', 'class', 'data-place', 'hidden']});
-$('find').addEventListener('input', guard);
+document.addEventListener('input', event => { if (event.target === $('find')) guard(); });   // on the document, so the search has its new words by then
 PHONE.addEventListener('change', guard);   // a phone that unfolds shows both places, so one of them is no longer open over the other
 document.addEventListener('toggle', event => { if (event.target.popover) guard(); }, true);
 
