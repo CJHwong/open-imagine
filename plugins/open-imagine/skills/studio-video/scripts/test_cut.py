@@ -205,7 +205,8 @@ class Film(unittest.TestCase):
 
     def test_the_title_stands_in_the_gap_only(self):
         lit = sum(self.frames[round(2.5 * 24)].convert("L").histogram()[60:])
-        self.assertGreater(lit, 20)
+        # A black gap has none. The count of a title depends on the font: 39 with PingFang, 16 on the GitHub runner.
+        self.assertGreater(lit, 8)
         self.assertEqual(len(self.frames[round(3.5 * 24)].getcolors()), 1, "the green shot shows nothing but green")
 
     def test_the_bed_goes_down_under_the_line(self):
