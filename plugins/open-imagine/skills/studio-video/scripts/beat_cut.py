@@ -140,7 +140,7 @@ def sound(edit, root, length):
     )
     # The limiter raises the level by itself unless level=disabled. The high rate shows it the peaks between samples.
     chain.append(
-        f"{''.join(mixed)}amix=inputs={len(mixed)}:normalize=0,aresample=192000,alimiter=limit={LIMIT}:level=disabled,aresample=48000,apad,atrim=0:{length}[mix]"
+        f"{''.join(mixed)}amix=inputs={len(mixed)}:normalize=0,aresample=192000,alimiter=limit={LIMIT}:level=disabled,aresample=48000,apad=whole_dur={length}[mix]"
     )
     return inputs, ";".join(chain)
 
@@ -154,7 +154,7 @@ def render(edit, root, out):
     command = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}"]
     command += ["-r", str(fps), "-i", "-", *inputs, "-filter_complex", chain, "-map", "0:v", "-map", "[mix]"]
     command += ["-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac"]
-    command += ["-b:a", "256k", "-movflags", "+faststart", str(out)]
+    command += ["-b:a", "256k", "-movflags", "+faststart", "-t", str(length), str(out)]
     with tempfile.TemporaryDirectory() as scratch:
         pictures = [source(shot, number, edit, root, Path(scratch)) for number, shot in enumerate(shots, 1)]
         overlays = [Image.open(root / shot["overlay"]).convert("RGBA") if "overlay" in shot else None for shot in shots]

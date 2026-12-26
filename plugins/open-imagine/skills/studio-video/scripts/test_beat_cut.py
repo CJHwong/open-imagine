@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -126,6 +127,15 @@ class Film(unittest.TestCase):
         edit = {**self.edit, "shots": [{"clip": "green.mp4", "until": 6}]}
         with self.assertRaisesRegex(ValueError, "too short"):
             beat_cut.render(edit, self.root, self.root / "short.mp4")
+
+    def test_the_sound_ends_with_the_film(self):
+        """A pad without a length went on in 5 of 24 runs, although a trim followed it, and wrote until the disk was full."""
+        edit = {**self.edit, "voices": [], "shots": [{"still": "red.png", "until": 1}]}
+        with patch.object(beat_cut.subprocess, "Popen", wraps=subprocess.Popen) as started:
+            beat_cut.render(edit, self.root, self.root / "ends.mp4")
+        command = started.call_args.args[0]
+        self.assertIn("apad=whole_dur=1.0[mix]", command[command.index("-filter_complex") + 1])
+        self.assertEqual(command[-3:], ["-t", "1.0", str(self.root / "ends.mp4")])
 
     def test_words_lie_over_the_shot(self):
         Image.new("RGBA", SIZE, (0, 0, 255, 255)).save(self.root / "words.png")
