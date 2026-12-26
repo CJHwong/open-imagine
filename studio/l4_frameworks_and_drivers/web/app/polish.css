@@ -139,6 +139,7 @@ dialog { opacity: 0; scale: .97; transition: opacity 160ms ease-out, scale 240ms
 #main { background: url("grain.png") 0 0 / 128px var(--ground); }
 #bar { position: relative; z-index: 4; background: var(--bar); box-shadow: 0 1px 0 light-dark(#14201b1f, #ffffff17), 0 6px 16px -12px light-dark(#14201b47, #000000b3); }
 .staged #bar { z-index: auto; }   /* the viewer lies over it */
+#picked { z-index: 5; box-sizing: border-box; height: calc(56px + var(--safe-top)); padding-top: var(--safe-top); background: var(--bar); }   /* it takes the place of the bar's first row while works are picked */
 #bar #kinds { align-self: stretch; gap: 2px; } #bar #kinds button { position: relative; height: auto; min-height: 40px; border-radius: 0; background: none; } #bar #kinds button::after { content: ""; position: absolute; inset: auto 8px 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--text); scale: 0 1; transition: scale 180ms var(--ease); } #bar #kinds button[aria-pressed=true]::after { scale: 1; } #bar #kinds button[aria-pressed=true] { font-weight: 600; }
 @container main (min-width: 761px) { #search { box-shadow: inset 0 0 0 1px light-dark(#14201b14, #ffffff12); } }
 #mine { position: sticky; z-index: 3; top: 0; align-items: center; gap: 4px; min-height: 48px; margin: 0 -24px 4px; padding: 0 24px; } #mine[hidden] { display: none; }
@@ -234,10 +235,10 @@ body:not([data-place=make]) #panel-top:has(#tab-details:not([hidden])) [role=tab
 
 /* The viewer has the gallery's own bar: as high, and the same paper */
 #stage { grid-template-rows: 56px minmax(0, 1fr) auto auto; } #stage-bar { position: relative; z-index: 1; padding: 0 14px 0 12px; background: var(--bar); box-shadow: 0 1px 0 light-dark(#14201b1f, #ffffff17); }
-@media (max-width: 599px) { #stage { grid-template-rows: calc(48px + max(8px, env(safe-area-inset-top))) minmax(0, 1fr) auto auto; } #stage-bar { padding: env(safe-area-inset-top) 6px 0; } }
+@media (max-width: 599px) { #stage { grid-template-rows: calc(48px + max(8px, var(--safe-top))) minmax(0, 1fr) auto auto; } #stage-bar { padding: var(--safe-top) 6px 0; } #stage-bar:has(#brush:not([hidden])) #close { font-size: 0; gap: 0; padding-inline: 6px; } #brush .swatches { gap: 0; margin-right: 4px; } }   /* the marker's tools need the whole row */
 /* A phone with nothing made yet: one page under the bar, and the two places as always */
 @media (max-width: 599px) {
-  body.fresh:not(.staged) { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); } body.fresh:not(.staged) #places { grid-row: -2; display: grid; grid-template-columns: 1fr 1fr; padding: 4px 12px max(4px, env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--edge); z-index: 6; }
+  body.fresh:not(.staged) { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); } body.fresh:not(.staged) #places { grid-row: -2; display: grid; grid-template-columns: 1fr 1fr; padding: 4px 12px max(4px, var(--safe-bottom)); background: var(--panel); border-top: 1px solid var(--edge); z-index: 6; }
   .fresh:not(.staged) #main { display: block; min-height: 0; overflow-y: auto; overscroll-behavior: contain; } .fresh:not(.staged) #bar { position: sticky; z-index: 6; top: 0; min-height: 56px; } .fresh:not(.staged) #box { margin-inline: auto; } .fresh:not(.staged) #scroll { overflow: visible; }
   .fresh #ideas > header { gap: 2px 14px; }
 }
@@ -246,8 +247,8 @@ body:not([data-place=make]) #panel-top:has(#tab-details:not([hidden])) [role=tab
 
 /* ---- The two places, as iOS draws them: a capsule that floats over what scrolls, the chosen one on a pill of its own ---- */
 @media (max-width: 599px) {
-  :root { --dock: calc(max(10px, env(safe-area-inset-bottom)) + 62px); }
-  body:is(.fresh, :not(.fresh)):not(.staged) #places { position: fixed; z-index: 6; inset: auto auto max(10px, env(safe-area-inset-bottom)) 50%; translate: -50% 0; grid-template-columns: 1fr 1fr; gap: 0; width: 216px; padding: 4px; border: 0; border-radius: 31px; background: light-dark(#fff, #2b3431); box-shadow: 0 0 0 .5px light-dark(#14201b38, #ffffff3d), 0 4px 14px light-dark(#14201b2e, #00000080); }
+  :root { --dock: calc(max(10px, var(--safe-bottom)) + 62px); }
+  body:is(.fresh, :not(.fresh)):not(.staged) #places { position: fixed; z-index: 6; inset: auto auto max(10px, var(--safe-bottom)) 50%; translate: -50% 0; grid-template-columns: 1fr 1fr; gap: 0; width: 216px; padding: 4px; border: 0; border-radius: 31px; background: light-dark(#fff, #2b3431); box-shadow: 0 0 0 .5px light-dark(#14201b38, #ffffff3d), 0 4px 14px light-dark(#14201b2e, #00000080); }
   #places button { position: relative; z-index: 1; height: 54px; gap: 1px; border-radius: 27px; font-size: 11px; line-height: 14px; font-weight: 600; color: light-dark(#3c4743, #c3ccc8); -webkit-tap-highlight-color: transparent; } #places .i { width: 25px; height: 25px; } #places [aria-current], #places button:active { color: var(--text); }
   #places::before { content: ""; position: absolute; inset: 4px 50% 4px 4px; border-radius: 27px; background: light-dark(#14201b17, #ffffff24); transition: translate 320ms cubic-bezier(.3, 1.25, .5, 1); } #places:has([data-place=make][aria-current])::before { translate: 100% 0; }
   body:not(.fresh, .staged), body.fresh:not(.staged) { grid-template-rows: minmax(0, 1fr); } body:not(.fresh, .staged)[data-place=wall] #scroll, .fresh:not(.staged) #main { padding-bottom: calc(var(--dock) + 16px); scroll-padding-bottom: var(--dock); }
@@ -279,7 +280,7 @@ body:not([data-place=make]) #panel-top:has(#tab-details:not([hidden])) [role=tab
 }
 /* The bar for picked things fits a phone: its buttons are their pictures, and keep their names for a screen reader. */
 @media (max-width: 599px) {
-  #picked { gap: 2px; padding: 0 8px 0 14px; } #picked b { min-width: 0; margin-right: auto; white-space: nowrap; }
+  #picked { gap: 2px; padding: var(--safe-top) 8px 0 14px; } #picked b { min-width: 0; margin-right: auto; white-space: nowrap; }
   #picked button { flex: none; min-width: 44px; height: 44px; justify-content: center; white-space: nowrap; }
   #picked button:has(.i) { font-size: 0; gap: 0; padding: 0; } #picked button:has(.i) .i { width: 20px; height: 20px; }
   #picked button:last-child { margin-left: 0; font-weight: 600; }
@@ -347,7 +348,7 @@ body.other-shown:not(.staged) #studio-note[data-other] { display: none; } @media
 @media (max-width: 599px) {
   #setup-strip { padding: 11px 8px 11px 12px; gap: 0 11px; box-shadow: 0 0 0 1px light-dark(#141f1b14, #ffffff12); } #setup-strip #setup-stop { min-height: 44px; } #setup-strip .meter { margin: 9px 4px 8px 0; } #setup-strip .after > :last-child:not(:first-child) { display: none; }
   .fresh #setup-strip:not([hidden]) { grid-row: auto; justify-self: stretch; width: auto; margin: 12px 8px 0; } #scroll > #setup-strip { margin: 10px 0 4px; }
-  #setup { width: 100vw; max-width: none; margin: auto 0 0; max-height: 94dvh; padding: 24px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; scale: 1 !important; translate: 0 100%; transition: translate 300ms var(--ease), display 200ms allow-discrete, overlay 200ms allow-discrete; } #setup[open] { translate: 0 0; } @starting-style { #setup[open] { translate: 0 100%; } }
+  #setup { width: 100vw; max-width: none; margin: auto 0 0; max-height: 94dvh; padding: 24px 16px calc(16px + var(--safe-bottom)); border-radius: 20px 20px 0 0; scale: 1 !important; translate: 0 100%; transition: translate 300ms var(--ease), display 200ms allow-discrete, overlay 200ms allow-discrete; } #setup[open] { translate: 0 0; } @starting-style { #setup[open] { translate: 0 100%; } }
   #setup .kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } #setup .scene { height: 92px; margin-bottom: 9px; } #setup .bars { inset: 28px 16px 20px; } #setup > p { margin-bottom: 16px; } #setup label { padding-bottom: 11px; }
   #setup footer { flex-wrap: wrap; margin-top: 16px; } #setup-sum { flex-basis: 100%; margin-bottom: 8px; } #setup footer button { flex: 1; height: 48px; } #setup-go { flex: 1.8 !important; }
 }
