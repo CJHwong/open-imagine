@@ -160,7 +160,7 @@ class RunNotifications {
     );
   }
 
-  /// The run is over. [outcome] is null when the studio no longer has the operation.
+  /// The run is over. [outcome] is null when nobody can say how it ended.
   static Future<void> ended(String kind, RunOutcome? outcome) async {
     _runSeen = false;
     await _plugin.cancel(id: _progressId);
@@ -193,8 +193,9 @@ class RunNotifications {
     return switch (status) {
       'succeeded' => '$media finished',
       'failed' => '$media failed',
-      'cancelled' => '$media stopped',
-      _ => '$media finished',
+      'cancelled' || 'interrupted' => '$media stopped',
+      // Nobody can say how it ended, so the notice does not promise a result.
+      _ => '$media run ended',
     };
   }
 
@@ -203,7 +204,7 @@ class RunNotifications {
     final status = switch (outcome.status) {
       'succeeded' => 'succeeded',
       'failed' => 'failed',
-      'cancelled' => 'was stopped',
+      'cancelled' || 'interrupted' => 'was stopped',
       _ => 'ended',
     };
     return 'Operation ${outcome.shortId} $status. Tap to return to the studio.';

@@ -201,14 +201,46 @@ Future<String?> readActive(
     final id = active is Map ? active['id'] : null;
     return id is String && id.isNotEmpty ? id : null;
   } on Object catch (error) {
-    if (kDebugMode) debugPrint('Active run read failed: $error');
+    if (kDebugMode) debugPrint('Active run read failed: ${error.runtimeType}');
     return null;
   }
 }
 
-/// How operation [id] ended. Null when the studio no longer has it: the page takes a
-/// finished job off the studio when it keeps the work.
-Future<RunOutcome?> readOutcome(
+/// What one operation does now. With no field set, the studio no longer has it.
+class RunReport {
+  const RunReport({this.progress, this.outcome}) : failed = false;
+
+  /// No usable answer. It says nothing about the run.
+  const RunReport.failed() : progress = null, outcome = null, failed = true;
+
+  factory RunReport.fromJson(String id, Map<String, dynamic> json) {
+    final status = json['status'];
+    if (status is! String) return const RunReport.failed();
+    if (!const {'queued', 'running', 'stopping'}.contains(status)) {
+      return RunReport(
+        outcome: RunOutcome(id: id, status: status),
+      );
+    }
+    final progress = json['progress'];
+    return RunReport(
+      progress: RunProgress.fromJson({
+        if (progress is Map<String, dynamic>) ...progress,
+        'running': true,
+        'kind': json['kind'],
+      }),
+    );
+  }
+
+  /// Set while the run goes on.
+  final RunProgress? progress;
+
+  /// Set when the run is over.
+  final RunOutcome? outcome;
+  final bool failed;
+}
+
+/// Read operation [id].
+Future<RunReport> readOperation(
   int port,
   String id, {
   String? key,
@@ -216,12 +248,13 @@ Future<RunOutcome?> readOutcome(
 }) async {
   try {
     final reply = await _ask(port, 'operations/$id', key, timeout);
-    if (reply.status != HttpStatus.ok) return null;
+    if (reply.status == HttpStatus.notFound) return const RunReport();
+    if (reply.status != HttpStatus.ok) return const RunReport.failed();
     final data = jsonDecode(reply.body);
-    final status = data is Map ? data['status'] : null;
-    return status is String ? RunOutcome(id: id, status: status) : null;
+    if (data is! Map<String, dynamic>) return const RunReport.failed();
+    return RunReport.fromJson(id, data);
   } on Object catch (error) {
-    if (kDebugMode) debugPrint('Outcome read failed: $error');
-    return null;
+    if (kDebugMode) debugPrint('Operation read failed: ${error.runtimeType}');
+    return const RunReport.failed();
   }
 }

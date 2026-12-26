@@ -13,10 +13,14 @@ const TYPE = {picture: 'image/png', clip: 'video/mp4', voice: 'audio/wav', song:
 const END = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'video/mp4': 'mp4', 'audio/wav': 'wav', 'text/vnd.abc': 'abc', 'audio/x-wav': 'wav'};
 const SPEAKING = 'One continuous close shot of this person speaking to the camera, natural blinking, lips following every word, then resting closed. The camera holds still.';
 localStorage.studioKey ||= [...crypto.getRandomValues(new Uint8Array(32))].map(one => one.toString(16).padStart(2, '0')).join('');
-window.PhoneBridge?.postMessage(`key ${localStorage.studioKey}`);   // the phone app follows this page's jobs for its notices, and a private job answers only to its key
+// The phone app follows this page's jobs for its notices. A private job answers only to its key, and it leaves the
+// studio as soon as this page has read how it ended, so the app hears both from here.
+const tellPhone = words => window.PhoneBridge?.postMessage(words);
+tellPhone(`key ${localStorage.studioKey}`);
 const wait = time => new Promise(resolve => setTimeout(resolve, time));
 export function newId() { return `${Date.now()}-${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`; }
 
+const ENDED = ['succeeded', 'failed', 'cancelled', 'interrupted'];
 class Refused extends Error {}
 class Lost extends TypeError {}   // no answer: the line dropped, or the page is closing. A caller can wait on a TypeError
 const lost = error => error instanceof Lost;
@@ -165,6 +169,7 @@ async function step(job, name, doing, build) {
     try { record = await (await studio(`operations/${mine.operation}`)).json(); }
     catch (error) { if (error instanceof Refused) throw error; await save({doing: 'Reconnecting to the server'}); await wait(4000); continue; }   // the server still works on it
     if (record.lora_skips?.length) mine.notes = {loraSkips: record.lora_skips};   // sent with the finished job
+    if (ENDED.includes(record.status)) tellPhone(`ended ${mine.operation} ${record.status}`);
     if (record.status === 'succeeded') break;
     if (['failed', 'cancelled', 'canceled', 'interrupted'].includes(record.status)) { throw record.status === 'failed' ? new Refused(record.error || 'The engine stopped.') : new Stopped(); }
     const running = record.status === 'running';
@@ -251,6 +256,7 @@ async function release(job) {
 /** The library has already let this job go. A disconnected server cannot block Erase. */
 export async function discard(job) {
   paused.delete(job.id);
+  if (job.state === 'working' && job.operation) tellPhone(`ended ${job.operation} cancelled`);
   if (job.state === 'working' && job.operation) await studio(`operations/${job.operation}/cancel`, {body: {}}).catch(error => console.warn('Already over:', error.message));
   await release(job);
 }

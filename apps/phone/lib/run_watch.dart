@@ -5,17 +5,24 @@ import 'probe.dart';
 String? readKey(String message) =>
     RegExp(r'^key ([0-9a-f]{64})$').firstMatch(message)?.group(1);
 
-/// Follows this phone's run from one poll to the next, by its operation id.
+/// Reads `ended <operation id> <status>`. The page takes a job off the studio as soon as it
+/// has read the ending, so it passes the ending on first.
+RunOutcome? readEnding(String message) {
+  final found = RegExp(r'^ended ([0-9a-f]+) ([a-z]+)$').firstMatch(message);
+  if (found == null) return null;
+  return RunOutcome(id: found.group(1)!, status: found.group(2)!);
+}
+
+/// Follows this phone's run by its operation id, from the poll that finds it to its end.
 ///
-/// The progress route says that a run goes on, not which one. The page also takes a finished
-/// job off the studio at once, so "the newest operation" can be an older one with another
-/// ending. One run can follow another between two polls, so a new kind or a step that drops
-/// asks for the id again.
+/// The progress route says that a run goes on, not which one. Runs can follow each other
+/// between two polls, and the newest operation can be an older one with another ending. So
+/// the id is read once, and from then on only that operation counts.
 class RunWatch {
   RunWatch({
     required this.progress,
     required this.active,
-    required this.outcome,
+    required this.operation,
     required this.running,
     required this.ended,
   });
@@ -24,14 +31,15 @@ class RunWatch {
 
   /// The id of the run in flight, or null.
   final Future<String?> Function() active;
-
-  /// How that operation ended, or null when the studio no longer has it.
-  final Future<RunOutcome?> Function(String id) outcome;
+  final Future<RunReport> Function(String id) operation;
   final Future<void> Function(RunProgress progress) running;
+
+  /// The outcome is null when neither the studio nor the page can say how the run ended.
   final Future<void> Function(String kind, RunOutcome? outcome) ended;
 
-  RunProgress? _last;
+  final Map<String, RunOutcome> _told = {};
   String? _id;
+  String _kind = '';
   bool _reading = false;
   bool _closed = false;
 
@@ -39,45 +47,36 @@ class RunWatch {
     if (_reading || _closed) return;
     _reading = true;
     try {
-      await _follow(await progress());
+      final id = _id;
+      await (id == null ? _find() : _follow(id));
     } finally {
       _reading = false;
     }
   }
 
+  /// The page read this ending, and takes the job off the studio next.
+  void tell(RunOutcome outcome) => _told[outcome.id] = outcome;
+
   /// A read that finishes after this must not bring a notice back.
   void close() => _closed = true;
 
-  Future<void> _follow(ProgressReply reply) async {
-    final now = reply.progress;
-    // A slow pipe is not the end of a run.
-    if (_closed || (now == null && !reply.hidden)) return;
-    // Hidden means that another caller's run is on, so this phone's run is over.
-    if (now == null || !now.running) return _end();
-    final last = _last;
-    if (last == null || _id == null || _another(last, now)) await _identify();
-    if (_closed) return;
-    _last = now;
+  Future<void> _find() async {
+    final now = (await progress()).progress;
+    if (now == null || !now.running) return;
+    final id = await active();
+    if (id == null || _closed) return;
+    _id = id;
+    _kind = now.kind;
     await running(now);
   }
 
-  bool _another(RunProgress last, RunProgress now) =>
-      now.kind != last.kind || now.step < last.step;
-
-  Future<void> _identify() async {
-    final id = await active();
-    if (id == null) return;
-    if (_id != null && id != _id) await _end();
-    _id = id;
-  }
-
-  Future<void> _end() async {
-    final last = _last;
-    if (last == null) return;
-    final id = _id;
-    _last = null;
+  Future<void> _follow(String id) async {
+    final report = await operation(id);
+    // A slow pipe is not the end of a run.
+    if (_closed || report.failed) return;
+    final now = report.progress;
+    if (now != null) return running(now);
     _id = null;
-    final how = id == null ? null : await outcome(id);
-    if (!_closed) await ended(last.kind, how);
+    await ended(_kind, report.outcome ?? _told.remove(id));
   }
 }

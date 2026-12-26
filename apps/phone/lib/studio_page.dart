@@ -248,7 +248,7 @@ class _StudioPageState extends State<StudioPage> {
   late final RunWatch _runs = RunWatch(
     progress: () => readProgress(widget.port, key: _key),
     active: () => readActive(widget.port, key: _key),
-    outcome: (id) => readOutcome(widget.port, id, key: _key),
+    operation: (id) => readOperation(widget.port, id, key: _key),
     running: RunNotifications.running,
     ended: RunNotifications.ended,
   );
@@ -320,6 +320,8 @@ class _StudioPageState extends State<StudioPage> {
             onMessageReceived: (message) {
               if (message.message == 'connection') _showConnection();
               _key = readKey(message.message) ?? _key;
+              final ending = readEnding(message.message);
+              if (ending != null) _runs.tell(ending);
               final bars = readBars(message.message);
               if (bars != null && mounted) setState(() => _bars = bars);
             },

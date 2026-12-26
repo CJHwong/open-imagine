@@ -622,17 +622,24 @@ def check_phone_app(browser, problems):
     assert page.evaluate("async () => (await (await import('./import.js')).pasted())[0].size") > 60
     page.evaluate("async () => (await import('./settings.js')).open('phone')")
     page.get_by_role("button", name="Connection options").click()
-    told = page.evaluate("told")
-    assert any(re.fullmatch("bars #[0-9a-f]{6} #[0-9a-f]{6}", word) for word in told), told
-    # Without this key the app gets a 404 for the page's private jobs, and shows no notice.
+    # Without the page's key the app gets a 404 for its private jobs, and shows no notice.
     assert page.evaluate("told.includes(`key ${localStorage.studioKey}`)"), "the app does not get the page's key"
+    told = page.evaluate("told.filter(word => !word.startsWith('key '))")  # a failure prints this list
+    assert any(re.fullmatch("bars #[0-9a-f]{6} #[0-9a-f]{6}", word) for word in told), told
     assert told[-1] == "connection", told
     page.evaluate("document.documentElement.style.setProperty('--safe-top', '30px')")
     assert page.locator("#bar").evaluate("node => getComputedStyle(node).paddingTop") == "30px", (
         "the page does not read the inset that the app sets"
     )
+    page.reload()
+    page.fill("#text", PROMPT)
+    page.click("#make")
+    expect(page.locator(FINISHED)).to_have_count(1, timeout=30000)
+    endings = page.evaluate("told.filter(word => word.startsWith('ended '))")
+    assert len(endings) == 1, endings
+    assert re.fullmatch("ended [0-9a-f]{32} succeeded", endings[0]), endings
     context.close()
-    print("PASS the phone app gets its connection button and its paste")
+    print("PASS the phone app gets its connection button, its paste, and the ending of a run")
 
 
 def main():
