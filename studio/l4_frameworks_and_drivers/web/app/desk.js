@@ -2,11 +2,11 @@
 import {$, attempt, describe, local, src, state, toast} from './base.js';
 import {closeMenu, context, menuOpen, openMenu} from './context.js';
 import {save, select, star, toggle} from './library.js';
-import {close, removeOpen} from './stage.js';
+import {close, removeOpen, toggleMark} from './stage.js';
 import {stacks} from './wall.js';
 
 const PHONE = matchMedia('(max-width: 599px)'), HOLD = 450;
-const FLOATS = ['menu', 'refs', 'filter', 'kept', 'recorder', 'context'].map(id => `#${id}:popover-open`).join(', ');
+const FLOATS = ['menu', 'refs', 'filter', 'kept', 'recorder', 'context'].map(id => `#${id}:popover-open`).join(', '), LISTS = `${FLOATS}, #periods:popover-open`;
 const TEXT = '.blank, input:not([type=range], [type=checkbox], [type=file]), textarea, .pickable, #story p, #story dd, .failed p, #prefs p, #prefs dd, #prefs li';   // what a person may want to copy
 let acts = {};
 export const deskActs = given => { acts = given; };
@@ -62,7 +62,7 @@ addEventListener('contextmenu', event => {
 // ---- One press outside closes a menu, and does nothing else ---------------------------------------------------
 let swallow = false, timer = 0, start = null;
 document.addEventListener('pointerdown', event => {
-  const open = document.querySelector(FLOATS), outside = open && !open.contains(event.target), button = event.target.closest?.('button');
+  const open = document.querySelector(LISTS), outside = open && !open.contains(event.target), button = event.target.closest?.('button');
   swallow = !!outside && !event.target.closest?.('[popovertarget]') && (open === context && event.button === 0 || PHONE.matches || !!button?.id && button.id === $('menu').dataset.from && open === $('menu'));
   if (outside && open === context) closeMenu();
   clearTimeout(timer);
@@ -76,23 +76,42 @@ document.addEventListener('pointermove', event => { if (start && Math.hypot(even
 for (const over of ['pointerup', 'pointercancel']) document.addEventListener(over, () => clearTimeout(timer), true);
 document.addEventListener('click', event => { if (swallow && event.isTrusted) { swallow = false; event.preventDefault(); event.stopPropagation(); } }, true);
 
-// ---- Back closes what is open: a menu, a window, the viewer, then Make ------------------------------------------
+// ---- Back closes what is open, one thing for each press -----------------------------------------------------------
+// Every open thing has its own entry in the history. The entry says how many things are open under it, so a browser, a phone
+// and the phone app can all press Back without knowing what the page shows.
 history.scrollRestoration = 'manual';
-let guarded = !!history.state?.layer, leaving = false;
-const layer = () => document.querySelector('dialog[open]') || document.querySelector(FLOATS) || (state.open ? 'viewer' : PHONE.matches && !document.body.classList.contains('fresh') && document.body.dataset.place === 'make' ? 'make' : null);
+const TOUCH = matchMedia('(pointer: coarse)'), body = document.body;
+let depth = history.state?.layers || 0, leaving = false;
+/** What is open, from the bottom to the top, each as the way to close it. */
+const layers = () => [
+  TOUCH.matches && state.find && (() => { $('find').value = ''; $('find').dispatchEvent(new Event('input', {bubbles: true})); $('find').blur(); }),
+  state.picked && (() => select(false)),
+  PHONE.matches && !body.classList.contains('fresh') && body.dataset.place === 'make' && (() => acts.go('wall')),
+  state.open && close,
+  state.open && !$('brush').hidden && toggleMark,
+  state.open && PHONE.matches && body.classList.contains('paneled') && (() => acts.panel(false)),
+  ...[...document.querySelectorAll('dialog[open]')].map(dialog => () => dialog.close()),
+  ...[...document.querySelectorAll(LISTS)].map(list => () => list.hidePopover()),
+].filter(Boolean);
+/** Keeps the history as deep as what is open. */
 function guard() {
   if (leaving) return;
-  if (layer() && !guarded) { guarded = true; history.pushState({layer: true}, ''); }
-  else if (!layer() && guarded) { guarded = false; leaving = true; history.back(); }
+  const open = layers().length;
+  while (depth < open) history.pushState({layers: ++depth}, '');
+  if (depth === open) return;
+  leaving = true;
+  history.go(open - depth);
+  depth = open;
 }
 addEventListener('popstate', () => {
   if (leaving) { leaving = false; guard(); return; }
-  guarded = !!history.state?.layer;
-  const top = layer();
-  if (top === 'viewer') close(); else if (top === 'make') acts.go('wall'); else if (top) top.matches('dialog') ? top.close() : top.hidePopover();
+  depth = history.state?.layers || 0;
+  for (const shut of layers().slice(depth).reverse()) shut();
   guard();
 });
-new MutationObserver(guard).observe(document.body, {subtree: true, attributes: true, attributeFilter: ['open', 'class', 'data-place']});
+new MutationObserver(guard).observe(body, {subtree: true, attributes: true, attributeFilter: ['open', 'class', 'data-place', 'hidden']});
+document.addEventListener('input', event => { if (event.target === $('find')) guard(); });   // on the document, so the search has its new words by then
+PHONE.addEventListener('change', guard);   // a phone that unfolds shows both places, so one of them is no longer open over the other
 document.addEventListener('toggle', event => { if (event.target.popover) guard(); }, true);
 
 // ---- Swipes: a sheet goes down, the viewer goes to the next thing or closes ----------------------------------------

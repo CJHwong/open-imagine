@@ -456,6 +456,155 @@ def check_phone_bar_stays(browser, problems):
     print("PASS the bar stays at the top of a phone while the gallery scrolls")
 
 
+def phone(browser, problems, width, works=1):
+    """A touch screen with works in its gallery."""
+    context = browser.new_context(
+        viewport={"width": width, "height": 800}, has_touch=True, is_mobile=True, locale="en-US"
+    )
+    page = opened(context, "/", problems)
+    for made in range(works):
+        if page.locator('#places [data-place="make"]').is_visible():
+            page.locator('#places [data-place="make"]').tap()
+        page.fill("#text", f"{PROMPT} {made}")
+        page.locator("#make").tap()
+        page.wait_for_function(
+            "made => document.querySelectorAll('#wall .tile[data-id]').length > made", arg=made, timeout=30_000
+        )
+    if page.locator('#places [data-place="wall"]').is_visible():
+        page.locator('#places [data-place="wall"]').tap()
+    expect(page.locator(FINISHED).first).to_be_visible(timeout=30_000)
+    return context, page
+
+
+OPEN = """() => [document.body.classList.contains('picking') && 'picked', document.body.dataset.place === 'make' && 'make',
+  document.body.classList.contains('staged') && 'viewer', !document.getElementById('brush').hidden && 'marker',
+  document.body.classList.contains('staged') && document.body.classList.contains('paneled') && 'details',
+  document.querySelector('dialog[open]')?.id, document.querySelector(':popover-open:not(#tip)')?.id].filter(Boolean).join()"""
+
+
+def check_phone_back(browser, problems):
+    """Back closes one open thing for each press, the last one first, and only then leaves the page."""
+    context, page = phone(browser, problems, 390)
+    make, tile = '#places [data-place="make"]', f"{FINISHED} .open"
+    walks = [
+        (["#when"], ["periods", ""]),
+        (["#pick"], ["picked", ""]),
+        ([tile, "#about"], ["viewer,details", "viewer", ""]),
+        ([tile, "#mark"], ["viewer,marker", "viewer", ""]),
+        ([make, "#panel-model"], ["make,menu", "make", ""]),
+        ([make, "#prefs-open"], ["make,prefs", "make", ""]),
+    ]
+    for presses, left in walks:
+        for press in presses:
+            page.locator(press).first.tap()
+        for step, want in enumerate(left):
+            if step:
+                page.evaluate("history.back()")
+            page.wait_for_function(f"want => ({OPEN})() === want", arg=want)
+            depth = len([one for one in want.split(",") if one])
+            page.wait_for_function("depth => (history.state?.layers || 0) === depth", arg=depth)
+    # A search is one of them, and Back writes no entry of its own while it clears the words.
+    page.locator("#find").evaluate(
+        "node => { node.value = 'paper'; node.dispatchEvent(new Event('input', {bubbles: true})); }"
+    )
+    page.wait_for_function("history.state?.layers === 1")
+    page.evaluate(
+        "window.wrote = 0; const push = history.pushState; history.pushState = function (...given) { wrote++; return push.apply(this, given); }; history.back()"
+    )
+    page.wait_for_function("!document.getElementById('find').value && !history.state?.layers")
+    page.wait_for_timeout(200)
+    assert page.evaluate("wrote") == 0, "Back wrote an entry while it cleared the search"
+    # What is closed by its own button takes its entry along, so Back never has a press that does nothing.
+    page.locator(tile).first.tap()
+    page.locator("#about").tap()
+    page.locator("#panel-close").tap()
+    page.locator("#close").tap()
+    page.wait_for_function("!history.state?.layers")
+    context.close()
+    print("PASS Back on a phone closes one open thing for each press")
+
+
+def check_phone_gallery(browser, problems):
+    """Nothing lies on the works of a touch screen, and what acts on picked ones can be pressed."""
+    context, page = phone(browser, problems, 390, works=2)
+    page.locator(f"{FINISHED} .open").first.tap()
+    page.wait_for_timeout(400)
+    assert page.locator("#zoom").evaluate("node => getComputedStyle(node).opacity") == "0"
+    page.locator("#close").tap()
+    page.wait_for_function("!document.body.classList.contains('staged')")
+    page.wait_for_timeout(400)
+    for button in (".use", ".star"):
+        seen = page.locator(f"#wall {button}").evaluate_all(
+            "nodes => nodes.map(node => getComputedStyle(node).opacity)"
+        )
+        assert seen == ["0", "0"], f"{button} lies on a work: {seen}"
+    corner = page.locator(f"{FINISHED} .use").first.bounding_box()
+    page.touchscreen.tap(corner["x"] + corner["width"] / 2, corner["y"] + corner["height"] / 2)
+    expect(page.locator("#stage")).to_be_visible()  # the corner opens the work, as the rest of it does
+    page.locator("#mark").tap()
+    page.set_viewport_size({"width": 344, "height": 800})
+    crowded = page.locator("#stage-bar").evaluate("""bar => {
+      const boxes = [...bar.querySelectorAll('button, a, input')].filter(node => node.checkVisibility()).map(node => node.getBoundingClientRect());
+      return boxes.some((one, at) => one.right > innerWidth + 1 || boxes.slice(at + 1).some(two => one.right > two.left + 1 && two.right > one.left + 1));
+    }""")
+    assert not crowded, "the marker's tools lie over each other"
+    page.locator("#close").tap()
+    page.wait_for_function("!document.body.classList.contains('staged')")
+    page.locator("#pick").tap()
+    page.locator(f"{FINISHED} .open").first.tap()
+    for width in (344, 750, 1180):
+        page.set_viewport_size({"width": width, "height": 800})
+        covered = page.locator(
+            "#picked button"
+        ).evaluate_all("""nodes => nodes.filter(node => {
+          const box = node.getBoundingClientRect(); return !node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); }).map(node => node.textContent)""")
+        assert not covered, f"at {width} these cannot be pressed: {covered}"
+    context.close()
+    print("PASS nothing lies on the works of a phone, and picked works can be saved and removed")
+
+
+def check_unfolded(browser, problems):
+    """On an unfolded phone the box is one row while the gallery scrolls, and whole when it is pressed."""
+    context, page = phone(browser, problems, 750)
+    # A short gallery: the smaller box must not change how far it scrolls, or the box opens and closes in turn.
+    page.evaluate("""() => { document.activeElement.blur(); window.flips = 0; let was = false;
+      new MutationObserver(() => { const now = document.body.classList.contains('slim'); if (now !== was) { was = now; flips++; } }).observe(document.body, {attributes: true}); }""")
+    for high in (920, 980) if BROWSER != "webkit" else ():  # a phone of WebKit takes no wheel
+        page.set_viewport_size({"width": 750, "height": high})
+        page.evaluate("document.getElementById('scroll').scrollTop = 0")
+        page.wait_for_timeout(300)
+        page.evaluate("flips = 0")
+        page.mouse.move(300, 300)
+        for _ in range(14):
+            page.mouse.wheel(0, 40)
+            page.wait_for_timeout(50)
+        assert page.evaluate("flips") == 1, f"the box opens and closes in turn on a screen of {high} px"
+    page.set_viewport_size({"width": 750, "height": 800})
+    page.evaluate(
+        "document.getElementById('scroll').scrollTop = 0; document.getElementById('walls').style.minHeight = '3000px'"
+    )
+    page.wait_for_function("!document.body.classList.contains('slim')")
+    whole = page.locator("#box").bounding_box()["height"]
+    page.evaluate("document.getElementById('scroll').scrollTop = 600")
+    page.wait_for_function("document.body.classList.contains('slim')")
+    assert page.locator("#box").bounding_box()["height"] < whole * 0.6
+    page.locator("#text").tap()
+    page.wait_for_function("!document.body.classList.contains('slim')")
+    # Back at the top with the words still in hand, the box stays whole after a look at a work.
+    page.evaluate("document.getElementById('scroll').scrollTop = 0")
+    page.locator(f"{FINISHED} .open").first.tap()
+    page.wait_for_function("document.body.classList.contains('staged')")
+    page.locator("#close").tap()
+    page.wait_for_function("!document.body.classList.contains('staged')")
+    page.wait_for_function("!document.body.classList.contains('slim')")
+    page.evaluate("document.activeElement.blur(); document.getElementById('scroll').scrollTop = 700")
+    page.wait_for_function("document.body.classList.contains('slim')")
+    page.evaluate("document.getElementById('scroll').scrollTop = 0")
+    page.wait_for_function("!document.body.classList.contains('slim')")
+    context.close()
+    print("PASS an unfolded phone gives the screen to the gallery while it scrolls")
+
+
 def check_phone_app(browser, problems):
     """The phone app adds these three to the page. Its own listener refuses the pairing routes."""
     context = browser.new_context(viewport={"width": 390, "height": 800}, locale="en-US")
@@ -473,7 +622,13 @@ def check_phone_app(browser, problems):
     assert page.evaluate("async () => (await (await import('./import.js')).pasted())[0].size") > 60
     page.evaluate("async () => (await import('./settings.js')).open('phone')")
     page.get_by_role("button", name="Connection options").click()
-    assert page.evaluate("told") == ["connection"]
+    told = page.evaluate("told")
+    assert re.fullmatch("bars #[0-9a-f]{6} #[0-9a-f]{6}", told[0]), told
+    assert told[-1] == "connection", told
+    page.evaluate("document.documentElement.style.setProperty('--safe-top', '30px')")
+    assert page.locator("#bar").evaluate("node => getComputedStyle(node).paddingTop") == "30px", (
+        "the page does not read the inset that the app sets"
+    )
     context.close()
     print("PASS the phone app gets its connection button and its paste")
 
@@ -500,6 +655,10 @@ def main():
         check_sounds(context, problems)
         check_phone_app(browser, problems)
         check_phone_bar_stays(browser, problems)
+        if BROWSER != "firefox":  # it has no touch screen to stand in for a phone
+            check_phone_back(browser, problems)
+            check_phone_gallery(browser, problems)
+            check_unfolded(browser, problems)
         check_open_song(browser, problems)
         check_erase(context, problems)
         check_message(browser, problems)

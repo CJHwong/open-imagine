@@ -24,7 +24,18 @@ const trying = work => work().catch(error => said(error.message, true));
 const amount = bytes => { const power = Math.min(4, Math.floor(Math.log10(bytes || 1) / 3)); return `${(bytes / 1000 ** power).toFixed(power > 2 ? 1 : 0)} ${['B', 'KB', 'MB', 'GB', 'TB'][power]}`; };
 
 // ---- Look and language -------------------------------------------------------------------------------------
-function setTheme(id) { if (id) { localStorage.theme = id; document.documentElement.dataset.theme = id; } else { localStorage.removeItem('theme'); delete document.documentElement.dataset.theme; } }
+function setTheme(id) { if (id) { localStorage.theme = id; document.documentElement.dataset.theme = id; } else { localStorage.removeItem('theme'); delete document.documentElement.dataset.theme; } paintBars(); }
+/** The strips of a phone above and below the page take its colours. A browser reads the first from the page's head. The phone app is told both. */
+function paintBars() {
+  const probe = el('i', {hidden: true}), colour = name => { probe.style.backgroundColor = `var(--${name})`; return '#' + getComputedStyle(probe).backgroundColor.match(/\d+/g).slice(0, 3).map(part => Number(part).toString(16).padStart(2, '0')).join(''); };
+  document.body.append(probe);
+  const bar = colour('bar'), ground = colour('ground');
+  probe.remove();
+  for (const meta of document.querySelectorAll('meta[name=theme-color]')) meta.content = bar;
+  window.PhoneBridge?.postMessage(`bars ${bar} ${ground}`);
+}
+paintBars();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintBars);
 function look() {
   const now = localStorage.theme || '';
   const themes = el('div', {id: 'themes', role: 'radiogroup', 'aria-label': 'Theme'}, ...THEMES.map(([id, name, schemes]) => {

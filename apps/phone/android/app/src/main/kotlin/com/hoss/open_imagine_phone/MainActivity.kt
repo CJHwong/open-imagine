@@ -49,6 +49,8 @@ class MainActivity : FlutterActivity() {
                         android.provider.Settings.Global.DEVICE_NAME,
                     )
                     result.success(named ?: android.os.Build.MODEL)
+                } else if (call.method == "leave") {
+                    result.success(moveTaskToBack(true))
                 } else {
                     result.notImplemented()
                 }

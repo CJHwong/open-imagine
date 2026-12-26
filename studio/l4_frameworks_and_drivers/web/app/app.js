@@ -34,21 +34,31 @@ const current = () => { const action = actionNow($('text').value), model = actio
 // ---- The box ---------------------------------------------------------------------------
 let seen = '';
 /** While something is open the box is one slim row of what you can do with it. It opens when you press or type in it. */
+/** On an unfolded phone or a tablet it is that row too while you scroll through the gallery, so the works get the screen. */
 let engaged = false, looking;
+const BROWSE = matchMedia('(min-width: 600px) and (pointer: coarse)');
+const browsing = () => BROWSE.matches && !document.body.classList.contains('fresh') && !state.used.length && !state.mask && $('scroll').scrollTop > 120;
 function dressBox(now) {
   if (looking !== state.open?.id) { looking = state.open?.id; engaged = false; if ($('box').contains(document.activeElement)) document.activeElement.blur(); }
-  const slim = !!state.open && !engaged && state.used.length < 2 && !state.mask;
+  const slim = !engaged && (state.open ? state.used.length < 2 && !state.mask : browsing());
   document.body.classList.toggle('slim', slim);
   $('lyrics').hidden = slim || !now.action?.lyrics;
   if (slim) $('song-help').hidden = true;
 }
-function engage() { if (!engaged && state.open) { engaged = true; redraw(); } }
+function engage() { if (!engaged && (state.open || browsing())) { engaged = true; redraw(); } }
+$('scroll').addEventListener('scroll', () => {
+  if (state.open || !BROWSE.matches || $('box').contains(document.activeElement)) return;
+  if (browsing() === document.body.classList.contains('slim')) return;
+  engaged = false;
+  redraw();
+}, {passive: true});
 $('box').addEventListener('click', engage);
 $('box').addEventListener('focusin', event => { if (event.target.matches('textarea')) engage(); });
 // After the press has done its work: the page moves when the box shrinks, and a press on a line or a bar would miss.
 $('show').addEventListener('click', () => { if (engaged && state.open && !$('mark').matches('[aria-pressed=true]')) { engaged = false; document.activeElement?.blur?.(); redraw(); } });
-/** The gallery and the viewer leave room for the box at their foot. */
-function boxed() { const high = `${$('box').offsetHeight}px`; for (const part of ['main', 'scroll', 'stage']) $(part).style.setProperty('--box', high); }
+/** The gallery and the viewer leave room for the box at their foot. The gallery keeps the room of the whole box while the box is one
+    row: with less room it would scroll less far, and near its end that opens the box again. */
+function boxed() { const high = `${$('box').offsetHeight}px`, row = document.body.classList.contains('slim'); for (const part of row ? ['main', 'stage'] : ['main', 'scroll', 'stage']) $(part).style.setProperty('--box', high); }
 let shownFor = '';   // the job and model the panel was last drawn for
 function redraw(quiet) { if (quiet) draw(true); else gliding(() => draw(false)); }
 function draw(quiet) {
@@ -552,7 +562,7 @@ document.addEventListener('start', ({detail}) => { startFrom(detail); move($('ma
 document.addEventListener('try', ({detail: {item, id}}) => { show(item); state.pinned = id; engaged = true; redraw(); write($('text')); });
 songActs({restore, redraw, refresh, load});
 stageActs({seed(seed) { const {action, model} = current(); valuesOf(action, model).seed = seed; redraw(); toast(`Seed ${seed} is set for the next one.`); }, redraw() { const back = () => { $('tab-details').hidden = !state.open; if (!state.open) tab('settings'); }; if (!state.open && lent) { panel(false, false); lent = false; setTimeout(back, calm() ? 0 : 450); } else back();   /* it turns back once it is out of sight and the work has landed */ redraw(); }, restore, load});
-deskActs({show, use, restore, load, go, redraw});
+deskActs({show, use, restore, load, go, redraw, panel});
 $('box').onsubmit = event => attempt(() => make(event));
 new ResizeObserver(() => { boxed(); document.body.style.setProperty('--box-high', `${$('box').offsetHeight}px`); }).observe($('box'));   // the settings sheet of a narrow window leaves room for it
 $('help-words').onclick = () => attempt(helpWords);
