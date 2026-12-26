@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "id": "the-keeper-demo",
+  "revision": 1,
+  "title": "The Keeper",
+  "brief": "An old beekeeper opens his hive at dawn, then walks to the village.",
+  "settings": {
+    "target_seconds": 9.5,
+    "aspect_ratio": "16:9",
+    "language": "en",
+    "preview_render": {
+      "width": 960,
+      "height": 544,
+      "num_frames": 124,
+      "frame_rate": 24
+    }
+  },
+  "status": "demo",
+  "blockers": [],
+  "assets": [
+    {
+      "id": "KEEPER",
+      "kind": "character",
+      "label": "The keeper",
+      "description": "White beard, straw hat, white linen shirt",
+      "selected": "v001",
+      "versions": [
+        {
+          "id": "v001",
+          "image": "02-cast/KEEPER/v001/portrait.jpg",
+          "review_status": "unreviewed",
+          "inputs": [],
+          "provenance": {}
+        }
+      ]
+    },
+    {
+      "id": "ORCHARD",
+      "kind": "setting",
+      "label": "The orchard",
+      "description": "Apple trees, pale blue hive, soft morning light",
+      "selected": "v001",
+      "versions": [
+        {
+          "id": "v001",
+          "image": "03-sets/ORCHARD/v001/plate.jpg",
+          "review_status": "unreviewed",
+          "inputs": [],
+          "provenance": {}
+        }
+      ]
+    },
+    {
+      "id": "SQUARE",
+      "kind": "setting",
+      "label": "Village square",
+      "description": "Stone houses at golden hour",
+      "selected": "v001",
+      "versions": [
+        {
+          "id": "v001",
+          "image": "03-sets/SQUARE/v001/plate.jpg",
+          "review_status": "unreviewed",
+          "inputs": [],
+          "provenance": {}
+        }
+      ]
+    },
+    {
+      "id": "SH01-L1",
+      "kind": "dialogue",
+      "label": "The keeper, SH01",
+      "description": "Good morning, ladies. Slept well?",
+      "selected": "v001",
+      "versions": [
+        {
+          "id": "v001",
+          "audio": "04-sound/SH01-L1/v001/take.wav",
+          "review_status": "unreviewed",
+          "inputs": [],
+          "provenance": {}
+        }
+      ]
+    },
+    {
+      "id": "GUITAR",
+      "kind": "music",
+      "label": "Plucked tune",
+      "description": "",
+      "selected": "v001",
+      "versions": [
+        {
+          "id": "v001",
+          "audio": "04-sound/GUITAR/v001/take.m4a",
+          "review_status": "unreviewed",
+          "inputs": [],
+          "provenance": {}
+        }
+      ]
+    }
+  ],
+  "shots": [
+    {
+      "id": "SH01",
+      "start": 0,
+      "duration": 4.5,
+      "purpose": "He lifts the lid and greets the bees",
+      "selected": "v001",
+      "dialogue": [
+        {
+          "speaker": "The keeper",
+          "line": "Good morning, ladies. Slept well?",
+          "at": 2.0,
+          "audio": "04-sound/SH01-L1/v001/take.wav",
+          "direction": "Warm and quiet",
+          "asset_id": "SH01-L1"
+        }
+      ],
+      "versions": [
+        {
+          "id": "v001",
+          "video": "06-shots/SH01/v001/clip.mp4",
+          "image": "06-shots/SH01/v001/frame.jpg",
+          "render_status": "complete",
+          "review_status": "unreviewed",
+          "inputs": [
+            {
+              "asset_id": "KEEPER",
+              "version": "v001",
+              "use": "image_reference"
+            },
+            {
+              "asset_id": "ORCHARD",
+              "version": "v001",
+              "use": "scene"
+            }
+          ],
+          "provenance": {},
+          "prompt": "The old beekeeper lifts the hive lid slowly, looks in, then looks up and smiles.",
+          "notes": ""
+        },
+        {
+          "id": "v002",
+          "video": "06-shots/SH01/v002/clip.mp4",
+          "image": "06-shots/SH01/v002/frame.jpg",
+          "render_status": "complete",
+          "review_status": "unreviewed",
+          "inputs": [
+            {
+              "asset_id": "KEEPER",
+              "version": "v001",
+              "use": "image_reference"
+            },
+            {
+              "asset_id": "ORCHARD",
+              "version": "v001",
+              "use": "scene"
+            }
+          ],
+          "provenance": {},
+          "prompt": "ENHANCE QUALITY.",
+          "notes": "Cleaner picture only."
+        }
+      ]
+    },
+    {
+      "id": "SH02",
+      "start": 4.5,
+      "duration": 2,
+      "purpose": "The hive alone",
+      "selected": "v001",
+      "dialogue": [],
+      "versions": [
+        {
+          "id": "v001",
+          "video": "06-shots/SH02/v001/clip.mp4",
+          "image": "06-shots/SH02/v001/frame.jpg",
+          "render_status": "complete",
+          "review_status": "unreviewed",
+          "inputs": [
+            {
+              "asset_id": "ORCHARD",
+              "version": "v001",
+              "use": "scene"
+            }
+          ],
+          "provenance": {},
+          "prompt": "The same shot with nobody in it.",
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "SH03",
+      "start": 6.5,
+      "duration": 3,
+      "purpose": "The village he walks to",
+      "selected": "v001",
+      "dialogue": [],
+      "versions": [
+        {
+          "id": "v001",
+          "video": "06-shots/SH03/v001/clip.mp4",
+          "image": "06-shots/SH03/v001/frame.jpg",
+          "render_status": "complete",
+          "review_status": "unreviewed",
+          "inputs": [
+            {
+              "asset_id": "SQUARE",
+              "version": "v001",
+              "use": "scene"
+            }
+          ],
+          "provenance": {},
+          "prompt": "A quiet stone village square at golden hour. The camera pushes in slowly.",
+          "notes": ""
+        }
+      ]
+    }
+  ],
+  "history": []
+}

@@ -1,0 +1,60 @@
+/* Only where things stand on the screen. Every part keeps its own look (parts/parts.css). */
+/* It is a program for a desk: it needs a window of 960 px or more, and has no phone version. */
+#desk { display: grid; min-width: 960px; height: 100dvh; grid-template: "top top" auto "cast viewer" minmax(240px, 1fr) "cast panel" auto "lower lower" auto / 104px minmax(0, 1fr); } #desk > * { min-width: 0; min-height: 0; }
+#top { grid-area: top; padding: 8px 16px; background: var(--bar); box-shadow: 0 1px var(--rim); }
+#cast { overflow: hidden auto; background: var(--bar); scrollbar-width: none; overscroll-behavior: contain; } #cast { grid-area: cast; padding: 12px 8px; box-shadow: 1px 0 var(--rim); } #news { flex-wrap: nowrap; } #news > .ui-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #news > .ui-button { flex: none; }
+/* The way back and the way to add stay in sight. The people between them roll. */
+#cast :is(#to-film, #add) { position: sticky; z-index: 2; border-radius: 0; background: var(--bar); } #cast #to-film { top: -12px; box-shadow: 0 1px var(--rim); } #cast #add { bottom: -12px; } #cast #to-film ~ #add { box-shadow: 0 -1px var(--rim); } @media (max-height: 860px) { #cast .ui-face { width: 44px; height: 44px; } }
+#lower { grid-area: lower; display: grid; gap: 8px; padding: 8px 16px 16px; background: var(--bar); box-shadow: 0 -1px var(--rim); } #lower > * { min-width: 0; }
+#panel { grid-area: panel; justify-self: center; width: min(860px, 100% - 32px); margin-bottom: 16px; } #panel, #box { height: auto; }
+#viewer { grid-area: viewer; display: grid; grid-template-rows: minmax(0, 1fr) auto; margin: 16px; border-radius: 16px; overflow: hidden; background: var(--float); box-shadow: 0 0 0 1px var(--rim); } #transport { padding: 6px 16px; } #viewer:has(#script:not([hidden])) { display: grid; grid-template-rows: minmax(0, 1fr); background: none; box-shadow: none; overflow: visible; } #viewer:has(#script:not([hidden])) #transport { display: none; } #stage { position: relative; container-type: size; display: grid; place-items: center; min-height: 0; overflow: hidden; background: var(--stage); }
+#plate, #trial, #spot, #compare { position: absolute; inset: 0; background: var(--stage); } #plate { z-index: 2; width: 100%; height: 100%; object-fit: contain; } #viewer.write #screen { visibility: hidden; } #viewer:has(#script:not([hidden])) #stage { display: none; } #script { align-self: center; justify-self: center; width: min(720px, 100%); }
+#spot { z-index: 3; display: grid; grid-template-columns: minmax(0, 720px); place-content: center; align-items: center; gap: 16px; padding: 16px; } #spot[data-sides="1"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } #spot[data-sides="2"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr); }
+#trial { z-index: 4; } #trial > :is(video, img) { width: 100%; height: 100%; object-fit: contain; } #trial > .ui-notice { position: absolute; top: 12px; left: 12px; right: 12px; max-width: 640px; margin-inline: auto; }
+#compare { z-index: 6; display: grid; grid-template: auto minmax(0, 1fr) / 1fr 1fr; gap: 12px 16px; padding: 12px 16px; background: var(--float); } #compare > .ui-line { grid-column: 1 / -1; } #compare > .ui-stack { align-content: center; } #compare video { width: 100%; max-height: calc(100cqh - 136px); object-fit: contain; border-radius: 9px; background: #000; }
+#conflict, #toast { position: fixed; z-index: 9; top: 64px; left: 50%; translate: -50% 0; width: max-content; max-width: min(640px, calc(100vw - 32px)); border-radius: 12px; box-shadow: var(--lift); } #people { display: none; } @supports (anchor-name: --stage) { #desk:not([hidden]) ~ #conflict { position-anchor: --stage; top: calc(anchor(top, 64px) + 12px); left: anchor(center, 50%); max-width: min(640px, calc(anchor-size(width, 100vw) - 24px)); } }
+/* What the page says stands at the foot of the picture, where it covers nothing you press. */
+#stage { anchor-name: --stage; } @supports (anchor-name: --stage) { #desk:not([hidden]) ~ #toast { position-anchor: --stage; top: auto; bottom: calc(anchor(bottom, 88px) + 12px); left: anchor(center, 50%); max-width: min(640px, calc(anchor-size(width, 100vw) - 32px)); } } #clock { white-space: nowrap; } @container strip (max-width: 440px) { #clock > :not(#now) { display: none; } }
+
+#context { width: max-content; min-width: 236px; max-width: 320px; }
+
+/* What the agent does stands beside its button, and gives way first. */
+#bar #agent-now { flex: 0 1 auto; min-width: 0; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bar #news, #bar #state { flex: none; }
+@container strip (max-width: 1320px) { #bar #agent-now { max-width: 180px; } }
+@container strip (max-width: 1150px) { #bar #agent-now { display: none; } }
+
+/* Only the picture, for watching */
+#desk.large #panel { display: none; }
+
+/* Nearly every window: the box stands beside the picture, and both are as high as each other. The size comes from the window only, never from the words. Only a tall screen puts the box under the picture. */
+@media (min-aspect-ratio: 5/4), (max-height: 1000px) {
+  #desk:not(.large) { --box: 400px; grid-template: "top top top" auto "cast viewer panel" minmax(min-content, 1fr) "lower lower lower" auto / 104px minmax(0, 1.3fr) minmax(clamp(520px, 45vw - 16px, 640px), 1fr); overflow: hidden auto; }
+  #desk:not(.large) #viewer { margin-right: 0; } #desk:not(.large) #panel { width: auto; justify-self: stretch; margin: 16px; } #desk:not(.large) :is(#box, .ui-boxed) { height: 100%; } #desk > #cast { height: 0; min-height: 100%; }
+}
+@media (max-height: 760px) { #viewer { margin-block: 12px; } #desk:not(.large) #panel { margin-block: 12px; } #lower { padding-bottom: 8px; } }
+@media (max-aspect-ratio: 5/4) and (min-height: 1001px) { #desk { overflow: hidden auto; } #desk > #cast { height: 0; min-height: 100%; } }
+@media (max-width: 959px) { body { overflow: auto hidden; } }
+/* An empty film asks one question, in the middle */
+#desk:has(#script:not([hidden])) #viewer.write { grid-column: 2 / -1; margin-right: 16px; }
+/* The first screen: one column with one left edge, under the same bar as the desk */
+#start { height: 100%; overflow: hidden auto; } #hall { position: sticky; top: 0; z-index: 3; padding: 8px 16px; background: var(--bar); box-shadow: 0 1px var(--rim); } #intro { display: grid; gap: 32px; width: min(1040px, 100% - 48px); margin: 0 auto; padding: 32px 0 48px; } #recent { width: 100%; }
+/* A long direction ends in dots inside the empty picture; all of it stands in the box. */
+#spot [data-hint] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
+#spot[data-sides="1"] [data-hint] { -webkit-line-clamp: 5; }
+#spot[data-sides="2"] [data-hint] { -webkit-line-clamp: 4; }
+
+/* Watching: the film, the notes, and one strip of shots. What cuts and what casts waits under Edit. */
+#desk:not([data-view=watch]) :is(#fix, #note-here) { display: none; }
+#desk[data-view=watch] :is(#cast, #tools, #make-all, #agent, .names) { display: none; }
+#desk[data-view=watch]:not(.large) { grid-template: "top top" auto "viewer panel" minmax(240px, 1fr) "lower lower" auto / minmax(0, 1fr) clamp(380px, 31vw, 460px); }
+#desk[data-view=watch].large { grid-template: "top" auto "viewer" minmax(240px, 1fr) "lower" auto / minmax(0, 1fr); }
+#desk[data-view=watch]:not(.large) #viewer { margin-right: 0; } #desk[data-view=watch]:not(.large) #panel { width: auto; justify-self: stretch; margin: 16px; } #desk[data-view=watch]:not(.large) :is(#box, .ui-boxed) { height: 100%; }
+#desk[data-view=watch] #timeline { grid-template-columns: minmax(0, 1fr); } #desk[data-view=watch] .block { cursor: pointer; } #desk[data-view=watch] .scroll { overflow: hidden; }
+.pins { height: 28px; } .pin { position: absolute; z-index: 6; top: 2px; display: grid; place-items: center; width: 24px; height: 24px; margin-left: -12px; padding: 0; border: 0; border-radius: 50%; color: #fff; background: #b23a22; cursor: pointer; } .pin .i { width: 14px; height: 14px; } .pin[data-done] { background: #1d7446; } .pin:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ui-line[data-seen] { flex-wrap: nowrap; align-items: start; } .ui-line [data-still] { flex: none; width: 88px; aspect-ratio: 16 / 9; border-radius: 7px; overflow: hidden; background: var(--stage); } [data-still] img { width: 100%; height: 100%; object-fit: cover; }
+#desk[data-view=watch] .part { box-shadow: 0 0 0 3px #f6c44b; background: #f6c44b40; } [data-seen] > .ui-stack { flex: 1; min-width: 0; }
+#desk[data-view=watch] .gap { pointer-events: none; } #desk[data-view=watch] .gap > * { display: none; }
+@container strip (max-width: 760px) { #fix { width: var(--tall); padding: 0; } #fix > span { display: none; } }
+@container strip (max-width: 640px) { #note-here { width: var(--tall); padding: 0; } #note-here > span { display: none; } }
+.pin .i { color: #fff; fill: #fff; }

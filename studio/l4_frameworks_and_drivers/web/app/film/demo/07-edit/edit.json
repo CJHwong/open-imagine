@@ -1,0 +1,43 @@
+{
+  "note": "Demo cut with an empty spot to fill",
+  "shots": [
+    {
+      "id": "SH01",
+      "clip": "06-shots/SH01/v001/clip.mp4",
+      "clip_in": 0.25,
+      "start": 0,
+      "duration": 4.5
+    },
+    {
+      "id": "SH02",
+      "clip": "06-shots/SH02/v001/clip.mp4",
+      "clip_in": 0,
+      "start": 4.5,
+      "duration": 2
+    },
+    {
+      "id": "SH03",
+      "clip": "06-shots/SH03/v001/clip.mp4",
+      "clip_in": 0,
+      "start": 10,
+      "duration": 3
+    }
+  ],
+  "titles": [
+    {
+      "text": "The Keeper",
+      "start": 0.5,
+      "end": 2.5,
+      "place": "bottom",
+      "size": "medium"
+    }
+  ],
+  "sounds": [
+    {
+      "path": "04-sound/GUITAR/v001/take.m4a",
+      "at": 0,
+      "gain": 0.6
+    }
+  ],
+  "subtitles": []
+}
