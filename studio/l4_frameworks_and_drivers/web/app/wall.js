@@ -204,8 +204,9 @@ function waiting(job) {
   const node = el('div', {className: `tile waiting${failed ? ' failed' : ''}`, data: {kind: actionKind(job)}},
     el('b', {textContent: failed ? 'This one did not work' : progress || waitingWords(job)}), el('p', {}, ...failed ? [job.error] : tagged(job.wish.text || '', false, job.wish.kind === 'voice')),
     el('div', {className: 'job'}, failed ? null : el('span', {textContent: job.started ? `${clock(spent)}${job.wish.about && !over ? ` of about ${clock(job.wish.about)}` : ''}` : fetching(job) ? 'Only the first time' : 'Waiting'}), liveButton(job),
-      el('button', {type: 'button', className: 'ghost', textContent: failed ? 'Put it back in the box' : 'Stop', data: {stop: job.id}, onclick: () => attempt(async () => {
-        if (failed) { await local.dismiss(job.id); acts.restore(job.wish); } else await local.stop(job.id);
+      el('button', {type: 'button', className: 'ghost', textContent: job.resumable ? 'Try saving again' : failed ? 'Put it back in the box' : 'Stop', data: {stop: job.id}, onclick: () => attempt(async () => {
+        if (job.resumable) await local.retry(job.id);
+        else if (failed) { await local.dismiss(job.id); acts.restore(job.wish); } else await local.stop(job.id);
         await acts.refresh();
       })})));
   if (failed) node.append(el('button', {type: 'button', className: 'icon clear', title: 'Clear this message', 'aria-label': 'Clear this message', onclick: () => attempt(async () => {

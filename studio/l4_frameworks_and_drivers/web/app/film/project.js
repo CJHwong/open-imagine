@@ -49,7 +49,7 @@ export function removed(manifest, {id, empty, copy, at, before, without}, side) 
 }
 
 export class Project extends EventTarget {
-  constructor(folder) { super(); this.folder = folder; this.done = []; this.undone = []; this.dirty = false; this.files = new Map(); this.asking = new Map(); this.queue = Promise.resolve(); this.waiting = []; this.partner = new Partner(this); }
+  constructor(folder) { super(); this.folder = folder; this.done = []; this.undone = []; this.revision = 0; this.dirty = false; this.files = new Map(); this.asking = new Map(); this.queue = Promise.resolve(); this.waiting = []; this.partner = new Partner(this); }
   tell(what) { this.dispatchEvent(new CustomEvent('change', {detail: what})); }
 
   async open() {
@@ -75,7 +75,7 @@ export class Project extends EventTarget {
     this.cutText = text;
     if (!text) raw.shots = this.manifest.shots.filter(shot => shot.duration).map(shot => ({id: shot.id, ...selectedOf(shot)?.video ? {clip: selectedOf(shot).video, clip_in: 0} : {}, start: shot.start || 0, duration: shot.duration}));
     this.edit = {...raw, shots: keyed(raw.shots).sort((a, b) => a.start - b.start), titles: keyed([...raw.titles || [], ...(raw.subtitles || []).map(asTitle)]), sounds: keyed(raw.sounds ?? this.oldSounds())};
-    this.dirty = false;
+    this.dirty = this.saveFailed = false;
   }
   /** Projects made before the editor list their music on each shot. It is laid at the first shot that plays it. */
   oldSounds() {
@@ -106,7 +106,7 @@ export class Project extends EventTarget {
     this.touch();
   }
   put(cut) { Object.assign(this.edit, structuredClone(cut)); this.touch(); }
-  touch() { this.dirty = true; this.tell('cut'); clearTimeout(this.saver); this.saver = setTimeout(() => this.save().catch(error => this.tell({error})), 500); }
+  touch() { this.revision++; this.dirty = true; this.tell('cut'); clearTimeout(this.saver); this.saver = setTimeout(() => this.save().catch(error => this.tell({error})), 500); }
   async undo() { const step = this.done.pop(); if (step) { this.undone.push(step); await this.go(step, 0); } }
   async redo() { const step = this.undone.pop(); if (step) { this.done.push(step); await this.go(step, 1); } }
 
@@ -145,25 +145,36 @@ export class Project extends EventTarget {
     const {titles: all, sounds, subtitles: old, ...rest} = this.edit, titles = all.filter(one => !one.subtitle), subtitles = all.filter(one => one.subtitle).map(asSubtitle);
     return {...rest, shots: this.edit.shots.map(bare), ...titles.length || 'titles' in JSON.parse(this.cutText || '{}') ? {titles: titles.map(bare)} : {}, ...subtitles.length || old ? {subtitles: subtitles.map(bare)} : {}, sounds: sounds.map(bare)};
   }
+  // A removed or empty file is a conflict too.
+  changedOutside() { this.conflict = true; this.tell('conflict'); return false; }
+  /** True only when the current edit is safely on disk. Navigation and export need that guarantee. */
   save({force = false} = {}) {
     clearTimeout(this.saver);
     return this.serial(async () => {
-      if (!this.dirty || this.conflict && !force) return;
+      if (this.conflict && !force) return false;
+      if (!this.dirty) return true;
       const disk = await this.folder.text(CUT);
-      if (disk !== this.cutText && !force) { this.conflict = disk; this.tell('conflict'); return; }
+      if (disk !== this.cutText && !force) return this.changedOutside();
       if (disk !== undefined && disk !== this.mine) await this.folder.write(`work/editor/cuts/${(await sha256(disk)).slice(0, 16)}.json`, disk);
       const stamp = crypto.randomUUID();
       this.edit.last_write = {...this.edit.last_write, editor: stamp};
       const text = `${JSON.stringify(this.cutFile(), null, 2)}\n`, now = this.cutNow();
-      this.dirty = false;
+      const revision = this.revision;
       await this.folder.write(CUT, text);
       this.cutText = this.mine = text;
-      this.conflict = null;
-      if (!await this.kept(CUT, stamp)) { this.dirty = true; this.conflict = await this.folder.text(CUT); this.tell('conflict'); return; }
+      if (!await this.kept(CUT, stamp)) return this.changedOutside();
+      this.conflict = false;
       await this.partner.say(cutLines(this.told, now));
       this.told = now;
-      await this.follow();
+      if (revision === this.revision) await this.follow();
+      this.saveFailed = false;
+      this.dirty = revision !== this.revision;
       this.tell('saved');
+      return !this.dirty;
+    }).catch(error => {
+      this.saveFailed = true;
+      this.tell('save-failed');
+      throw error;
     });
   }
   /** `selected` in project.json is the take the cut plays, so a switch on the timeline is a switch there too. */
@@ -174,12 +185,15 @@ export class Project extends EventTarget {
   /** Take the cut that is on disk, or keep mine. Theirs is backed up either way. */
   async resolve(theirs) {
     if (!theirs) return this.save({force: true});
-    const mine = this.cutNow(), text = this.conflict;
-    this.conflict = null;
-    this.takeCut(text);
-    const after = this.told = this.cutNow();
-    this.remember({cut: [mine, after]}, false);
-    this.tell('cut');
+    return this.serial(async () => {
+      if (!this.conflict) return;
+      const text = await this.folder.text(CUT), mine = this.cutNow();
+      this.takeCut(text);
+      this.conflict = false;
+      const after = this.told = this.cutNow();
+      this.remember({cut: [mine, after]}, false);
+      this.tell('cut');
+    });
   }
   /** Read, change and write project.json in one step, so an agent's edits a moment ago are kept. */
   update(act) { return this.serial(() => this.writeManifest(act)); }
@@ -245,7 +259,7 @@ export class Project extends EventTarget {
         try { this.take(MANIFEST, manifest); this.showWaiting(); this.tell('outside'); } catch { return; }   // half written: the next look gets the rest
       }
       if (cut === undefined || cut === this.cutText || this.conflict) return;
-      if (this.dirty) { this.conflict = cut; this.tell('conflict'); return; }
+      if (this.dirty) return this.changedOutside();
       const before = this.cutNow(), keysNow = new Map(this.edit.shots.map(segment => [`${segment.id}:${segment.start}`, segment._key]));
       try { this.takeCut(cut); } catch { return; }
       for (const segment of this.edit.shots) segment._key = keysNow.get(`${segment.id}:${segment.start}`) || segment._key;
@@ -317,8 +331,13 @@ export class Project extends EventTarget {
     return Object.assign(media, await media.facts);
   }
 }
-export async function create(folder, {title, size}) {
+export function create(folder, facts) {
+  const start = () => createEmpty(folder, facts);
+  return navigator.locks ? navigator.locks.request('open-imagine-create-film', start) : start();
+}
+async function createEmpty(folder, {title, size}) {
   if (await folder.file(MANIFEST)) throw new Error('This folder already holds a project. Open it instead.');
+  if ((await folder.names('')).length) throw new Error('This folder is not empty. Choose another title or folder.');
   const [width, height, ratio] = size, date = new Date().toLocaleDateString('sv'), slug = title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'film';
   await folder.write(MANIFEST, `${JSON.stringify({schema_version: 1, id: `${slug}-${date}`, revision: 1, title, brief: '', settings: {aspect_ratio: ratio, preview_render: {width, height, num_frames: 124, frame_rate: FPS}}, status: 'new', blockers: [], assets: [], shots: [], history: []}, null, 2)}\n`);
   await folder.write(CUT, `${JSON.stringify({shots: [], titles: [], sounds: []}, null, 2)}\n`);

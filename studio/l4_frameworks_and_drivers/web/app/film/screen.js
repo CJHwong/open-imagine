@@ -15,7 +15,7 @@ const start = el('main', {id: 'start', hidden: true},
     hide(ui.notice({id: 'unable', kind: 'quiet', text: 'This browser cannot open folders. Use Chrome or Edge, at an https address or on this machine. The demo still works.'})),
     el('div', {id: 'recent'})]})));
 
-const bar = ui.strip({id: 'bar', start: [ui.button({id: 'home', label: 'All films', icon: 'left', folds: true}), ui.button({id: 'name', label: ui.named('Film'), icon: 'caret'}), el('span', {id: 'state', className: 'ui-note', role: 'status', data: {wide: ''}})],
+const bar = ui.strip({id: 'bar', start: [ui.button({id: 'home', label: 'All films', icon: 'left', folds: true}), ui.button({id: 'name', label: ui.named('Film'), icon: 'caret'}), el('span', {id: 'state', className: 'ui-note', role: 'status', data: {wide: ''}}), hide(ui.button({id: 'retry-save', label: 'Try saving again'}))],
   end: [hide(el('span', {id: 'news', className: 'ui-line', role: 'status'})), hide(ui.button({id: 'make-all', label: 'Make it full size'})), hide(el('span', {id: 'busy', className: 'ui-note', role: 'status', data: {wide: ''}})), hide(ui.button({id: 'arrived', label: 'See the new take', kind: 'main'})),
     hide(el('span', {id: 'agent-now', className: 'ui-note', translate: false, data: {wide: ''}})), el('span', {id: 'views'}), ui.group({label: 'Help', inside: [ui.iconButton({id: 'agent', icon: 'agent', label: 'Notes for your agent', on: false}), ui.iconButton({id: 'help', icon: 'help', label: 'How it works, and the keys'})]}), ui.button({id: 'export', label: 'Export', kind: 'main', icon: 'download'})]});
 
