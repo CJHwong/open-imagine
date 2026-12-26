@@ -435,7 +435,7 @@ class _StudioPageState extends State<StudioPage> {
         // The transfer is dropped whole, and its remaining chunks are ignored until
         // the next begin.
         _download = null;
-        _notify(l10n.couldNotSave(l10n.saveTooLarge));
+        _notify(download.failed(l10n, l10n.saveTooLarge));
       }
     } else if (kind == 'end') {
       final download = _download;
@@ -443,19 +443,19 @@ class _StudioPageState extends State<StudioPage> {
       _download = null;
       final bytes = download.finish();
       if (bytes == null) {
-        _notify(l10n.couldNotSave(l10n.saveNotWhole));
+        _notify(download.failed(l10n, l10n.saveNotWhole));
         return;
       }
       try {
-        await _files.invokeMethod<String>('save', {
+        await _files.invokeMethod<String>(download.share ? 'share' : 'save', {
           'name': download.name,
           'mime': download.mime,
           'bytes': bytes,
         });
-        _notify(l10n.saved(download.name));
+        if (!download.share) _notify(l10n.saved(download.name));
       } on PlatformException catch (error) {
         debugPrint('The file was not saved (${error.message}).');
-        _notify(l10n.couldNotSave(saveProblem(l10n, error)));
+        _notify(download.failed(l10n, saveProblem(l10n, error)));
       }
     }
   }

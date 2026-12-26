@@ -122,6 +122,30 @@ void main() {
     expect(scripts.single, contains('"ok":true'));
   });
 
+  test('a held picture is offered by its name, then dragged', () async {
+    await inputs.receive(
+      jsonEncode({
+        'document': 0,
+        'id': 1,
+        'method': 'pictureOffer',
+        'base64': 'iVBORw0K',
+        'name': 'boat.png',
+      }),
+    );
+    await inputs.receive(
+      jsonEncode({'document': 0, 'id': 2, 'method': 'pictureDrag'}),
+    );
+    expect(calls.map((call) => call.method), ['pictureOffer', 'pictureDrag']);
+    expect(calls.first.arguments, {'base64': 'iVBORw0K', 'name': 'boat.png'});
+  });
+
+  test('an offer without a picture does nothing', () async {
+    await inputs.receive(
+      jsonEncode({'document': 0, 'id': 1, 'method': 'pictureOffer'}),
+    );
+    expect(calls, isEmpty);
+  });
+
   test('a write without a picture does nothing', () async {
     await inputs.receive(
       jsonEncode({'document': 0, 'id': 1, 'method': 'clipboardWrite'}),

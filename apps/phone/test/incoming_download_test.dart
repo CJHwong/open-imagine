@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_imagine_phone/incoming_download.dart';
+import 'package:open_imagine_phone/l10n/app_localizations_zh.dart';
 
 Map<String, dynamic> begin({
   String id = 'transfer-1',
@@ -79,5 +80,14 @@ void main() {
     expect(download.name, 'a.png');
     expect(download.mime, 'application/octet-stream');
     expect(download.expectedBytes, isNull);
+  });
+
+  test('only a file that asks for it goes to the list of apps', () {
+    final chinese = AppLocalizationsZh();
+    final kept = IncomingDownload.begin(begin());
+    final shared = IncomingDownload.begin({...begin(), 'share': true});
+    expect((kept.share, shared.share), (false, true));
+    expect(kept.failed(chinese, chinese.saveTooLarge), '無法儲存：檔案太大。');
+    expect(shared.failed(chinese, chinese.saveTooLarge), '無法分享：檔案太大。');
   });
 }

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'l10n/app_localizations.dart';
+
 /// One download the page hands the app, assembled from the bridge's messages.
 ///
 /// The page names each transfer, declares how many bytes it will send and labels every
@@ -12,6 +14,7 @@ class IncomingDownload {
     required this.name,
     required this.mime,
     required this.expectedBytes,
+    required this.share,
   });
 
   /// The largest download the app accepts. A result is a generated clip, not a
@@ -29,11 +32,15 @@ class IncomingDownload {
           final int bytes when bytes >= 0 => bytes,
           _ => null,
         },
+        share: message['share'] == true,
       );
 
   final String id;
   final String name;
   final String mime;
+
+  /// The file goes to Android's list of apps, and not to the downloads.
+  final bool share;
 
   /// How many bytes the page declared, or null when it declared none.
   final int? expectedBytes;
@@ -69,4 +76,8 @@ class IncomingDownload {
     }
     return _bytes.takeBytes();
   }
+
+  /// The message for a file that did not get where it should go.
+  String failed(AppLocalizations text, String reason) =>
+      share ? text.couldNotShare(reason) : text.couldNotSave(reason);
 }

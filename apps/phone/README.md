@@ -134,7 +134,16 @@ The Android WebView uses native composition to avoid delayed page paint after as
 The page keeps Paste active until media import finishes. It requests frames during
 that work, so the reference appears without another touch or scroll.
 Native clipboard reads accept image, audio and video content URIs, up to 32 MB.
-The app keeps these bytes in memory. It creates no clipboard cache file.
+The app keeps these bytes in memory. A paste creates no cache file.
+
+Hold a work in the gallery to open its menu:
+
+- **Copy picture** puts the picture on the clipboard.
+- **Share** opens Android's list of apps. It takes a picture, a clip, a voice or a song.
+- Hold a picture and move the finger to drag it into another app, for example in a split screen.
+
+Each of the three writes one file under `cache/shared/`, because another app can read only a file.
+The next one of the same kind deletes the files of that kind that are older than one hour.
 
 ## Verified
 

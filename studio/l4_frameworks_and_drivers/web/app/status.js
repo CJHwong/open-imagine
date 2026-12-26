@@ -136,9 +136,10 @@ export function tell(jobs) {
 }
 
 // ---- Saving inside the phone app, which cannot fetch a page's own file address ----------------------------------------
-async function handOver(link) {
-  const blob = await (await fetch(link.href)).blob(), id = crypto.randomUUID?.() || `${Date.now()}${Math.random()}`, bytes = new Uint8Array(await blob.arrayBuffer()), post = part => window.StudioBridge.postMessage(JSON.stringify({id, ...part})), STEP = 512 * 1024;
-  post({kind: 'begin', name: link.download, bytes: bytes.length, mime: blob.type || 'application/octet-stream'});
+/** share: the app opens Android's list of apps instead of keeping the file in the downloads. */
+export async function handOver(blob, name, share = false) {
+  const id = crypto.randomUUID?.() || `${Date.now()}${Math.random()}`, bytes = new Uint8Array(await blob.arrayBuffer()), post = part => window.StudioBridge.postMessage(JSON.stringify({id, ...part})), STEP = 512 * 1024;
+  post({kind: 'begin', name, share, bytes: bytes.length, mime: blob.type || 'application/octet-stream'});
   for (let from = 0; from < bytes.length; from += STEP) {
     let text = '';
     const part = bytes.subarray(from, from + STEP);
@@ -147,10 +148,11 @@ async function handOver(link) {
   }
   post({kind: 'end'});
 }
+const handOverLink = async link => handOver(await (await fetch(link.href)).blob(), link.download);
 const handed = link => window.StudioBridge && link?.download && /^(blob|data):/.test(link.href);
-addEventListener('click', event => { const link = event.target.closest?.('a[download]'); if (handed(link)) { event.preventDefault(); handOver(link).catch(error => console.error('Not saved:', error)); } }, true);
+addEventListener('click', event => { const link = event.target.closest?.('a[download]'); if (handed(link)) { event.preventDefault(); handOverLink(link).catch(error => console.error('Not saved:', error)); } }, true);
 const press = HTMLAnchorElement.prototype.click;
-HTMLAnchorElement.prototype.click = function () { if (!this.isConnected && handed(this)) handOver(this).catch(error => console.error('Not saved:', error)); else press.call(this); };
+HTMLAnchorElement.prototype.click = function () { if (!this.isConnected && handed(this)) handOverLink(this).catch(error => console.error('Not saved:', error)); else press.call(this); };
 
 // ---- Arrow keys in the pop-up menu -----------------------------------------------------------------------------------
 const menu = document.getElementById('menu');

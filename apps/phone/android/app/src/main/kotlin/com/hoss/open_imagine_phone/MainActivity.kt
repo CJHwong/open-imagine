@@ -1,5 +1,6 @@
 package com.hoss.open_imagine_phone
 
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -60,13 +61,13 @@ class MainActivity : FlutterActivity() {
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "open_imagine/files")
             .setMethodCallHandler { call, result ->
-                if (call.method == "save") {
+                if (call.method == "save" || call.method == "share") {
                     val name = call.argument<String>("name") ?: "download"
                     val mime = call.argument<String>("mime") ?: "application/octet-stream"
                     val bytes = call.argument<ByteArray>("bytes") ?: ByteArray(0)
                     writer.execute {
                         try {
-                            result.success(saveFile(name, mime, bytes))
+                            result.success(if (call.method == "save") saveFile(name, mime, bytes) else shareFile(name, mime, bytes))
                         } catch (error: NoSpaceException) {
                             result.error("no-space", error.message, bytes.size)
                         } catch (error: Exception) {
@@ -95,16 +96,6 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private fun safeName(name: String): String {
-        // Only a leaf: a name carrying separators or `..` used to point the old path at
-        // another file this app can write.
-        val leaf = name.substringAfterLast('/').substringAfterLast('\\').trim()
-        if (leaf.isEmpty() || leaf == "." || leaf == ".." || leaf.any { it.code < 0x20 }) {
-            return "download"
-        }
-        return leaf
-    }
-
     private fun requireSpace(bytes: ByteArray) {
         // A clip can be hundreds of megabytes. A write that runs out of space fails halfway
         // and leaves a pending row to clean up, so the room is checked before it starts.
@@ -117,7 +108,7 @@ class MainActivity : FlutterActivity() {
 
     private fun saveFile(name: String, mime: String, bytes: ByteArray): String {
         requireSpace(bytes)
-        val leaf = safeName(name)
+        val leaf = SharedFile.leafName(name)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, leaf)
@@ -156,6 +147,21 @@ class MainActivity : FlutterActivity() {
         }
         file.writeBytes(bytes)
         return file.absolutePath
+    }
+
+    /** Opens Android's own list of apps. It cannot say which app the person picked, or whether they picked one. */
+    private fun shareFile(name: String, mime: String, bytes: ByteArray): String {
+        requireSpace(bytes)
+        val uri = SharedFile.address(this, SharedFile.put(this, SharedFile.Way.SHARE, name, bytes))
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            // The list shows a preview of what the clip names, and passes on the right to read it.
+            clipData = ClipData.newUri(contentResolver, name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(send, null))
+        return uri.toString()
     }
 
     companion object {
