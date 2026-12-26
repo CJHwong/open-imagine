@@ -81,5 +81,9 @@
   "progressChannelHint": "還在進行的工作。",
   "doneChannel": "製作完成",
   "doneChannelHint": "已經結束的工作。",
-  "sentences": "{first}{second}"
+  "sentences": "{first}{second}",
+  "saveTooLarge": "檔案太大。",
+  "saveNotWhole": "檔案沒有完整傳到手機。",
+  "saveNoSpace": "手機儲存空間不足，這個檔案需要 {size} MB。",
+  "saveNotWritten": "Android 沒有寫入檔案。"
 }

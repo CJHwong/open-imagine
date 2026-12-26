@@ -199,5 +199,16 @@
         "type": "String"
       }
     }
-  }
+  },
+  "saveTooLarge": "the download is too large",
+  "saveNotWhole": "the download did not arrive whole",
+  "saveNoSpace": "not enough free storage, this file needs {size} MB",
+  "@saveNoSpace": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "saveNotWritten": "Android did not write the file"
 }
