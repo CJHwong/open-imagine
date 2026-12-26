@@ -30,7 +30,8 @@ PlatformWebViewWidgetCreationParams studioWebViewParameters(
 }
 
 /// The studio fills the screen. The page is the only chrome: no address, no
-/// back button and no reload button. The system back gesture leaves the app.
+/// back button and no reload button. The system back gesture closes what is open
+/// on the page. With nothing open, it leaves the app.
 /// Install what the page needs from this view, and say whether it worked.
 ///
 /// The input bridge is a native capability: without it the page cannot attach a file or
@@ -91,6 +92,65 @@ Future<void> openStudio({
   }
   await disableZoom();
   await load();
+}
+
+const MethodChannel _native = MethodChannel('open_imagine/native');
+
+/// Puts the app behind the launcher and keeps it alive, as Android does with the first
+/// screen of an app. Closing the activity would drop the page, the pipe and the place in
+/// the gallery, and the next start would connect again.
+Future<void> leaveApp() async {
+  try {
+    await _native.invokeMethod<void>('leave');
+  } on Object catch (error) {
+    debugPrint('The app closes instead of waiting behind ($error).');
+    await SystemNavigator.pop();
+  }
+}
+
+/// One press of Back. The page writes a history entry for each thing it opens: a sheet, a
+/// window, the viewer, the Make place. While it has one, Back belongs to the page. A page
+/// that is `covered` by an error answers nothing, so there Back leaves.
+Future<void> pressBack({
+  required bool covered,
+  required Future<bool> Function() canGoBack,
+  required Future<void> Function() goBack,
+  required Future<void> Function() leave,
+}) async {
+  if (!covered && await canGoBack()) return goBack();
+  await leave();
+}
+
+/// The colours of the page at its top and its bottom edge. The strips behind Android's status
+/// and navigation bars take them, so a dark page has no light frame.
+typedef PageBars = ({Color top, Color bottom});
+
+/// Reads `bars #rrggbb #rrggbb`. Any other message is null.
+PageBars? readBars(String message) {
+  final found = RegExp(
+    r'^bars #([0-9a-f]{6}) #([0-9a-f]{6})$',
+  ).firstMatch(message);
+  if (found == null) return null;
+  Color colour(int group) =>
+      Color(0xFF000000 | int.parse(found.group(group)!, radix: 16));
+  return (top: colour(1), bottom: colour(2));
+}
+
+/// Light icons on a dark strip and dark icons on a light one.
+SystemUiOverlayStyle barStyle(PageBars? bars) {
+  Brightness icons(Color? strip) =>
+      strip != null &&
+          ThemeData.estimateBrightnessForColor(strip) == Brightness.dark
+      ? Brightness.light
+      : Brightness.dark;
+  return SystemUiOverlayStyle.dark.copyWith(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: icons(bars?.top),
+    systemNavigationBarColor: Colors.transparent,
+    // Android lays its own light or dark sheet over the strip unless told not to.
+    systemNavigationBarContrastEnforced: false,
+    systemNavigationBarIconBrightness: icons(bars?.bottom),
+  );
 }
 
 /// How long one load of the page may take before it counts as stuck.
@@ -187,6 +247,7 @@ class _StudioPageState extends State<StudioPage> {
   // notification for a run nobody is watching any more.
   int _epoch = 0;
   String? _error;
+  PageBars? _bars;
   Timer? _progress;
   late final LoadWatchdog _watchdog;
   // The recovery banner's state, which the sheet and the page's Settings row repeat.
@@ -252,6 +313,8 @@ class _StudioPageState extends State<StudioPage> {
             'PhoneBridge',
             onMessageReceived: (message) {
               if (message.message == 'connection') _showConnection();
+              final bars = readBars(message.message);
+              if (bars != null && mounted) setState(() => _bars = bars);
             },
           )
           ..setNavigationDelegate(
@@ -441,16 +504,25 @@ class _StudioPageState extends State<StudioPage> {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        // The studio is the root experience. Back leaves the app instead of
-        // showing a launcher behind it.
-        await SystemNavigator.pop();
+        await pressBack(
+          covered: _error != null,
+          canGoBack: _controller.canGoBack,
+          goBack: _controller.goBack,
+          leave: leaveApp,
+        );
       },
       child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle.dark.copyWith(
-          statusBarColor: Colors.transparent,
-          systemNavigationBarColor: Colors.transparent,
-        ),
+        value: barStyle(_bars),
         child: Scaffold(
+          backgroundColor: _bars?.bottom,
+          // The page is inside the safe area, so its top strip is this bar.
+          appBar: PreferredSize(
+            preferredSize: Size.zero,
+            child: ColoredBox(
+              color: _bars?.top ?? Theme.of(context).scaffoldBackgroundColor,
+              child: const SizedBox.expand(),
+            ),
+          ),
           body: SafeArea(
             child: Stack(
               children: [

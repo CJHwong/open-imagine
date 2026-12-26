@@ -75,7 +75,12 @@ If recovery stops, select **Try again** or **Show options**.
 **Show options** leaves the page for a screen with **Try again**, **Scan a new code**
 and **Remove** for the studio that failed. The stored pairing stays.
 
-The studio page is the app's main screen, and **Back** leaves the app.
+The studio page is the app's main screen. **Back** closes one open thing on the page for each
+press: a sheet, a window, the viewer, then Make. With nothing open, **Back** leaves the app.
+The app then waits behind the launcher, so the page is as you left it when you return.
+The page writes one history entry for each open thing, and the app asks the WebView for them.
+The page also sends `bars #rrggbb #rrggbb` to `PhoneBridge`: its colours at the top and the bottom edge.
+The app paints the strips behind Android's status and navigation bars with them.
 Inside the app, **Settings → Phone** on the page shows a **This phone** row.
 The row says whether the studio answers, and its **Connection options** button opens the
 connection sheet. A browser does not show the row.
