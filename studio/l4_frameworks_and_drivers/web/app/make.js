@@ -13,6 +13,7 @@ const TYPE = {picture: 'image/png', clip: 'video/mp4', voice: 'audio/wav', song:
 const END = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'video/mp4': 'mp4', 'audio/wav': 'wav', 'text/vnd.abc': 'abc', 'audio/x-wav': 'wav'};
 const SPEAKING = 'One continuous close shot of this person speaking to the camera, natural blinking, lips following every word, then resting closed. The camera holds still.';
 localStorage.studioKey ||= [...crypto.getRandomValues(new Uint8Array(32))].map(one => one.toString(16).padStart(2, '0')).join('');
+window.PhoneBridge?.postMessage(`key ${localStorage.studioKey}`);   // the phone app follows this page's jobs for its notices, and a private job answers only to its key
 const wait = time => new Promise(resolve => setTimeout(resolve, time));
 export function newId() { return `${Date.now()}-${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`; }
 

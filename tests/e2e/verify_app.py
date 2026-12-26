@@ -623,7 +623,9 @@ def check_phone_app(browser, problems):
     page.evaluate("async () => (await import('./settings.js')).open('phone')")
     page.get_by_role("button", name="Connection options").click()
     told = page.evaluate("told")
-    assert re.fullmatch("bars #[0-9a-f]{6} #[0-9a-f]{6}", told[0]), told
+    assert any(re.fullmatch("bars #[0-9a-f]{6} #[0-9a-f]{6}", word) for word in told), told
+    # Without this key the app gets a 404 for the page's private jobs, and shows no notice.
+    assert page.evaluate("told.includes(`key ${localStorage.studioKey}`)"), "the app does not get the page's key"
     assert told[-1] == "connection", told
     page.evaluate("document.documentElement.style.setProperty('--safe-top', '30px')")
     assert page.locator("#bar").evaluate("node => getComputedStyle(node).paddingTop") == "30px", (

@@ -4,8 +4,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'probe.dart';
 
-/// The shade's view of a run. The studio page polls the progress route and
-/// hands every answer here. A running run becomes one progress notice backed by
+/// The shade's view of a run. `RunWatch` follows the run and calls this. A running run becomes one progress notice backed by
 /// a foreground service; the end of it becomes one completion notice.
 ///
 /// A running notice names only the media, the stage and the percentage. The
@@ -23,9 +22,6 @@ class RunNotifications {
       FlutterLocalNotificationsPlugin();
   static bool _serviceRunning = false;
   static bool _runSeen = false;
-  // The kind of the run being watched. The progress answer for a finished run has no
-  // kind, so the completion notice would otherwise have nothing to name.
-  static String _kind = '';
   static DateTime _updatedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   static Future<void> initialize() async {
@@ -89,24 +85,9 @@ class RunNotifications {
         ?.requestNotificationsPermission();
   }
 
-  /// One poll's answer. A hidden run leaves nothing in the shade. A failed read
-  /// leaves the last notice alone, because a slow pipe is not the end of a run.
-  static Future<void> observe(
-    ProgressReply reply, {
-    RunOutcome? outcome,
-  }) async {
-    if (reply.hidden) {
-      await clear();
-      return;
-    }
-    final progress = reply.progress;
-    if (progress == null) return;
-    if (!progress.running) {
-      if (_runSeen) await _finish(_kind, outcome);
-      return;
-    }
+  /// The run goes on. At most one update a second reaches the shade.
+  static Future<void> running(RunProgress progress) async {
     _runSeen = true;
-    _kind = progress.kind;
     final now = DateTime.now();
     if (now.difference(_updatedAt) < const Duration(seconds: 1)) return;
     _updatedAt = now;
@@ -179,7 +160,8 @@ class RunNotifications {
     );
   }
 
-  static Future<void> _finish(String kind, RunOutcome? outcome) async {
+  /// The run is over. [outcome] is null when the studio no longer has the operation.
+  static Future<void> ended(String kind, RunOutcome? outcome) async {
     _runSeen = false;
     await _plugin.cancel(id: _progressId);
     await _stopService();
