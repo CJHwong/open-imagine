@@ -190,6 +190,23 @@ class GateTest(unittest.TestCase):
         problems = review.gate(reviewed, self.path, None)
         self.assertTrue(any("approv" in p for p in problems))
 
+    def test_a_delegation_opens_the_gate_and_keeps_the_words_and_the_limit(self):
+        handed = review.delegate(self.project, "Can you take over from here?", 40, 4)
+        self.assertEqual(review.gate(handed, self.path, None), [])
+        self.assertEqual(handed["history"][-1]["user_words"], "Can you take over from here?")
+        self.assertEqual(handed["settings"]["video_attempt_limit"], 40)
+        self.assertEqual(handed["settings"]["video_attempts_per_shot"], 4)
+        self.assertNotIn("delegation", self.project)
+
+    def test_a_delegation_needs_the_producer_words_and_a_limit(self):
+        for words, takes, per_shot in (("  ", 40, 4), ("Take over.", 0, 4), ("Take over.", 40, 0)):
+            with self.subTest(words=words, takes=takes, per_shot=per_shot), self.assertRaises(ValueError):
+                review.delegate(self.project, words, takes, per_shot)
+
+    def test_a_delegation_still_rejects_an_unknown_shot(self):
+        with self.assertRaises(ValueError):
+            review.gate(review.delegate(self.project, "Take over.", 40, 4), self.path, ["SH99"])
+
     def test_approval_requires_a_ready_board(self):
         with self.assertRaises(ValueError):
             review.approve(self.project, self.path, "Looks good")
@@ -258,6 +275,19 @@ class GateTest(unittest.TestCase):
         reviewed = review.record_verdict(self.project, self.path, PASSING_VERDICT)
         with self.assertRaises(ValueError):
             review.approve(reviewed, self.path, "go", waive_review=True)
+
+    def test_a_shot_the_producer_added_needs_no_board_card(self):
+        reviewed = review.record_verdict(self.project, self.path, PASSING_VERDICT)
+        added = {"id": "SH03", "added_by": "editor", "start": 1, "duration": 2, "purpose": "Dawn", "versions": []}
+        reviewed["shots"].append(added)
+        review.validate(reviewed)
+        self.assertEqual(review.readiness(reviewed, self.path), [])
+        del added["added_by"]
+        self.assertTrue(any("SH03" in problem for problem in review.readiness(reviewed, self.path)))
+
+    def test_a_film_made_in_the_editor_validates_without_agreed_lengths(self):
+        shots = [{"id": "SH01", "added_by": "editor", "start": 0, "duration": 9, "purpose": "Dawn", "versions": []}]
+        review.validate({**self.project, "settings": {}, "shots": shots})
 
     def test_gate_rejects_unknown_shot(self):
         approved = self.reviewed_and_approved()
@@ -628,6 +658,50 @@ class ProfileTest(unittest.TestCase):
                 review.build(project, path)
             alternate["path"] = "SH02.png"
             review.build(project, path)
+
+    def filmed(self):
+        """A project whose first shot has one photo and one take, and what the runner wrote down for that take."""
+        project, path = make_project(self.root)
+        record = self.root / "SH01.mp4.run/request.json"
+        record.parent.mkdir()
+        sent = [{"kind": "picture", "path": "map.png"}, {"kind": "keyframe", "path": "SH01.png", "frame_index": 0}]
+        record.write_text(json.dumps({"job": {"references": sent}}))
+        (self.root / "SH01.mp4").write_bytes(b"clip")
+        (self.root / "film.mp4").write_bytes(b"film")
+        take = {"id": "v002", "video": "SH01.mp4", "provenance": {"request": "SH01.mp4.run/request.json"}}
+        project["shots"][0]["versions"].append(take)
+        project["shots"][0]["selected"] = "v002"
+        return project, path, record
+
+    def shown(self, project, path):
+        page = review.build(project, path).read_text()
+        line = next(line for line in page.splitlines() if line.startswith("const P="))
+        return json.loads(line[len("const P=") : -1])
+
+    def test_the_page_shows_a_take_by_the_photo_it_opened_on(self):
+        """A take is only a clip. Without its photo every small picture of the page is black."""
+        project, path, record = self.filmed()
+        self.assertEqual(self.shown(project, path)["shots"][0]["versions"][1]["reference"], "SH01.png")
+        self.assertNotIn("reference", project["shots"][0]["versions"][1], "the project itself stays as it is")
+        record.write_text(json.dumps({"job": {"references": [{"kind": "keyframe", "path": "../outside.png"}]}}))
+        self.assertNotIn("reference", self.shown(project, path)["shots"][0]["versions"][1])
+        record.unlink()
+        self.assertNotIn("reference", self.shown(project, path)["shots"][0]["versions"][1])
+
+    def test_the_page_follows_the_times_of_the_finished_cut(self):
+        """A click on a shot jumps to its place in the film, and the plan knows only the lengths it hoped for."""
+        project, path, _ = self.filmed()
+        (self.root / "07-edit").mkdir()
+        parts = [{"id": "SH02", "start": 0, "duration": 1.5}, {"id": "SH01", "start": 3, "duration": 2}]
+        parts.append({"id": "SH02", "start": 5, "duration": 1})
+        cut = {"shots": parts, "titles": [{"text": "End", "start": 6, "end": 8.5}]}
+        (self.root / "07-edit/edit.json").write_text(json.dumps(cut))
+        del project["settings"]["target_seconds"]
+        self.assertEqual([one["start"] for one in self.shown(project, path)["shots"]], [0, 4], "no film, no new times")
+        project["exports"] = [{"path": "film.mp4"}]
+        page = self.shown(project, path)
+        self.assertEqual([(one["start"], one["duration"]) for one in page["shots"]], [(3, 2), (0, 1.5)])
+        self.assertEqual(page["settings"]["target_seconds"], 8.5)
 
     def test_build_fills_the_profile_aspect_when_unset(self):
         project, path = make_creator_project(self.root)

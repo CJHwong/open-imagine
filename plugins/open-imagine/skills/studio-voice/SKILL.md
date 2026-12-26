@@ -56,6 +56,58 @@ another caller's operation to get a turn. Do not start, stop or restart the serv
 A `409` that says the model is not downloaded yet is not a busy server. Read `GET /api/v1/models`,
 and ask the user before you start `kind: "prepare"` for it. Drama-3 downloads about 42 GB.
 
+## Mandarin is Taiwanese Mandarin
+
+Every Mandarin voice speaks Taiwanese Mandarin (台灣國語), unless the producer names another accent
+in their own words. A story set elsewhere, a character's origin or simplified characters in the
+script are not such an instruction: ask, or keep the default.
+
+- Write the cue in Chinese. For one film line the producer picked a take with a Chinese cue over
+  takes with an English one. Name what makes the accent: 咬字放鬆, 不捲舌, 日常的台灣國語.
+- Say it in every request that speaks Mandarin, in the voice description: `Taiwanese Mandarin accent
+  (台灣腔國語)`. A city name alone is too weak: the producer turned down four takes that asked for a
+  `Taipei Mandarin accent`.
+- Write the words the way people in Taiwan say them, in Traditional characters.
+- A clone keeps the accent of its reference, so the reference must be Taiwanese Mandarin too.
+- A transcription cannot check an accent. Say that you did not hear it, and let the producer listen.
+
+## Design a voice for a character
+
+A character's voice comes from who they are. Look at them, read what they say, imagine the voice, and
+only then write a request. Do this once per character, before their first real line, with Drama-3.
+
+1. **Look at the cast.** Open the locked portrait at full size. Note the age, the build, the face and
+   how this person holds themselves. A round face and soft chin suggest something else than a long,
+   sharp one. Clothes and hair say who they are, not how they sound.
+2. **Read the script.** Read every line of this person and the scenes around them. What do they want,
+   what do they hide, whom do they talk to, and what are they like on an ordinary day? One mood in
+   one scene, such as an angry face, is a delivery and not the voice.
+3. **Imagine the voice.** Write a short voice card and show it: pitch (low, middle, high for this
+   person), texture, breath, pace, how sentences end, accent, and one habit of speech. Give the reason
+   from the picture or the script beside each choice. Then write two or three different ideas that
+   could all be this person, not one idea with other adjectives.
+4. **Write what they would say.** Compose 8 to 13 seconds in the character's own words, about the
+   story (35 to 48 Chinese characters: 62 came back as 14 to 17 seconds, and a clone takes 15), in everyday speech of the place, with its particles. Ordinary spoken words carry an accent
+   better than a label does. For Mandarin: 欸, 喔, 啦, 齁, 那個, 有澆水啦, 這樣. Leave the script's own
+   lines out of it, because a clone of its own sentence only repeats the sample.
+5. **Design with Drama-3.** Use `generate`, two seeds for each idea. Put the voice card in one cue in
+   front of the words, in the language that the character speaks:
+   `[二十七歲的台灣女生，講日常的台灣國語，咬字放鬆，不捲舌。聲音軟，有點鼻音，老實又有點心虛] 欸，你回來了喔。那個，植物我都有澆水啦。`
+   Save the takes as versions of a `voice` asset, `04-sound/<NAME>-VOICE/vNNN/`.
+6. **Check what can be checked.** The saved request holds the cue. The words are right. The length is
+   under the 15 seconds that a clone accepts. The pitch is possible for this person: most women speak
+   between 165 and 255 Hz and most men between 85 and 155 Hz, and age and build move it.
+7. **Hear them say the script.** Clone each good design with the real line, with only the delivery in
+   the cue. The runner takes the sample as `"references": [{"path": "04-sound/<NAME>-VOICE/v001/take.wav"}]`
+   with `"mode": "clone"`, and `ref_text` holds the sample's exact words without the cue.
+8. **Let the producer cast.** Show the portrait beside the real lines, name each idea in two or three
+   words, and ask which one is this person. You do not hear them, so do not call one matched.
+9. **Lock it.** The chosen version becomes `selected` on the voice asset, with its `transcript`. The
+   card becomes the character's `voice_description`. Every later line is a clone of that version, so
+   the person sounds the same in every shot.
+
+Do this before lip sync. A clip that follows the voice must be made again when the voice changes.
+
 ## Write the request
 
 Each model reads `text` differently:
@@ -76,8 +128,8 @@ Language and length:
   The conversion changes characters only, so Taiwan vocabulary stays.
 - Leave `seconds` at 0 for Design and Clone. AuK fills the length it gets, so the server sizes it
   from the script. A window that is too short cuts the last word.
-- Drama-3 on Chinese without a reference has measured completion failures. Send a clean reference,
-  and probe with a short line first.
+- Drama-3 on Chinese without a reference has measured completion failures. Set `max_tokens` near 45
+  for each second you expect, so a take that never stops fails early. Real lines clone a design.
 - Write each line's direction (what the speaker wants, to whom, how it changes) beside the words.
   A clone without a cue repeats the reference's delivery.
 

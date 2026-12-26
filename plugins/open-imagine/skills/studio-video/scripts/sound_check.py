@@ -11,6 +11,9 @@ so the reviewer can compare words with the script. For Chinese lines it also giv
 toneless pinyin of the script and of the transcription: the transcriber picks characters
 for sounds, so a name can come back as a homophone (赵浩 as 招号) with the same sounds.
 
+Per line it also prints what the model was asked, so a direction that never reached the
+model shows.
+
 These numbers show a flat delivery, a missing hesitation or one voice repeated. They
 cannot judge acting; the producer's listening does that.
 """
@@ -110,6 +113,38 @@ def sounds(text):
     return " ".join(lazy_pinyin(characters))
 
 
+def asked(audio):
+    """What the model was asked for this take: the saved request beside it, or None when nobody kept one."""
+    for path in (audio.with_name(audio.name + ".run") / "request.json", audio.with_name("request.json")):
+        if path.is_file():
+            saved = json.loads(path.read_text())
+            return saved.get("job", saved).get("request", saved)
+    return None
+
+
+ACCENT = re.compile("accent|taiwan|beijing|腔|口音|台灣|臺灣|北京", re.IGNORECASE)
+
+
+def casting(audio):
+    """The words and voice the model got. A request with the spoken words alone lets it pick any voice."""
+    request = asked(audio)
+    if request is None:
+        return {"asked": None}
+    text, voice = request.get("text") or "", request.get("voice") or ""
+    result = {"asked": {"text": text, "voice": voice, "mode": request.get("mode")}}
+    if not voice and "[" not in text and request.get("mode") not in ("clone", "edit"):
+        result["problem"] = "The request holds only the spoken words. The model chose the voice by itself."
+    elif (
+        re.search("[\u4e00-\u9fff]", text)
+        and request.get("mode") not in ("clone", "edit")
+        and not ACCENT.search(text + voice)
+    ):
+        result["problem"] = (
+            "The request names no accent. Mandarin is Taiwanese Mandarin unless the producer says otherwise."
+        )
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", type=pathlib.Path)
@@ -133,6 +168,7 @@ def main():
                     "direction": line.get("direction"),
                     "audio": line["audio"],
                     "fits_shot": fits,
+                    **casting(root / line["audio"]),
                     **measures,
                 }
             )

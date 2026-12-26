@@ -11,7 +11,9 @@ No submission is retried automatically, including a timed-out POST.
 import argparse
 import base64
 import hashlib
+import io
 import json
+import math
 import os
 import signal
 import socket
@@ -22,6 +24,9 @@ import urllib.request
 import uuid
 from contextlib import suppress
 from pathlib import Path
+
+import live
+import review
 
 REVIEW = Path(__file__).with_name("review.py")
 
@@ -119,6 +124,15 @@ def port_free(port):
             raise RuntimeError(f"Port {port} occupied; existing server left alone") from exc
 
 
+def call_studio(base, method, path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(
+        base + path, data=data, method=method, headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read()
+
+
 class Slot:
     def __init__(self, root, session, minutes=30, port=8817, repo=None):
         if not 0 < minutes <= 30:
@@ -130,12 +144,7 @@ class Slot:
         self.server = None
 
     def call(self, method, path, body=None):
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(
-            self.base + path, data=data, method=method, headers={"Content-Type": "application/json"}
-        )
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return response.read()
+        return call_studio(self.base, method, path, body)
 
     def assert_owned(self):
         if self.server is None or self.server.poll() is not None or self.token.path.read_text() != self.token.text:
@@ -216,6 +225,10 @@ def read_input(root, ref):
     return local(root, ref["path"]).read_bytes()
 
 
+VOICE_SAMPLE = "voice-sample"
+SOUND_ONLY = 512  # pixels across: the video model also makes ambience, and nobody sees the picture of so small a clip
+
+
 def encode_input(record, stem, ref, data, key):
     path = Path(ref["path"])
     (record / (stem + path.suffix)).write_bytes(data)
@@ -225,11 +238,25 @@ def encode_input(record, stem, ref, data, key):
     return fields
 
 
+def is_ambience(project, job):
+    """A clip of which only the sound is kept. It is no take of a shot, so the yes to film and the limit on takes are not
+    about it."""
+    kinds = {one["id"]: one["kind"] for one in json.loads(project.read_text())["assets"]}
+    return kinds.get(job.get("asset")) == "ambience" and job["request"].get("width", math.inf) <= SOUND_ONLY
+
+
 def gate_job(project, job):
-    if job["request"]["kind"] != "video":
+    if job["request"]["kind"] != "video" or is_ambience(project, job):
+        return
+    if job.get("answers"):
+        # The producer asked for this take in their own words, on this shot, in the editor.
+        live.require_one_take(project, job["answers"], job.get("shot"))
         return
     before = project.read_bytes()
     data = json.loads(before)
+    if data.get("delegation"):
+        # The producer handed the making over in their own words. `require_budget` holds the number of takes.
+        return
     shot = next((s for s in data["shots"] if s["id"] == job.get("shot")), None)
     staging = shot.get("staging", {}) if shot else {}
     specs = staging.get("submission_specs", [staging.get("submission_spec")])
@@ -264,6 +291,26 @@ def validate_media(path, kind):
             raise ValueError("Downloaded media has no expected stream/duration")
 
 
+def require_budget(project, job):
+    """The producer's ceiling on video attempts. Only a take the producer asked for may run without one."""
+    if is_ambience(project, job):
+        return
+    limits = json.loads(project.read_text())["settings"]
+    if job.get("answers"):
+        limits = {"video_attempt_limit": float("inf"), "video_attempts_per_shot": float("inf"), **limits}
+    if not {"video_attempt_limit", "video_attempts_per_shot"} <= limits.keys():
+        raise RuntimeError("Agree settings.video_attempt_limit and settings.video_attempts_per_shot first")
+    prior = [json.loads(p.read_text()) for p in project.parent.rglob("submitted.json")]
+    prior = [p for p in prior if p.get("kind") == "video" and not p.get("sound_only")]
+    whole, each = limits["video_attempt_limit"], limits["video_attempts_per_shot"]
+    of_shot = sum(p.get("shot") == job.get("shot") for p in prior)
+    if len(prior) >= whole or of_shot >= each:
+        raise RuntimeError(
+            f"Video attempt budget exhausted; no submission. {job.get('shot')} has {of_shot} of its {each} takes, the film {len(prior)} of {whole}. "
+            "Choose among the takes, or ask the producer for more."
+        )
+
+
 def run_job(slot, project, job):
     project = project.resolve()
     require_generation_permission(project, job["request"]["kind"])
@@ -277,8 +324,14 @@ def run_job(slot, project, job):
     spec = job_spec(job)
     video = job["request"]["kind"] == "video"
     inputs = []
+    voice = job["request"]["kind"] == "voice"
+    if voice and len(job.get("references", [])) > 1:
+        raise ValueError("A voice job copies one recording")
     for index, ref in enumerate(job.get("references", [])):
         data = read_input(root, ref)
+        if voice:
+            inputs.append((VOICE_SAMPLE, ref, data, "wav_base64"))
+            continue
         kind = ref.get("kind", "keyframe")
         if kind not in ("keyframe", "picture", "video") or (kind == "video" and not video):
             raise ValueError("Unsupported reference kind for this job")
@@ -302,6 +355,9 @@ def run_job(slot, project, job):
         raise FileExistsError("Incomplete attempt preserved; recover its operation instead of resubmitting")
     if time.monotonic() + job["allowance_seconds"] > slot.deadline:
         raise RuntimeError("Job does not fit this GPU slot; nothing submitted")
+    # Asked here too, before anything is written, so a refusal leaves the take folder free.
+    owner = job.get("shot") or job.get("asset")
+    live.require_caught_up(project, owner)
     record.mkdir(parents=True)
     save(record / "request.json", {"job": job, "signature": signature})
     body = dict(job["request"])
@@ -311,6 +367,8 @@ def run_job(slot, project, job):
         fields = encode_input(record, stem, ref, data, key)
         if stem == "audio":
             body["audio"] = fields
+        elif stem == VOICE_SAMPLE:
+            body["reference"] = fields
         else:
             body.setdefault("references", []).append(fields)
     # Transport bytes come from saved input snapshots. Recheck the live bytes and
@@ -319,60 +377,112 @@ def run_job(slot, project, job):
         if local(root, ref["path"]).read_bytes() != data:
             raise RuntimeError("Input changed during preparation")
     if body["kind"] == "video":
-        limits = json.loads(project.read_text())["settings"]
-        prior = [json.loads(p.read_text()) for p in root.rglob("submitted.json")]
-        prior = [p for p in prior if p.get("kind") == "video"]
-        if (
-            len(prior) >= limits["video_attempt_limit"]
-            or sum(p["shot"] == job["shot"] for p in prior) >= limits["video_attempts_per_shot"]
-        ):
-            raise RuntimeError("Video attempt budget exhausted; no submission")
+        require_budget(project, job)
     slot.assert_owned()
+    live.require_caught_up(project, owner)
     gate_job(project, job)
-    _submit_and_collect(slot, job, body, out, record, signature)
+    making = live.Making(
+        project, job["out"], body["kind"], owner, job.get("answers"), job.get("notes"), body.get("prompt"), job
+    )
+    making.begin()
+    _submit_and_collect(slot, job, body, out, record, signature, making, is_ambience(project, job))
     print(f"Completed {job['name']} -> {out.relative_to(root)}", flush=True)
 
 
-def _submit_and_collect(slot, job, body, out, record, signature):
+def _submit_and_collect(slot, job, body, out, record, signature, making, sound_only):
     """Run one prepared request after the caller has checked ownership and permissions."""
     started = time.monotonic()
-    save(
-        record / "submitted.json",
-        {"kind": body["kind"], "shot": job.get("shot"), "at": time.time(), "client_id": body["client_id"]},
-    )
-    accepted = json.loads(slot.call("POST", "/api/v1/operations", body))
+    sent = {"kind": body["kind"], "shot": job.get("shot"), "at": time.time(), "client_id": body["client_id"]}
+    save(record / "submitted.json", sent | ({"sound_only": True} if sound_only else {}))
+    try:
+        accepted = json.loads(slot.call("POST", "/api/v1/operations", body))
+    except Exception as error:
+        if isinstance(error, live.Away | live.Refused) or live.never_arrived(error):
+            (record / "submitted.json").rename(record / "not-taken.json")  # nothing ran, so it is no attempt
+        making.end({"status": "failed", "error": f"Not accepted: {error}"})
+        raise
     save(record / "accepted.json", accepted)
-    operation_id = accepted["id"]
-    while True:
-        status = json.loads(slot.call("GET", f"/api/v1/operations/{operation_id}"))
-        if status["status"] in ("succeeded", "failed", "cancelled"):
-            break
-        if time.monotonic() > slot.deadline:
-            slot.call("POST", f"/api/v1/operations/{operation_id}/cancel", {})
-            raise RuntimeError("Own operation cancelled at slot deadline; attempt preserved")
-        time.sleep(3)
-    save(record / "terminal.json", status)
-    if status["status"] != "succeeded":
-        raise RuntimeError(f"Operation ended: {status}")
-    payload = slot.call("GET", status.get("result_url") or f"/api/v1/operations/{operation_id}/result")
-    kind = body["kind"]
-    if kind == "image":
-        result = json.loads(payload)
-        image = result["images"][0]
-        payload = base64.b64decode(image.pop("png_base64"))
-        save(record / "result.json", result)
-    with out.open("xb") as stream:
-        stream.write(payload)
-    validate_media(out, kind)
+    payload = collect(slot, accepted["id"], out, making)
     save(
         record / "complete.json",
         {
             "signature": signature,
             "sha256": digest(payload),
-            "operation_id": operation_id,
+            "operation_id": accepted["id"],
             "elapsed": round(time.monotonic() - started, 2),
         },
     )
+
+
+def wait_for(slot, operation_id, making):
+    """Poll to the end, and leave the state where the producer's editor reads it."""
+    while True:
+        status = json.loads(slot.call("GET", f"/api/v1/operations/{operation_id}"))
+        if status["status"] in ("succeeded", "failed", "cancelled"):
+            return status
+        making.report(status)
+        if time.monotonic() > slot.deadline:
+            slot.call("POST", f"/api/v1/operations/{operation_id}/cancel", {})
+            making.end({"status": "cancelled", "error": "Stopped at the end of the GPU slot"}, operation_id)
+            raise RuntimeError("Own operation cancelled at slot deadline; attempt preserved")
+        time.sleep(live.POLL_SECONDS)
+
+
+def collect(slot, operation_id, out, making):
+    """Wait for one job, save its result, and finish its take. After a run that was killed on the way, this runs again."""
+    status = wait_for(slot, operation_id, making)
+    review.write_atomic(making.folder / "terminal.json", status)
+    if status["status"] != "succeeded":
+        making.end(status, operation_id)
+        raise RuntimeError(f"Operation ended: {status}")
+    try:
+        payload = slot.call("GET", status.get("result_url") or f"/api/v1/operations/{operation_id}/result")
+        if making.kind == "image":
+            payload = first_image(payload, making.folder)
+            if (making.job or {}).get("request", {}).get("backend") in GRIDDED:
+                keep(making.folder / "answer.png", payload)
+                payload = without_grid(payload)
+        keep(out, payload)
+        validate_media(out, making.kind)
+    except Exception as error:
+        making.end({"status": "failed", "error": f"The result could not be saved: {error}"}, operation_id)
+        raise RuntimeError(f"The result could not be saved: {error}") from error
+    making.end(status, operation_id)
+    return payload
+
+
+def keep(out, payload):
+    """The whole file or nothing, so a run that is stopped here leaves no half take. It never writes over another file."""
+    part = out.with_name(f"{out.name}.part")
+    part.write_bytes(payload)
+    try:
+        os.link(part, out)
+    except FileExistsError:
+        if out.read_bytes() != payload:
+            raise
+    finally:
+        part.unlink()
+
+
+GRIDDED = {"qwen_image_2_1_turbo"}  # every picture of this model carries a fine grid of exactly two pixels
+
+
+def without_grid(data):
+    """On sand or stone the grid looks like woven cloth, and the next edit reads it as cloth. A blur of 1-2-1 is exactly
+    zero at a period of two pixels, and a soft sharpening gives the larger detail back."""
+    from PIL import Image, ImageFilter
+
+    blur = ImageFilter.Kernel((3, 3), (1, 2, 1, 2, 4, 2, 1, 2, 1), scale=16)
+    sharpen, clean = ImageFilter.UnsharpMask(radius=1.2, percent=55, threshold=0), io.BytesIO()
+    Image.open(io.BytesIO(data)).convert("RGB").filter(blur).filter(sharpen).save(clean, "PNG")
+    return clean.getvalue()
+
+
+def first_image(payload, folder):
+    result = json.loads(payload)
+    data = base64.b64decode(result["images"][0].pop("png_base64"))
+    review.write_atomic(folder / "result.json", result)
+    return data
 
 
 def register_export(project, path, label, kind):
@@ -380,14 +490,15 @@ def register_export(project, path, label, kind):
     root = project.parent
     media = local(root, path)
     validate_media(media, "video")
-    data = json.loads(project.read_text())
     item = {"path": str(media.relative_to(root)), "label": label, "kind": kind, "sha256": digest(media.read_bytes())}
-    data["exports"] = [item] + [x for x in data.get("exports", []) if x["path"] != item["path"]]
-    data["revision"] += 1
-    data.setdefault("history", []).append({"kind": "export_registered", **item})
-    import review
 
-    review.write_atomic(project, data)
+    def change(data):
+        data["exports"] = [item] + [x for x in data.get("exports", []) if x["path"] != item["path"]]
+        data["revision"] += 1
+        data.setdefault("history", []).append({"kind": "export_registered", **item})
+        return data
+
+    review.update(project, change, review.validate)
     subprocess.run([sys.executable, str(REVIEW), "build", str(project)], check=True)
 
 

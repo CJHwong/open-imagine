@@ -1,0 +1,69 @@
+{
+  "format": "16:9",
+  "medium": "A real photograph",
+  "look": "Cinematic 35 mm film, shallow depth of field, rich shadow detail, natural skin, fine grain",
+  "cast": {
+    "LIN": {
+      "name": "Lin", "is": "a Taiwanese woman of 63", "them": "her",
+      "hair": "short grey curly hair", "top": "a cream linen shirt", "apron": "a brown leather apron", "bottom": "dark grey trousers", "shoes": "brown clogs",
+      "likeness": "the face, the grey curls, the round glasses and the age",
+      "marks": "A round kind face, thin round glasses, soft wrinkles, a small scar in the left eyebrow."
+    },
+    "BO": {
+      "name": "Bo", "is": "a Taiwanese man of 24", "them": "him",
+      "hair": "short black hair", "top": "a petrol blue rain jacket", "bottom": "black trousers", "shoes": "white sneakers",
+      "likeness": "the face, the short black hair and the age",
+      "marks": "A long friendly face, dark eyebrows, light freckles, a silver ring in the left ear."
+    }
+  },
+  "places": {
+    "workshop": {"is": "a small old repair shop for radios with blue plaster walls", "light": "Rainy evening. Warm light from a hanging lamp, soft deep shadows",
+                 "wear": "the blue plaster is scratched and has water stains near the floor, the wooden counter is worn pale at its edge, dust lies on the upper shelf"},
+    "window": {"is": "a small old repair shop, seen from the rainy street through its window", "light": "Blue hour. Warm light inside, cold blue rain light outside",
+               "wear": "loose black cables run down the wall, the paint of the door frame peels, rust runs down from the screws of the lamp"}
+  },
+  "scenes": {
+    "umbrella": {"place": "workshop", "sound": "Steady rain outside, a clock that ticks, an old radio that hums quietly"}
+  },
+  "sounds": {
+    "LIN-VOICE": {"say": "欸，外面雨這麼大，你沒帶傘喔？先坐一下啦，喝杯熱茶再走。", "how": "六十三歲的台灣阿姨，聲音溫暖、有點低，講日常的台灣國語，咬字放鬆，不捲舌"},
+    "L1": {"say": "拿去用，不用還。", "how": "輕鬆、帶一點笑，像對自己的孩子講話", "like": "LIN-VOICE"},
+    "RAIN": {"ambience": "steady rain at dusk on a window and on wet pavement, heard from inside a small quiet shop, a clock that ticks", "seconds": 16},
+    "MUSIC": {"music": "Warm and quiet film score: a soft felt piano and a solo clarinet, simple, a little playful, no drums, with a clean soft end.", "seconds": 20, "bpm": 84, "keyscale": "F major", "timesignature": "4"}
+  },
+  "shots": {
+    "A1": {
+      "scene": "umbrella", "seconds": 2.6, "place": "window",
+      "why": "He cannot leave, and she notices.",
+      "photo": "He stands inside at the open door and looks up at the rain. She works behind him under the lamp.",
+      "action": "{BO} looks up at the rain and sighs. Behind him {LIN} lifts her head from her work and looks at him."
+    },
+    "A2": {
+      "scene": "umbrella", "seconds": 1.8,
+      "why": "She has an idea.",
+      "photo": "She looks up from her work, over the rim of her glasses.",
+      "action": "{LIN} looks up over her glasses, understands, and a small smile starts."
+    },
+    "A3": {
+      "scene": "umbrella", "seconds": 1.2, "stage": false, "who": [],
+      "why": "The umbrella.",
+      "photo": "Close photograph on an old wooden workbench under a warm lamp: the hand of an old woman with a cream linen sleeve takes hold of a folded red umbrella that lies between small screws and an open radio.",
+      "camera": "A close shot, the camera holds still.",
+      "action": "The hand closes around the red umbrella and lifts it out of the frame. A few screws roll.",
+      "sound": "Wood, small metal screws that roll, rain far away"
+    },
+    "A4": {
+      "scene": "umbrella", "seconds": 3.4,
+      "why": "She gives it away.",
+      "photo": "She stands in front of him and holds out a folded red umbrella. He turns to her, surprised.",
+      "action": "{LIN} holds out the red umbrella. {BO} hesitates, then takes it with one hand.",
+      "say": {"who": "LIN", "line": "拿去用，不用還。", "how": "warmly and lightly, to him", "voice": "L1", "at": 0.5}
+    },
+    "A5": {
+      "scene": "umbrella", "seconds": 2.2,
+      "why": "Nobody has done that for him in a long time.",
+      "photo": "He holds the red umbrella and looks at her, moved.",
+      "action": "{BO} looks at her, swallows, smiles, and bows his head in thanks."
+    }
+  }
+}

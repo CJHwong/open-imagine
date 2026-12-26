@@ -1,0 +1,15 @@
+{
+  "clip_gain": "auto",
+  "shots": [
+    {"shot": "A1", "from": 0.3, "seconds": 2.6},
+    {"shot": "A2", "from": 0.4, "seconds": 1.8},
+    {"shot": "A3", "from": 0.2, "seconds": 1.1},
+    {"shot": "A4", "from": 0.2, "seconds": 3.4, "subtitle": "Take it. Keep it."},
+    {"shot": "A5", "from": 0.3, "seconds": 2.4, "fade_out": 0.6},
+    {"black": 1.8, "title": {"text": "The Umbrella", "at": 0.2, "seconds": 1.4}}
+  ],
+  "sounds": [
+    {"sound": "RAIN", "at": 0, "until": "A5+0.6", "gain": "auto", "fade_in": 0.3, "fade_out": 1},
+    {"sound": "MUSIC", "at": "A2", "gain": "auto", "fade_in": 0.5, "dips": true}
+  ]
+}

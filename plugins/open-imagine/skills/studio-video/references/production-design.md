@@ -21,7 +21,7 @@ Choose the cheapest representation that resolves the beat's uncertainty, and lab
 
 ## Establish the visual treatment
 
-Use the Studio Image handoff in [SKILL.md](../SKILL.md#design-before-rendering) before writing the image prompt. Save a compact look card: the audience feeling, one representative scene, camera and subject placement, foreground/background depth, light sources and readable shadows, palette, materials, and what the test must settle. Apply the relevant image guide's concrete directions rather than adding quality words or a director's name alone.
+Use the Studio Image handoff in [SKILL.md](board-production.md#design-before-rendering) before writing the image prompt. Save a compact look card: the audience feeling, one representative scene, camera and subject placement, foreground/background depth, light sources and readable shadows, palette, materials, and what the test must settle. Apply the relevant image guide's concrete directions rather than adding quality words or a director's name alone.
 
 Make a complete scene concept when composition and lighting are unsettled. A neutral casting portrait remains an identity source; do not freeze its camera-facing pose, even illumination or empty background into every scene. If exact identity is deferred while testing the look, say so, preserve the canonical master, and do not treat a generated candidate face as the new actor. Match and recheck cast before it becomes a storyboard frame.
 
