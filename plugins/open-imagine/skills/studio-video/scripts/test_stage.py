@@ -586,7 +586,6 @@ print("SKIRTING", json.dumps(sorted(name for name in THINGS if name.endswith("sk
 
 
 @unittest.skipUnless(shutil.which("blender"), "needs Blender")
-@unittest.skipUnless(shutil.which("blender"), "needs Blender")
 class TallTest(unittest.TestCase):
     def test_a_lens_shows_as_much_from_edge_to_edge_in_a_tall_film_as_in_a_wide_one(self):
         """A lens of 36 mm shows as many metres along the long side as it stands away. In tall films it once showed two
@@ -606,6 +605,7 @@ camera("FULL", at=(0, -2, 0.95), aim=(0, 0, 0.95), lens=36, seconds=2)
         self.assertLess(seen["tall"], 0.85)
 
 
+@unittest.skipUnless(shutil.which("blender"), "needs Blender")
 class TextTest(unittest.TestCase):
     def test_every_line_of_code_in_the_stage_reference_runs(self):
         text = (HERE.parent / "references/stage.md").read_text()
