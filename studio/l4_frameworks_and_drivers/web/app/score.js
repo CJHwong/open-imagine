@@ -97,12 +97,29 @@ export function coverImagePrompt(scene) {
 }
 
 // ---- Length and shape -----------------------------------------------------------------
+/** The bars of the longest voice, as written, and as played with the repeats. */
+function barsIn(source) {
+  const voices = new Map();
+  for (const {line, music, voice} of linesByVoice(source)) {
+    if (!music) continue;
+    const mine = voices.get(voice) || {bars: 0, played: 0, since: 0};   // `since` counts from the last start of a repeat
+    voices.set(voice, mine);
+    for (const [, notes, bar] of line.replace(/"[^"]*"|%.*$|\[[A-Za-z]:[^\]]*\]/g, '').matchAll(/([^|]*)(\|[|\]:]*)/g)) {
+      const rests = /^\s*:?\s*Z(\d*)\s*$/.exec(notes), long = rests ? Number(rests[1] || 1) : /[A-Ga-gxz]/.test(notes) ? 1 : 0;
+      for (const count of ['bars', 'played', 'since']) mine[count] += long;
+      if (/:\s*$/.test(notes)) { mine.played += mine.since; mine.since = 0; }
+      if (bar.includes(':')) mine.since = 0;
+    }
+  }
+  const all = [...voices.values()], most = name => Math.max(0, ...all.map(one => one[name]));
+  return {bars: most('bars'), played: most('played')};
+}
 /** The ABC carries the length: its meter, its tempo and its bar count. */
 export function timing(source) {
-  const score = musicScore(source), bars = score.sections.reduce((total, section) => total + section.bars.length, 0) || (source.match(/\|/g) || []).length;
+  const score = musicScore(source), {bars, played} = barsIn(source);
   const meter = /^(\d+)\/(\d+)/.exec(score.meter || ''), tempo = /^1\/(\d+)\s*=\s*(\d+(?:\.\d+)?)/.exec(score.tempo || '');
   const [over, under] = meter ? [Number(meter[1]), Number(meter[2])] : [4, 4], [beat, bpm] = tempo ? [Number(tempo[1]), Number(tempo[2])] : [4, 120];
-  return {seconds: bpm ? bars * over * beat / under * 60 / bpm : 0, qpm: bpm * 4 / beat, bars, key: score.key, meter: score.meter, tempo: bpm};
+  return {seconds: bpm ? played * over * beat / under * 60 / bpm : 0, qpm: bpm * 4 / beat, bars, key: score.key, meter: score.meter, tempo: bpm};
 }
 export const SHEET = 'text/vnd.abc';
 /** What the library needs to know about a score with no recording. Its "wave" is the melody's height. */
@@ -116,7 +133,7 @@ export function sheetFacts(abc) {
 // Ported from studio/l1_entities/music_score_tools.py (Apache-2.0, after acemusic.cover.transpose).
 // The server's own routes for these do not take a private key, so the score stays here.
 const TOKEN = /(?<quote>"[^"]*")|(?<deco>![^!\n]*!|\+[^+\n]*\+)|\[(?<field>[A-Za-z]):(?<value>[^\]\n]*)\]|(?<bar>\|)|(?<acc>\^\^|__|\^|_|=)?(?<letter>[A-Ga-g])(?<marks>[,']*)/g;
-const FIELD = /^([A-Za-z]):(.*)$/, VOICE = /^\s*V:\s*(\S+)(.*)$/;
+const FIELD = /^([A-Za-z]):(.*)$/, VOICE = /^\s*V:\s*(\S+)(.*)$/, INLINE = /^\s*\[V:\s*([^\s\]]+)[^\]]*\]/;
 const LETTERS = 'CDEFGAB', NATURAL = {C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11}, ACCIDENTAL = {'^^': 2, '^': 1, '=': 0, _: -1, __: -2}, SPELL = {2: '^^', 1: '^', 0: '=', '-1': '_', '-2': '__'};
 const FIFTHS = {F: -1, C: 0, G: 1, D: 2, A: 3, E: 4, B: 5}, MODES = {'': 0, maj: 0, major: 0, ion: 0, m: -3, min: -3, minor: -3, aeo: -3, dor: -2, phr: -4, lyd: 1, mix: -1, loc: -5};
 const mod = (value, by) => ((value % by) + by) % by, count = (text, letter) => text.split(letter).length - 1;
@@ -134,18 +151,19 @@ function* linesByVoice(abc) {
     const named = VOICE.exec(line), field = FIELD.exec(line);
     if (named) { voice = named[1]; yield {line, music: false, voice}; continue; }
     if (field && !line.startsWith('|')) { if (field[1] === 'K' && !body) { body = true; voice = declared[0] ?? null; } yield {line, music: false, voice}; continue; }
+    voice = INLINE.exec(line)?.[1] ?? voice;   // [V:1] before the notes on the same line
     yield {line, music: body, voice};
   }
 }
-/** Where the sung melody stands in the text, and its place among the voices. Null when there is nothing else to hear. */
+/** Where the sung melody stands in the text, and its place among the voices. The rest is the other voices, and the chord names. Null when there is nothing else to hear. */
 export function melodyIn(abc) {
   const target = vocalVoice(abc), ids = [...new Set(voicesOf(abc.split('\n')).map(([, id]) => id))], spans = [];
   let at = 0, others = false;
   for (const {line, music, voice} of linesByVoice(abc)) {
-    if (music && line.trim()) { if (voice === target) spans.push([at, at + line.length]); else others = true; }
+    if (music && line.trim()) { if (voice === target) { spans.push([at, at + line.length]); others ||= [...line.matchAll(/"([^"]*)"/g)].some(([, name]) => chord.test(name)); } else others = true; }
     at += line.length + 1;
   }
-  return target !== null && spans.length && others ? {place: ids.indexOf(target), has: char => spans.some(([from, to]) => char >= from && char < to)} : null;
+  return spans.length && others ? {place: Math.max(0, ids.indexOf(target)), has: char => spans.some(([from, to]) => char >= from && char < to)} : null;
 }
 const noted = (line, act) => { const at = line.indexOf('%'), [body, rest] = at < 0 ? [line, ''] : [line.slice(0, at), line.slice(at)]; return act(body) + rest; };
 export function shiftVocal(abc, octaves) {

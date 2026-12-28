@@ -52,7 +52,7 @@ def launch(playwright):
         return playwright.webkit.launch()
     if BROWSER == "firefox":
         return playwright.firefox.launch()
-    return playwright.chromium.launch(channel="chrome" if BROWSER == "chrome" else None)
+    return playwright.chromium.launch(channel="chrome" if BROWSER == "chrome" else None, args=["--mute-audio"])
 
 
 # Everything plays, and nothing is heard of it: the checks run beside people.
@@ -405,6 +405,67 @@ def check_score_file(context, problems):
     page.close()
     context.unroute("**/api/v1/operations", answer)
     print("PASS an ABC file becomes a score, and a new song follows its notes")
+
+
+HEAD = "X:1\nM:4/4\nL:1/4\nQ:1/4=120\n"
+# What each tune is: its text, the bars it is written in, the seconds it plays for, and whether it splits in two tracks.
+TUNES = {
+    "two voices": (HEAD + "V:Vocal\nV:Ins\nK:C\nV:Vocal\naaaa|aaaa|\nV:Ins\nA,A,A,A,|A,A,A,A,|\n", 2, 4, True),
+    "voices on the line": (HEAD + "V:1\nV:2\nK:C\n[V:1]aaaa|aaaa|\n[V:2]A,A,A,A,|A,A,A,A,|\n", 2, 4, True),
+    "chord names": (HEAD + 'K:C\n"Am"aaaa|"Am"aaaa|\n', 2, 4, True),
+    "repeats": (HEAD + 'K:C\n|:"Am"aaaa|"Am"aaaa:|\n|:"C"cccc|"C"cccc:|\n', 4, 16, True),
+    "long rests": (HEAD + "V:Vocal\nV:Ins\nK:C\nV:Vocal\naaaa|aaaa|\nV:Ins\nZ2|\n", 2, 4, True),
+    "melody only": (HEAD + "K:C\naaaa|aaaa|\n", 2, 4, False),
+}
+# The strength of the sound with each switch, from the player's own output.
+HEAR = """(() => {
+  const compressor = AudioContext.prototype.createDynamicsCompressor;
+  AudioContext.prototype.createDynamicsCompressor = function () {
+    const made = compressor.call(this), ear = this.createAnalyser();
+    ear.fftSize = 16384;
+    made.connect(ear);
+    window.pitches = () => {
+      const levels = new Float32Array(ear.frequencyBinCount), at = hertz => Math.round(hertz / this.sampleRate * ear.fftSize);
+      ear.getFloatFrequencyData(levels);
+      return [880, 220].map(hertz => Math.max(...levels.slice(at(hertz) - 2, at(hertz) + 3)) > -60);
+    };
+    return made;
+  };
+})()"""
+
+
+def check_score_player(context, problems):
+    """A score plays its melody, its accompaniment, or both, and is as long as its notes with their repeats."""
+    page = context.new_page()
+    page.set_default_timeout(15000)
+    page.on("pageerror", lambda error: problems.append(f"score player: {error}"))
+    page.add_init_script(HEAR)
+    page.goto(URL)
+    page.wait_for_selector("#make")
+    window = page.locator("dialog.window")
+    for name, (abc, bars, seconds, splits) in TUNES.items():
+        timed = page.evaluate(
+            "async abc => { const {bars, seconds} = (await import('/score.js')).timing(abc); return [bars, seconds]; }",
+            abc,
+        )
+        assert timed == [bars, seconds], (name, timed)
+        page.evaluate("abc => document.dispatchEvent(new CustomEvent('score', {detail: {abc}}))", abc)
+        expect(window.locator(".paper svg").first).to_be_visible()
+        expect(window.locator(".sheet-play output")).to_have_text(f"0:00 / 0:{seconds:02}")
+        expect(window.locator(".tracks")).to_be_visible(visible=splits)
+        if name == "two voices":
+            sung, rest = (window.get_by_role("button", name=label) for label in ("Vocal melody", "Accompaniment"))
+            window.get_by_role("button", name="Repeat").click()
+            window.get_by_role("button", name="Play the notes").click()
+            page.wait_for_function("window.pitches?.().join() === 'true,true'")
+            rest.click()
+            page.wait_for_function("window.pitches().join() === 'true,false'")
+            sung.click()
+            rest.click()
+            page.wait_for_function("window.pitches().join() === 'false,true'")
+        window.get_by_role("button", name="Close").click()
+    page.close()
+    print("PASS a score plays its melody, its accompaniment or both, and knows its length")
 
 
 # A grey clip of so many seconds, put in the file box as a person would.
@@ -914,6 +975,7 @@ def main():
         check_long_reference(context, problems)
         check_score_file(context, problems)
         check_limits(context, problems)
+        check_score_player(context, problems)
         check_phone_app(browser, problems)
         check_phone_bar_stays(browser, problems)
         if BROWSER != "firefox":  # it has no touch screen to stand in for a phone
