@@ -191,7 +191,7 @@ table.
 | `ltx_2_5` generate | 0.530 of the shared fit, 14.2 s fixed | 50, 80, 120 s against 48.3, 76.3, 121.5 s |
 | `drama_3` generate | 1.383 per second of audio, 0.28 s fixed, 0.077 s of audio per character | 5.2, 8.8, 48.1 s against 5.0, 9.0, 48.1 s |
 | `drama_3` clone | 1.383 per second of audio, 1.64 s fixed, 0.104 s of audio per character | 9.1 s |
-| `yue_2` | 108.8 s plus 0.272 s per lyric character, 140.1 s for an instrumental, and one figure per stage | 117.8, 182.7, 221.1, 254.2 s against 117.2, 137.3, 318.8, 202.6 s |
+| `yue_2` | 167.4 s plus 0.063 s per lyric character, 83.0 s for an instrumental, and one figure per stage | 169.5, 184.5, 193.4, 201.1, 216.3, 242.6, 242.6, 267.1 s against 117.2, 137.3, 318.8, 202.6, 183, 307, 236, 217 s |
 | `ace_music_v1_flash` MLX 4-bit | 13.7 s plus 0.0745 s per lyric character, 46.8 s for an instrumental, and one figure per stage | 16.2, 32.3, 60.5 s against 16.2, 32.3, 60.5 s |
 | `ace_music_v1_flash` CUDA INT8 | 19.6 s plus 0.1664 s per lyric character, 107.8 s for an instrumental, and one figure per stage | 25.1, 61.2, 127.4 s against 25.1, 61.2, 127.4 s |
 
@@ -216,7 +216,7 @@ the records as of 2026-12-12. A cell is the control the form draws.
 | `minimax_h3_image` | generate | 0 | no | 7 | 7 | 4 | yes |
 | `minimax_h3_image` | edit | 1 to 4 | no | 6 | 5 | 4 | yes |
 | `minimax_h3_image` | edit | 1 to 4 | no | 5 | 5 | 4 | yes |
-| `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
+| `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a lyric limit of 1,500 characters, or 600 in Chinese, Japanese or Korean |
 
 During the campaign, `ltx_2_5` inherited unsupported MLX controls.
 The current backend advertises Generate only. It refuses Edit, source audio, Fast mode, and LoRAs.

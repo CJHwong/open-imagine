@@ -23,7 +23,7 @@ def test_the_badge_names_the_build_that_runs():
 def test_the_form_refuses_the_lyric_the_engine_would_refuse():
     capabilities = yue2_cuda_capabilities()
 
-    assert capabilities.max_lyrics_characters == MAX_LYRICS_CHARACTERS == 600
+    assert capabilities.max_lyrics_characters == MAX_LYRICS_CHARACTERS == 1500
 
 
 def test_the_packed_entry_reads_the_pack_s_sweep():
@@ -39,6 +39,7 @@ def test_the_bf16_entry_reads_its_own_sweep():
     estimate = yue2_cuda_capabilities().estimate
     assert estimate is not None
 
-    # 535 characters sang 202.6 s, and the bf16 line reads 254.2 s.
-    assert estimate.seconds("generate", lyrics_characters=535) == pytest.approx(254.2, abs=0.5)
+    # 535 characters took 202.6 s and 1,582 took 217 s. The bf16 line reads 201.1 and 267.1 s.
+    assert estimate.seconds("generate", lyrics_characters=535) == pytest.approx(201.1, abs=0.5)
+    assert estimate.seconds("generate", lyrics_characters=1582) == pytest.approx(267.1, abs=0.5)
     assert estimate.seconds("cover") == 126.3

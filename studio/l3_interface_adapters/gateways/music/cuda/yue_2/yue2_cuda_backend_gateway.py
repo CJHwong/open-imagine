@@ -11,7 +11,9 @@ from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.music_job import MusicResult
 from studio.l2_use_cases.boundaries.music_backend_gateway import MusicBackendGateway
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.capabilities import (
+    MAX_DENSE_CHARACTERS,
     MAX_LYRICS_CHARACTERS,
+    lyric_load,
     yue2_cuda_capabilities,
 )
 from studio.l3_interface_adapters.gateways.preparation import run_step
@@ -43,12 +45,14 @@ class Yue2CudaBackendGateway(MusicBackendGateway):
     def run(self, job, on_step, should_stop):
         if should_stop():
             raise Cancelled("Music generation was cancelled.")
-        if job.mode != "plan" and len(job.lyrics) > MAX_LYRICS_CHARACTERS:
+        if lyric_load(job.lyrics) > MAX_LYRICS_CHARACTERS:
             raise InvalidJob(
-                f"YuE2 on CUDA sings up to {MAX_LYRICS_CHARACTERS} characters of lyrics, and this request has "
+                f"YuE2 on CUDA sings up to {MAX_LYRICS_CHARACTERS} characters of lyrics, or "
+                f"{MAX_DENSE_CHARACTERS} in Chinese, Japanese or Korean, and this request has "
                 f"{len(job.lyrics)}. Shorten the lyrics or split the song.",
                 "music.cuda_lyrics",
                 high=str(MAX_LYRICS_CHARACTERS),
+                dense=str(MAX_DENSE_CHARACTERS),
                 count=str(len(job.lyrics)),
             )
         payload = asdict(job)

@@ -1312,7 +1312,7 @@ The Spark uses an NVIDIA GB10 with 121.7 GiB of unified memory. Requests use see
 A resident request does not load a new model. A fresh child can still read cached weights.
 MP means megapixels. H3-Image CUDA uses the selected working canvas. A non-grid Match uses the nearest 32-pixel canvas and returns the reference dimensions.
 Qwen CUDA requests at 1328 × 1328 decode to 1312 × 1312.
-The current CUDA LTX backend rejects Fast mode. The CUDA YuE2 backend rejects lyric requests above its 600-character limit.
+The current CUDA LTX backend rejects Fast mode. The CUDA YuE2 backend rejects lyrics above 1,500 characters, or 600 in Chinese, Japanese or Korean.
 
 ### Compute profile, 2026-12-05
 
@@ -1883,6 +1883,19 @@ The first and warm short requests use the same worker. The other cases use their
 | `yue_2`: generate, bf16, 413 characters, 222.1 s of decoded audio at 48000 Hz | 7.82 | 333.9 | Decoded | 1 |
 | `yue_2`: generate, bf16, 535 characters, 136.0 s of decoded audio at 48000 Hz | 6.13 | 198.4 | Decoded | 1 |
 | `yue_2`: bf16, style and one lyric line | 1.72 | 17.0 | Succeeded (structured result) | 1 |
+
+Longer lyrics on bf16, 2026-12-29, through the studio API with the limit raised in memory. None
+reached a token budget. A speech recognizer heard 30 of 30 and 37 of 38 verse and bridge lines in the
+two seed 7 English songs, and 10 of 16 and 19 of 30 in the two seed 8 ones. Whether the rest were
+skipped or misheard is not settled.
+
+| Lyric | Seed | Song (s) | Tokens | Time (s) |
+| --- | --- | --- | --- | --- |
+| 776 characters, English | 8 | 162.6 | 5,856 | 183 |
+| 1,193 characters, English | 7 | 239.1 | 8,784 | 307 |
+| 1,193 characters, English | 8 | 203.1 | 7,376 | 236 |
+| 1,582 characters, English | 7 | 186.0 | 6,848 | 217 |
+| 359 characters, Chinese | 7 | 159.0 | 5,424 | 171 |
 
 #### Transcription and Cover
 

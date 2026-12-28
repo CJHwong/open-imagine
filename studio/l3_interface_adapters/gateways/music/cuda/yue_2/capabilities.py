@@ -5,17 +5,41 @@ build. What differs between the two entries is the precision, and with it the ba
 memory the child holds and the figure the form shows.
 """
 
+import unicodedata
+
 from studio.l1_entities.music_capabilities import MusicCapabilities, MusicEstimate
 
-MAX_LYRICS_CHARACTERS = 600
-"""How much lyric this engine finishes in one song.
+MAX_LYRICS_CHARACTERS = 1500
+"""How much lyric this engine finishes in one song, for a text in an alphabet.
 
-Measured on the DGX Spark on 2026-11-14 with one style and one repeated line: 463
-characters sang 84.9 s of audio, 615 characters sang 118.7 s and finished, and 760
-characters reached the semantic stage's token budget and produced nothing. The limit is
-the measured pass minus a margin. It is calibrated on English lyrics; Chinese is denser,
-so a long Chinese lyric can still reach the engine's own error after the run.
+The engine writes at most 4,096 tokens of score and 9,000 of singing, and a song that
+reaches either end is thrown away. Measured on the DGX Spark on 2026-12-29, bf16, with
+whole songs of verses and choruses:
+
+    characters    song     tokens of both stages
+    776           162.6 s  5,856
+    1,193         239.1 s  8,784
+    1,193         203.1 s  7,376
+    1,582         186.0 s  6,848, 4,650 of them singing
+    359, Chinese  159.0 s  5,424, 3,975 of them singing
+
+The limit is the longest finished song minus a margin. An earlier limit of 600 came from
+one line repeated to fill the length (2026-11-14, 760 characters reached the budget). Such
+a text takes more singing per character than a song does, so it can still reach the
+engine's own error after the run.
 """
+
+MAX_DENSE_CHARACTERS = 600
+"""The same limit for Chinese, where one character is a whole syllable. It took 11 to 15
+singing tokens per character, against 4 to 8 in English. Japanese and Korean are held to it
+too, unmeasured, because they also write a syllable per character."""
+
+
+def lyric_load(lyrics: str) -> float:
+    """What a lyric costs, counted in alphabet characters, so a mixed text adds up."""
+    dense = sum(unicodedata.east_asian_width(character) in "WF" for character in lyrics)
+    return len(lyrics) - dense + dense * MAX_LYRICS_CHARACTERS / MAX_DENSE_CHARACTERS
+
 
 # The measured cost on the NVFP4 build, DGX Spark GB10, seed 7, one operation at a time
 # through the studio API on 2026-11-15. Warm runs, after the first case paid the load.
@@ -49,12 +73,16 @@ NVFP4_ESTIMATE = MusicEstimate(
     transcribe_seconds=25.7,
 )
 
-# The same sweep on the bf16 build, 2026-11-15, warm runs:
+# The same sweep on the bf16 build, 2026-11-15, warm runs, and four longer songs from
+# 2026-12-29:
 #
 #   33  117.2    272  137.3    413  318.8    535  202.6
+#   776  183     1193  307     1193  236     1582  217
 #
-# A line through those four gives 108.8 s plus 0.272 s per lyric character. It reads 117.8,
-# 182.7, 221.1 and 254.2 s. The 413-character run took 319 s, so the worst error is 98 s.
+# A line through those eight gives 167.4 s plus 0.063 s per lyric character. It reads 169.5,
+# 184.5, 193.4, 201.1, 216.3, 242.6, 242.6 and 267.1 s, so the worst error is 125 s, on the
+# 413-character run. The first four alone gave 0.272 s per character, which reads 539 s for
+# the 1,582-character song that took 217 s.
 #
 # That scatter is the engine's, and it is wider here than on the pack. The wall time
 # follows the song the engine writes, and the songs differ in length: the 413-character
@@ -62,12 +90,12 @@ NVFP4_ESTIMATE = MusicEstimate(
 # second of audio the bf16 build takes 0.67 to 0.86 s against the pack's 0.32 to 0.48.
 #
 # Plan took 17.0 s, cover 126.3 s and transcribe 21.1 s on the same 20 s reference. An
-# instrumental took 250.8 s against the 110.7 s that the line reads for its seven characters,
-# so the melody costs 140.1 s.
+# instrumental took 250.8 s against the 167.8 s that the line reads for its seven characters,
+# so the melody costs 83.0 s.
 BF16_ESTIMATE = MusicEstimate(
-    generate_base_seconds=108.8,
-    generate_seconds_per_lyric_character=0.272,
-    instrumental_extra_seconds=140.1,
+    generate_base_seconds=167.4,
+    generate_seconds_per_lyric_character=0.063,
+    instrumental_extra_seconds=83.0,
     plan_seconds=17.0,
     cover_seconds=126.3,
     transcribe_seconds=21.1,
@@ -93,8 +121,8 @@ def yue2_cuda_capabilities(backend_id: str = "yue_2", name: str = "YuE2", badge:
         name,
         badge,
         description=DESCRIPTIONS.get(backend_id, DESCRIPTIONS["yue_2"]),
-        # The engine stops past this count, so the form refuses the same request the engine
-        # would. The shared record's 20000 is the model's own figure, not this engine's.
+        # The form refuses past this count, and the gateway holds a dense script to less. The
+        # shared record's 20000 is the model's own figure, not this engine's.
         max_lyrics_characters=MAX_LYRICS_CHARACTERS,
         estimate=ESTIMATES.get(badge, BF16_ESTIMATE),
         engine="cuda",
