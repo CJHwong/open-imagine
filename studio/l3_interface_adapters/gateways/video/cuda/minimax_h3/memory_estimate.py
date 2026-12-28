@@ -30,6 +30,7 @@ from studio.l3_interface_adapters.gateways.memory.inputs import _positive_intege
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     CAPABILITIES,
     MAX_FRAMES,
+    MAX_STILLS,
     MIN_FRAMES,
     MOST_PIXELS,
     PICTURE_EDGE,
@@ -77,7 +78,6 @@ class CudaFit:
     audio_gib: float
     measured_pictures: int
     max_pictures: int
-    max_stills: int
     edit: PeakLine | None = None
     extend: PeakLine | None = None
     score: PeakLine | None = None
@@ -93,7 +93,8 @@ MINIMAX_H3_CUDA_PICTURE_GIB = 3.5
 MINIMAX_H3_CUDA_AUDIO_GIB = 1.0
 MINIMAX_H3_CUDA_MAX_PICTURES = 9
 MINIMAX_H3_CUDA_MEASURED_PICTURES = 2
-MINIMAX_H3_CUDA_MAX_STILLS = 2
+# Calibration covered at most two keyframes. The third adds rows on the same canvas.
+MEASURED_KEYFRAMES = 2
 MINIMAX_H3_CUDA_MAX_DIMENSION = MAX_DIMENSION
 # Extend and video to audio on base H3: the Spark calibration through the studio API on
 # 2026-12-10, DGX Spark GB10, 121.7 GiB unified, NVFP4, seed 42, one job at a time. The reading is
@@ -185,7 +186,6 @@ BASE_FIT = CudaFit(
     MINIMAX_H3_CUDA_AUDIO_GIB,
     MINIMAX_H3_CUDA_MEASURED_PICTURES,
     MINIMAX_H3_CUDA_MAX_PICTURES,
-    MINIMAX_H3_CUDA_MAX_STILLS,
     edit=BASE_EDIT_LINE,
     extend=BASE_EXTEND_LINE,
     score=BASE_SCORE_LINE,
@@ -223,11 +223,17 @@ def _generate_figure(
     fit: CudaFit, width: int, height: int, frames: int, media: RequestMedia, reference_edge: int
 ) -> float | None:
     """A Generate: on the media line with a clip or a sound, on the text line otherwise."""
+    if media.pictures > fit.max_pictures or media.keyframes > MAX_STILLS:
+        return None
     if not (media.clips or media.sounds):
         return _generate_peak(fit, width, height, frames, media)
-    if media.pictures > fit.max_pictures or media.keyframes > fit.max_stills:
-        return None
     figure = _on_line(fit.media, generate_cost(width, height, frames, media, reference_edge))
+    if figure is not None and media.keyframes > MEASURED_KEYFRAMES:
+        # The Flash media line dips between 8,862 and 9,172 rows. A third keyframe
+        # must not reduce the headroom required for the first two.
+        pair = replace(media, keyframes=MEASURED_KEYFRAMES)
+        pair_cost = generate_cost(width, height, frames, pair, reference_edge)
+        figure = _at_least(Bounded(figure), _on_line(fit.media, pair_cost))
     # The text line's picture term is a cold-case allowance, so a small run with pictures can
     # read above the measured media line. Admission never reads less for a request that holds
     # more, so the figure is at least that of the same request without its clips and sounds and
@@ -249,10 +255,8 @@ def _at_least(figure: float | None, floor: float | None) -> float | None:
     return Bounded(floor) if isinstance(figure, Bounded) else floor
 
 
-def _generate_peak(fit: CudaFit, width: int, height: int, frames: int, media: RequestMedia) -> float | None:
+def _generate_peak(fit: CudaFit, width: int, height: int, frames: int, media: RequestMedia) -> float:
     """A Generate from text, keyframes, pictures and a track, on the measured text line."""
-    if media.pictures > fit.max_pictures or media.keyframes > fit.max_stills:
-        return None
     has_audio = media.sound_track is not None
     # With a reference track the child runs the reference workflow, and a keyframe stands as a
     # picture. A drive track fills rows the clip has anyway, so it adds neither.
@@ -269,7 +273,7 @@ def _generate_peak(fit: CudaFit, width: int, height: int, frames: int, media: Re
     figure = round(peak, 1)
     # No run measured more rows than the large clip or more than two pictures, so a figure
     # past either is a bound the line and the picture term infer.
-    if rows > MINIMAX_H3_CUDA_LARGE_ROWS or effective > fit.measured_pictures:
+    if rows > MINIMAX_H3_CUDA_LARGE_ROWS or effective > fit.measured_pictures or media.keyframes > MEASURED_KEYFRAMES:
         return Bounded(figure)
     return figure
 

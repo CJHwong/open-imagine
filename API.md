@@ -1723,6 +1723,10 @@ that the run unloads first as free. The operation carries `memory_check` with on
 On MiniMax H3 and HyperFlow H3 Flash on MLX, a Generate with a reference clip or an audio reference
 is `unmeasured`: no row covers one yet.
 
+On CUDA, MiniMax H3 and HyperFlow H3 Flash count all three supported keyframes in the Generate estimate.
+Three keyframes give a `bounded` estimate when the request fits the model's estimate range.
+Requests beyond the media line remain `unmeasured`.
+
 On MiniMax H3 and HyperFlow H3 Flash on CUDA, measured rows cover a Generate with reference clips
 and sounds up to 108,908 packed rows: a 1280 × 704 clip of 345 frames from a 14.40 s reference
 clip with its sound. There the figure is 107.4 GiB on MiniMax H3 and 88.6 GiB on HyperFlow H3

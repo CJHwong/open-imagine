@@ -88,7 +88,7 @@ def test_too_many_pictures_or_stills_fail_closed():
         estimate_peak_gib({"width": 512, "height": 288, "num_frames": 124, "pictures": [{"image": "a"}] * 10}) is None
     )
     assert (
-        estimate_peak_gib({"width": 512, "height": 288, "num_frames": 124, "references": [{"image": "a"}] * 3}) is None
+        estimate_peak_gib({"width": 512, "height": 288, "num_frames": 124, "references": [{"image": "a"}] * 4}) is None
     )
 
 
