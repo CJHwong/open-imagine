@@ -1,7 +1,8 @@
 # The 3D stage
 
-One scene file is one place where everybody moves once, on one clock. Every camera films that same movement, so the shots
-cut together. The picture model turns the first frame of each camera into a photo, and the video model follows the clip.
+One scene file holds one place. Everybody moves once on one clock.
+Each camera records a view of that action. [Join compatible views](filming.md#longer-films) into one guide per generation.
+Use the camera views to check the independently made photographs.
 
 Start from [the example scene](../assets/example-film/umbrella.py): `film.py start` copies it. Change it, do not write from zero.
 The scene file is Python that runs in Blender. Units are metres and seconds. x goes right, y goes away from the first camera, z goes up.

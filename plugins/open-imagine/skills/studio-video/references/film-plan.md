@@ -54,7 +54,10 @@ and leave the blue light of the street out.
 | `{"ambience": "steady rain on a window", "seconds": 40}` | One even bed for a whole scene: the sound of a small clip. It is no take and needs no yes. The tool says when a bed comes in waves (a sea: one every 6 s, 16 dB apart) |
 | `{"signal": "D5 A5"}` | The voice of somebody without words: a robot, a lift, a doorbell. Notes with a space between them, `-` is a pause. This computer makes it in a second |
 
-**shots:** in the order of the film. The name is the name of the camera in the scene file.
+**shots:** in the order of the film. For a single view the name is the name of the camera in the scene file.
+For a [multi-shot generation](filming.md#longer-films), use one entry for the full duration and one take
+owner. Keep its camera schedule alongside the plan. Render each camera's guide separately and join the
+planned intervals for the job. An entry per camera would submit separate generations with `film.py shoot`.
 
 - `scene`, `seconds` (its length in the film; the take is at least half a second longer, `clip_seconds` asks for more), `why` (what the viewer understands now that they did not before). The video model reads
   `why` too, so write one plain sentence and no notes to yourself.

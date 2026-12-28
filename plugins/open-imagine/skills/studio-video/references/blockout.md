@@ -1,6 +1,42 @@
 # Blockout: space and motion before generation
 
-Read this when a shot needs a named camera path, occlusion, or blocking by more than one person. A blockout is a flat-shaded 3D preview of the set and the people in it. It shows who stands where, what hides what, and when the camera arrives. You give it to the image model as the first frame, and to the video model as a motion reference.
+Read this when a shot needs a named camera path, occlusion, or blocking by more than one person. A blockout is a flat-shaded 3D preview of the set and the people in it. It shows who stands where, what hides what, and when the camera arrives. Use it to check the geometry of independently made keyframes and prepare a motion reference for the video model.
+
+## Prepare the camera guide
+
+Use this for an original camera move as well as a recast. First decide what the reference must carry.
+
+1. **Appearance.** Establish the face, clothing, materials and light from the brief, portraits or approved photographs.
+   For live action, inspect the shot-aligned color keyframe on its own at full size. Look for cloth folding at the
+   elbows, surface grain and wear, and shadows where objects touch. If the set already looks plastic, repair the
+   still before filming. Keep the camera height, framing, pose and sightlines aligned with the rehearsal.
+2. **Motion.** Keep the full rehearsal for review. When a rehearsal already exists, use its timing throughout.
+   If the duration or frame rate is unknown, read it from the file or refer to the original beats in a plan.
+   Do not invent a new frame count or retime the action to fit an example. For camera travel, make a silent grayscale copy, shrink each
+   frame to 32 × 18 and enlarge it back. Preserve the original frame count, frame rate, aspect ratio and cuts.
+   For a 640 × 352 guide, run the following command with a fresh output path.
+
+   ```sh
+   ffmpeg -n -i rehearsal.mp4 -an \
+     -vf 'format=gray,scale=32:18:flags=area,scale=640:352:flags=bilinear,format=yuv420p' \
+     -c:v libx264 -crf 12 motion.mp4
+   ```
+
+   Substitute the source dimensions for 640 × 352. For portrait footage start at 18 × 32.
+3. **Check the copy.** Compare the opening, camera turns, contact, maximum occlusion, recovery and end with the
+   rehearsal. At a handoff, check the object itself in the giver's fingers, at contact and in the receiver's hand.
+   If the object, a small actor or the edge of a moving object disappears, increase the intermediate
+   resolution until it reads, up to the full guide if needed. Preserve the original when the task needs its color,
+   texture or exact source pixels. Keep any required original audio separately.
+4. **Submit the checked version.** Identify figures by position and movement in a grayscale guide. Attach the
+   color keyframe and portraits separately. For `film.py shoot`, prepare the chosen copy at
+   `work/stage/<SHOT>/guide.mp4` before review, keeping the original under a separate name. A new `film.py stage`
+   writes a fresh guide, so repeat the check after restaging. Renew approval if reviewed media changes.
+
+In one H3 Flash test on CUDA, the opening push-in enlarged background details by 11.4% with the full guide
+and 11.9% with the simplified copy. Both takes cut two frames early and looked similar in fabric and surface
+detail. Check the actual cut and compare camera travel against fixed landmarks. Simplifying a guide alone
+may leave the look unchanged.
 
 ## What it buys
 
@@ -20,7 +56,7 @@ Build a blockout when any of these holds:
 - A contact, a throw or a catch must happen at a time.
 - Several shots must keep one geography.
 
-Skip it for one talking head, a head turn, or conventional coverage. Multiple references and a careful prompt hold those. A single clip with a locked camera and one simple action does not need one. A single clip with a named camera path, a pass-by, a hidden hand or a changing occlusion does. Read [quick-clip.md](quick-clip.md) for the clip's own checks.
+For a simple locked shot, use a lightweight plan and rehearsal. Keep the guide out of the request if it would freeze a face or hide the action. A moving camera or changing occlusion needs a timed rehearsal. See [filming.md](filming.md) and [quick-clip.md](quick-clip.md).
 
 ## Choose the scene route before the geometry
 

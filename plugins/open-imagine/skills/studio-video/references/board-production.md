@@ -7,6 +7,10 @@ too: its photos are the board, and `film.py stage` draws the guides.
 
 ## Three rules for a production
 
+Resolve the [format choice](../SKILL.md#ask-how-to-film-it) before building a new board. Follow
+[the generation workflow](filming.md) for every take. For a multi-shot take, review all its views,
+cut times and references together under the same project shot ID.
+
 1. **One staging map.** Before storyboard frames, save one top-down map of positions, reachable props and camera setups, plus a world-time timeline. Every shot cites a camera and a world time from it. Draw the map and each shot’s projected layout with `scripts/layout.py` or an editable Three.js scene, as [blockout.md](blockout.md) shows.
 2. **Blind reviewers decide readiness.** The maker never grades its own work. Fresh subagents run the cast check, the blind board review and the sound check in [board-review.md](board-review.md), and their verdicts are recorded. A board reaches the producer only when `review.py ready` passes. A reviewer reads frames and cannot see the contradiction between two places, so the maker still inspects every image and every join.
 3. **Video waits for the producer's recorded approval.** In a production, run `review.py gate` before every video submission, tests and low-resolution demos included. If it exits non-zero, do not submit. One exception: the producer's open note on a shot, left in the film editor, allows one new take of that shot ([live-film.md](live-film.md#notes-and-the-video-gate)). A single clip has no board: [quick-clip.md](quick-clip.md) gives the rule that replaces it.
@@ -74,7 +78,10 @@ Choose direct generation, Layout to Render, composites or draft-to-final finishi
 ## Cuts and continuity
 
 - For new coverage, change angle or background deliberately. Preserve a fixed viewpoint when the recording style requires it.
-- Prefer one generation per continuous action. For a continuation from a settled pose, use the last good frame and trim the duplicate. If the actor has drifted, go back to the last credible appearance and [restore the original cast](character-continuity.md#recover-a-drifting-continuation). For a moving join with compatible timed keyframes, [overlap the recordings and guides](source-recast.md) and keep the shared interval once.
+- [Group compatible views](filming.md#longer-films) in one native multi-shot generation throughout the film.
+  For a continuation from a settled pose, use the last good frame and trim the duplicate.
+  If the actor drifts, return to the last credible appearance and [restore the original cast](character-continuity.md#recover-a-drifting-continuation).
+  For a moving join with compatible timed keyframes, [overlap the recordings and guides](source-recast.md) and keep the shared interval once.
 - Describe held frames, deliberate animation holds and generated motion accurately.
 - Add exact lettering and time displays in post. Check for accidental generated text.
 
@@ -94,7 +101,9 @@ Read [studio-api.md](studio-api.md) and discover current modes, shapes, frame co
 
 Save exact requests before submission. Download partial and terminal media before server retention expires. Each take gets immutable media, request and provenance: backend, model, settings, seed, actual inputs and versions, audio, operation ID and enhanced prompt when available. Keep base64 out of the manifest and review page.
 
-Expect a low yield. Practitioners keep a few seconds from each clip and a small share of all clips. Agree a take budget per shot with the producer, generate within it, and select across takes. Drop each selected take into its animatic slot and check duration, opening action and ending action before you make the next dependent shot. Trim inside the slot; never stretch the locked audio.
+Agree a take budget for each generation with the producer. Count all its camera views as one request.
+Keep the complete take when its internal cuts work. Check its duration, opening and ending against the animatic.
+Resolve problems before the next dependent generation. Never stretch locked audio.
 
 After approval, test a small proof of the hardest physical relationship and its join across a cut before you scale up. If an essential action fails, change staging, references or technique. "More cinematic" retries are not a recovery. Stop repeated deterministic retries. Never restart the user's server or change its app to recover rendering without authorization. Label crops, held frames, composites and animatics honestly.
 

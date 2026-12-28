@@ -1,19 +1,42 @@
 ---
 name: studio-video
-description: Make films and clips with Open Imagine, from one sentence to a finished cut. Use for a short film, trailer, ad, music film or story: it writes the story, plays it in a 3D scene, films the same movement from several cameras, makes a photo for each camera, films several takes with H3 Flash and cuts the best seconds with sound and music. Use also for one clip, lip sync, dubbing, exact translated speech, recasts, consistent characters across shots, phone stories, CCTV, stop motion, multilingual animation, product demos, storyboards, animatics, camera rehearsals (blockouts), REAV source analysis, Foyege-style scene direction, plan-only requests, and a project the producer changed in the film editor. Invoke the studio-image skill for a still frame or keyframe you prompt yourself, and the studio-voice skill for every spoken line. Also 短片, 微電影, 廣告, 分鏡, 配音, 對嘴, 故事板, 動畫, 音樂錄影帶.
+description: Make films and clips with Open Imagine, from one sentence to a finished cut. Use for a short film, trailer, ad, music film or story: it writes the story, plays it in a 3D scene, films the same movement from several cameras, makes independent keyframes and films multiple shots in one H3 Flash prompt or edits several generations into a longer film. Use also for one clip, lip sync, dubbing, exact translated speech, recasts, consistent characters across shots, phone stories, CCTV, stop motion, multilingual animation, product demos, storyboards, animatics, camera rehearsals (blockouts), REAV source analysis, Foyege-style scene direction, plan-only requests, and a project the producer changed in the film editor. Invoke the studio-image skill for a still frame or keyframe you prompt yourself, and the studio-voice skill for every spoken line. Also 短片, 微電影, 廣告, 分鏡, 配音, 對嘴, 故事板, 動畫, 音樂錄影帶.
 ---
 
 # Studio Video
 
-One generation does not make a film. The video model is good at three strong seconds and weak at a story. So work like a
-film crew. Play the story once in 3D, film it with several cameras, make more than you need, and cut the best seconds together.
+## Ask how to film it
+
+Before starting a new video, ask once if the user has left the format open. Recommend one option in plain words
+and wait for the answer before making assets or submitting jobs.
+
+> Would you like one short scene with several shots in one prompt?
+> Or would you prefer a longer film made from several multi-shot generations edited together?
+
+Do not infer the answer from the number of camera angles. Honor an explicit choice, a continuous take, an
+established project or a request to decide for them. Never add cuts to a requested unbroken shot. For advice,
+a prompt or a plan only, answer at that level without rendering. If the user specifies a length beyond one
+generation, explain the limit and recommend the longer route. Offer a shorter version if they want one run.
+
+- **One generation.** Keep the whole scene in one request, including its cuts. Use [one clip](references/quick-clip.md).
+  No extra takes without permission when the user wants exactly one generation.
+- **Longer film.** Agree the brief. Prefer the model's native multi-shot generation throughout the film.
+  Keep compatible views together in each prompt. A camera cut alone never requires a new generation.
+  [Split only for a story boundary, a model limit or incompatible controls](references/filming.md#longer-films).
+  [Make a film](#make-a-film) and edit the accepted results together. Count the format question in the brief.
+- **Every generation.** Read [the preparation and review steps](references/filming.md) before planning or
+  filming either format. Apply them to each take. For live action make photographic opening and ending
+  frames independently of the 3D rehearsal. Add cast portraits, a top-down plan and one silent grayscale
+  guide reduced to 32 × 18 and enlarged back. Keep enough detail for contacts. Write timed cuts in one
+  prompt. Compare references side by side before submission. [Review every take and export](references/filming.md#check-the-result).
+  Carry only an accepted ending into the next generation.
 
 ## Choose the path
 
 | The request | Path |
 |---|---|
-| A film with people, a place or a story: short film, ad, trailer, music film, a scene of several shots, "make me a video about..." | [Make a film](#make-a-film) |
-| One clip, or a test of one technique | [quick-clip.md](references/quick-clip.md). No project, no board, no questions when the request is clear |
+| A longer production assembled from several generations | [Make a film](#make-a-film) |
+| One generation with one or several shots, or a test of one technique | [quick-clip.md](references/quick-clip.md). No project, no board, no questions when the request is clear |
 | A project folder exists, or the producer changed the film or left notes in the film editor | [live-film.md](references/live-film.md) first, then the step that the note touches |
 | The producer approves each stage, or the project has a storyboard and a review page | [board-production.md](references/board-production.md) |
 | One continuous shot whose camera travels a path, passes a person, or must show or hide a hand | A blockout first, before any prompt: [blockout.md](references/blockout.md) |
@@ -55,7 +78,7 @@ write the same brief into the folder, record those words, and go on without the 
 
 1. The story in one sentence, its first picture and its last picture. Recommend one. If the request is open, offer two or three.
 2. Length, shape, and where people will see it. Name each model with its license when the film goes public.
-3. The number of shots and takes, and the GPU time. Per shot: about 1 minute for the photo and 5 minutes for a take (1280x704 on a Spark).
+3. Count camera shots, video generations and allowed takes separately. Estimate GPU time for the planned stills and each generation at its actual length and size.
 4. What must stay exact: a face, a line, a product.
 5. At most three questions, one decision each, with choices in everyday words. No model names, no frame counts.
 6. What they see first: the finished film, or a rough film of photos with sound before any video. Recommend the rough film to somebody new.
@@ -80,7 +103,8 @@ Somebody wants one thing, something is in the way, and something changes. Then c
 - **What the model does well**: faces, light, weather, steam, water, food, cloth, one clear action per shot. **Badly**: long contact between bodies,
   hands that tie or write, words to read, crowds that act, one small thing that passes through many hands.
 
-One minute has 16 to 24 shots. Most last 2 to 4 seconds. Two or three may last 5 to 7. Plan one insert per scene. More: [film-craft.md](references/film-craft.md).
+Let the action and dialogue determine each shot's length. Use inserts when they reveal something.
+Do not divide the runtime into fixed intervals or set a shot quota. See [film craft](references/film-craft.md).
 
 ### 3. Plan, cast, stage
 
@@ -103,7 +127,9 @@ One minute has 16 to 24 shots. Most last 2 to 4 seconds. Two or three may last 5
 
 ### 4. A photo for every camera
 
-`film.py photo` makes one picture per camera out of the 3D frame and the portraits. The frame gives the place, the poses and the light. The portraits give the faces.
+For live action, [make the photographs independently](references/filming.md#prepare-every-generation).
+Use `film.py photo project.json SHOT --own PATH` for a finished opening still in the project.
+The automatic `film.py photo` route uses the 3D frame as an image input. Reserve it for a deliberate layout edit.
 Small steps run by themselves where they help: one bends a head that looks down, and the last one ages a place that has `wear` in the plan. **Write `wear` for every place that is not brand new**: it
 turns a clean 3D set into a real room, and faces stay as they are. A camera that sees only a part of the place gets a `wear` of its own. A step that moved the camera is left out, and the tool says so.
 
@@ -132,14 +158,13 @@ Is every shot needed? Change the list now: it costs nothing. If the producer ask
 
 ### 6. Film
 
-`film.py shoot` films each camera with its photo, its 3D guide and the portraits. Film the hardest shots first. Leave it running and go on with the next scene:
-a second run of `film.py` gets its turn between two takes, and each one prints `filming S04` when its turn comes. **Count the runs before you promise a time:** five of them made one take in
-25 to 35 minutes for each. Pictures between takes cost nothing extra. After a voice or a song the next take needs about a minute more,
-so make the sounds in one batch. `shoot` reads the plan again before each take, so you can repair the words of a later shot while the first ones are filmed.
+For each group of compatible shots, [submit one prepared job](references/filming.md#longer-films).
+Use `film.py shoot` only for a single camera when its generated prompt and references match the plan.
+Check the actual prompt and reference list before each submission. Count the runs before you promise a time.
 
-`review/sheets/<SHOT>.jpg` shows every take under its guide. `film.py sheet project.json SHOT --close` shows the newest take in larger pictures:
-look at the face, the hands and what they hold. Write the best second of each take into `07-edit/cut.json`: usually you keep
-2 to 3 of 4.5 seconds. Retake a shot that no part of saves, after you changed its cause. A photo that is newer than the take is named by the tool: `--again` films it.
+`review/sheets/<SHOT>.jpg` shows each take under its guide. Use `film.py sheet project.json SHOT --close` for larger pictures.
+Watch the complete take. Keep the internal cuts that work. Record the usable interval in `07-edit/cut.json`.
+Trim only for pacing, overlap or a visible defect. Before an authorized retake, fix the cause of the defect.
 
 ### 7. Cut
 
@@ -183,7 +208,10 @@ the cut and leave notes: [live-film.md](references/live-film.md). Publishing is 
 - **A shot that the producer touched is theirs.** Add takes, and leave their choice, words and lengths alone.
 - **Folders**: `00-brief 01-source 02-cast 03-sets 04-sound 05-board 06-shots 07-edit 08-exports work`, one version folder per take (`06-shots/A1/v002/`). Scripts and
   logs stay in `work/`. The contract: [project-format.md](references/project-format.md#folder-contract). `settings.profile` is `drama` or `short`, nothing else.
-- **One GPU job at a time.** Look at the queue first. Never stop the producer's server or a job that is not yours.
+- **Use the [generation queue](references/studio-api.md#generation-queue).** Studio runs one job at a time.
+  Submit independent approved jobs while it is busy. Hold jobs that need an earlier result or review.
+  For projects, keep each `live.py make` running and confirm acceptance before starting the next.
+  Never stop the producer's server or someone else's job.
 - **Mandarin is Taiwanese Mandarin** unless the producer names another accent.
 - **No real person** in places or acts that did not happen, and no change of clothes on a minor.
 - Read the live API before you rely on a field or a size: [studio-api.md](references/studio-api.md).

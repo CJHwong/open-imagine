@@ -29,8 +29,7 @@ Follow [source-direction.md](source-direction.md), [source-recast.md](source-rec
 5. A simple request stays simple. One short description and two sound fields are enough for one
    text clip. Do not pad a small request into a long rewrite.
 6. H3 has no negative prompt. Write what happens, not what must not happen.
-7. One generation can hold several shots. Use this for a scene in one place, within the frame limit
-   of the platform: [Several shots in one generation](#several-shots-in-one-generation).
+7. Prefer [several shots in one generation](#several-shots-in-one-generation) for each compatible group, including in longer films.
    A cut must add new information. [Official]
 8. In every shot, say where each person and animal is, on which side of a door, a table or a window,
    and where the camera stands. The model picks a side when the words do not.
@@ -465,11 +464,10 @@ non_diegetic_music: N/A
 
 ### Several shots in one generation
 
-The shots of one generation share the room, the light, the faces and the sound, because the model
-makes them together. Shots from separate generations share only what each prompt repeats.
+Prepare [one generation](filming.md) with a shared room, light, cast and soundscape. Inspect continuity at every cut.
 
-1. Check the frame limit of the platform. CUDA takes 345 frames (14.38 seconds). MLX takes 175
-   (7.29 seconds). The official guide gives no number of shots per second. Two to four fit 14 seconds.
+1. Check the live backend and mode for the frame grid and limits. For example, H3 Flash on CUDA has offered 345 frames (14.38 seconds), MLX 175
+   (7.29 seconds). [Group views by action and mode limits](filming.md#longer-films). There is no fixed shot count.
 2. Write the fixed facts once, before `[Shot 1]`: the side of the door, the side of the counter,
    and the side of any threshold that the camera stays on.
 3. In each shot, name who is where, which way they face, and what is behind them. The official guide
@@ -477,8 +475,8 @@ makes them together. Shots from separate generations share only what each prompt
    sides are this guide's own advice.
 4. Give each reference its label at first use, then the same label in every later shot.
 5. Put each cut on a time inside the clip. Leave a spoken line at least its own length.
-6. If one shot fails, replace that part between its first and last frame
-   ([FL2V](#action-between-two-frames)). Do not remake the scene.
+6. If a shot fails, first check whether an edit can save it. Replacing that span between its first
+   and last frame ([FL2V](#action-between-two-frames)) requires another authorized generation.
 
 345 frames, 14.38 seconds, four shots, three pictures.
 
