@@ -180,7 +180,7 @@ A song with singing keeps your ABC text as it is. Music without singing can move
 ## Write out the notes of a recording
 
 Add a recording, open it and choose **Write out the notes**. The model reads up to 32 MiB of audio.
-The page sends a larger recording as 16-bit WAV, which holds about 2:54 of 48 kHz stereo. **Trim** a longer one first.
+The page sends a larger recording as MP3, which holds about 23 minutes. **Trim** a longer one first.
 **Notes to keep** selects the vocal and instrumental melody, the vocal melody only, or the melody and chords.
 SheetSage2 and MERT2 then return a score, not a new song. The recording is sent only for this job or a cover,
 and it never shows in the public settings of the job.
