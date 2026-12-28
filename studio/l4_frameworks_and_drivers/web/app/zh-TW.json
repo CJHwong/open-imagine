@@ -2489,7 +2489,7 @@
     "YuE2 reached a generation limit. Shorten the lyrics or try another seed.": "YuE2 已達生成上限。請縮短歌詞，或換一個種子。",
     "YuE2 did not return a composition score.": "YuE2 沒有傳回樂譜。",
     "YuE2 must return finite 48 kHz stereo audio.": "YuE2 傳回的音訊不是有效的 48 kHz 立體聲。",
-    "YuE2 on CUDA sings up to {high} characters of lyrics, and this request has {count}. Shorten the lyrics or split the song.": "CUDA 上的 YuE2 最多唱 {high} 個字元的歌詞，這次有 {count} 個字元。請縮短歌詞，或把歌曲分段。",
+    "YuE2 on CUDA sings up to {high} characters of lyrics, or {dense} in Chinese, Japanese or Korean, and this request has {count}. Shorten the lyrics or split the song.": "CUDA 上的 YuE2 最多唱 {high} 個字元的歌詞，中文、日文或韓文則是 {dense} 個，這次有 {count} 個字元。請縮短歌詞，或把歌曲分段。",
     "{setting} must be a number at or above {low}": "{setting}必須是大於或等於 {low} 的數字。",
     "{setting} must be a whole number at or above {low}": "{setting}必須是大於或等於 {low} 的整數。",
     "This video model reads reference clip {number} without its sound. Turn its sound off.": "這個影片模型讀取第 {number} 段參考影片時不使用原聲。請關閉它的聲音。",

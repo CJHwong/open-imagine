@@ -1984,7 +1984,7 @@
   "error.music.generation_limit": "YuE2 已達生成上限。請縮短歌詞，或換一個種子。",
   "error.music.no_score": "YuE2 沒有傳回樂譜。",
   "error.music.bad_audio": "YuE2 傳回的音訊不是有效的 48 kHz 立體聲。",
-  "error.music.cuda_lyrics": "CUDA 上的 YuE2 最多唱 {high} 個字元的歌詞，這次有 {count} 個字元。請縮短歌詞，或把歌曲分段。",
+  "error.music.cuda_lyrics": "CUDA 上的 YuE2 最多唱 {high} 個字元的歌詞，中文、日文或韓文則是 {dense} 個，這次有 {count} 個字元。請縮短歌詞，或把歌曲分段。",
   "error.setting.number_min": "{setting}必須是大於或等於 {low} 的數字。",
   "error.setting.whole_min": "{setting}必須是大於或等於 {low} 的整數。",
   "error.video.clip_without_sound": "這個影片模型讀取第 {number} 段參考影片時不使用原聲。請關閉它的聲音。",

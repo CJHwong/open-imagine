@@ -2021,7 +2021,7 @@
   "error.music.generation_limit": "YuE2 reached a generation limit. Shorten the lyrics or try another seed.",
   "error.music.no_score": "YuE2 did not return a composition score.",
   "error.music.bad_audio": "YuE2 must return finite 48 kHz stereo audio.",
-  "error.music.cuda_lyrics": "YuE2 on CUDA sings up to {high} characters of lyrics, and this request has {count}. Shorten the lyrics or split the song.",
+  "error.music.cuda_lyrics": "YuE2 on CUDA sings up to {high} characters of lyrics, or {dense} in Chinese, Japanese or Korean, and this request has {count}. Shorten the lyrics or split the song.",
   "error.setting.number_min": "{setting} must be a number at or above {low}",
   "error.setting.whole_min": "{setting} must be a whole number at or above {low}",
   "error.video.clip_without_sound": "This video model reads reference clip {number} without its sound. Turn its sound off.",

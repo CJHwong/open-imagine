@@ -909,7 +909,7 @@ class MusicStudio extends HTMLElement {
     // Native maxlength counts UTF-16 units and silently truncates pasted text.
     // Lyrics over the limit stay whole, so nothing is cut without a word: the count beside
     // the field turns red and the run waits. A paste from a model with a longer limit, such
-    // as 20000 characters on the Mac against 600 on CUDA, meets the same rule.
+    // as 20000 characters on the Mac against 1500 on CUDA, meets the same rule.
     this.controls.querySelector('#music-lyrics').removeAttribute('maxlength');
     this.controls.querySelector('#music-loading-note').textContent = caps.loading_note;
     if (this.keeping === undefined) this.setKeeping(options.keeping());
