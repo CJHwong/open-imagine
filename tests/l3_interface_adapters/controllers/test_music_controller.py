@@ -499,7 +499,7 @@ AUDIO = base64.b64encode(b"audio").decode()
         ),
         (
             {"mode": "cover", "reference_audio": 3},
-            "Reference audio must be base64 and no larger than 32 MiB",
+            "Reference audio must be a base64 string",
             "music.reference_encoded",
             {},
         ),
@@ -526,12 +526,13 @@ def test_each_refusal_keeps_its_english_and_carries_a_code(patch, english, code,
     assert unwritable(refused.value) == []
 
 
-def test_a_decoded_reference_past_the_limit_carries_a_code():
+@pytest.mark.parametrize("reference", ["YWI=", "YWJjZA=="], ids=["decoded", "encoded"])
+def test_a_reference_past_the_limit_names_the_size_and_not_the_encoding(reference):
     with pytest.raises(InvalidJob) as refused:
-        music_job({**PAYLOAD, "mode": "cover", "reference_audio": "YWI="}, replace(CAPS, max_reference_bytes=1))
+        music_job({**PAYLOAD, "mode": "cover", "reference_audio": reference}, replace(CAPS, max_reference_bytes=1))
 
     assert (str(refused.value), refused.value.code) == (
-        "Reference audio must be no larger than 32 MiB",
+        "Reference audio must be no larger than 32 MiB. Trim it, then try again.",
         "music.reference_size",
     )
 

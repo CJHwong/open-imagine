@@ -1,4 +1,5 @@
 // Sounds in the browser: cutting, joining, and saving as MP3 or FLAC. Nothing here leaves the page.
+import {clock} from './base.js';
 import {soundOf} from './cut.js';
 
 /** A plain WAV as it is stored, without decoding, or null when it is another format. */
@@ -36,6 +37,14 @@ export async function cutSound(blob, [from, to]) {
   }
   const sound = await opened(blob), at = seconds => Math.round(seconds * sound.sampleRate);
   return writeWav(Array.from({length: sound.numberOfChannels}, (_, side) => sound.getChannelData(side).subarray(at(from), to === undefined ? undefined : at(to))), sound.sampleRate);
+}
+/** A sound within a model's limit in bytes. A larger one goes as 16-bit, since songs are kept in 24 or 32 bits. */
+export async function fitSound(blob, limit) {
+  if (blob.size <= limit) return blob;
+  const sound = await opened(blob), sides = Array.from({length: sound.numberOfChannels}, (_, side) => sound.getChannelData(side)), small = writeWav(sides, sound.sampleRate);
+  if (small.size <= limit) return small;
+  const most = (limit - 44) / (sound.sampleRate * sides.length * 2);
+  throw new Error(`This recording is ${clock(sound.duration)} long, and at most ${clock(most)} fits in ${Math.floor(limit / 1024 / 1024)} MiB. Trim it, then try again.`);
 }
 const GAP = .2;   // seconds of quiet between two sounds, as in the shipped page
 export async function joinSounds(blobs) {

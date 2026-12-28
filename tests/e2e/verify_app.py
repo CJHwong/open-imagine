@@ -20,6 +20,7 @@ import sys
 import tempfile
 import urllib.request
 import wave
+from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -319,6 +320,57 @@ def check_sounds(context, problems):
     expect(voice).to_have_attribute("data-kind", "song")
     page.close()
     print("PASS a closed sound plays on until it is paused or another is opened, and a sound can be sorted")
+
+
+def song(seconds, width):
+    """A silent 48 kHz stereo WAV, as a music model returns it: `width` bytes a sample."""
+    data = io.BytesIO()
+    with wave.open(data, "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(width)
+        out.setframerate(48000)
+        out.writeframes(bytes(48000 * 2 * width * seconds))
+    return data.getvalue()
+
+
+def check_long_reference(context, problems):
+    """A 24-bit song over the server's 32 MiB goes as 16-bit, and one that still does not fit is never sent."""
+    page = opened(context, "/", problems)
+    sent, folder = [], tempfile.TemporaryDirectory()
+
+    def answer(route):
+        if route.request.method != "POST":
+            return route.fallback()
+        sent.append(route.request.post_data_json)
+        return route.fulfill(status=400, json={"error": "Read by the check."})
+
+    context.route("**/api/v1/operations", answer)  # any open tab may be the one that does the work
+    for name, seconds, says in (
+        ("Fits", 130, "Read by the check."),
+        ("Over", 200, "This recording is 3:20 long, and at most 2:54 fits in 32 MiB. Trim it, then try again."),
+    ):
+        file = Path(folder.name) / f"{name}.wav"  # on disk: Playwright takes at most 50 MB from memory
+        file.write_bytes(song(seconds, 3))
+        page.set_input_files("#file", file)
+        tile = page.locator("#wall .tile.sound", has_text=name)
+        expect(tile).to_have_count(1)
+        tile.locator(".open").click()
+        page.get_by_role("button", name="Write out the notes").first.click()
+        page.click("#make")
+        expect(page.get_by_text(says).first).to_be_visible(timeout=30000)
+    problems[:] = [one for one in problems if not one.startswith("400 ")]
+    assert len(sent) == 1, len(sent)
+    if BROWSER != "firefox":  # Playwright gives no body this large from it
+        raw = base64.b64decode(sent[0]["reference_audio"])
+        assert len(raw) <= 32 * 1024 * 1024, len(raw)
+        with wave.open(io.BytesIO(raw)) as heard:
+            facts = heard.getsampwidth(), heard.getnchannels(), heard.getframerate(), heard.getnframes()
+        assert facts == (2, 2, 48000, 48000 * 130), facts
+    page.get_by_role("button", name="Start from scratch").click()  # the box is kept for the next page
+    page.close()
+    context.unroute("**/api/v1/operations", answer)
+    folder.cleanup()  # the page reads the files until here
+    print("PASS a large reference goes as 16-bit, and one that is too long says how much fits")
 
 
 def check_kinds(page):
@@ -745,6 +797,7 @@ def main():
         check_licenses(page)
         check_way_back(page)
         check_sounds(context, problems)
+        check_long_reference(context, problems)
         check_phone_app(browser, problems)
         check_phone_bar_stays(browser, problems)
         if BROWSER != "firefox":  # it has no touch screen to stand in for a phone
