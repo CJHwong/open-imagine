@@ -38,13 +38,12 @@ export async function cutSound(blob, [from, to]) {
   const sound = await opened(blob), at = seconds => Math.round(seconds * sound.sampleRate);
   return writeWav(Array.from({length: sound.numberOfChannels}, (_, side) => sound.getChannelData(side).subarray(at(from), to === undefined ? undefined : at(to))), sound.sampleRate);
 }
-/** A sound within a model's limit in bytes. A larger one goes as 16-bit, since songs are kept in 24 or 32 bits. */
+/** A sound within a model's limit in bytes. The page keeps every sound as WAV, so a small MP3 can be over it: it goes as MP3 again. */
 export async function fitSound(blob, limit) {
   if (blob.size <= limit) return blob;
-  const sound = await opened(blob), sides = Array.from({length: sound.numberOfChannels}, (_, side) => sound.getChannelData(side)), small = writeWav(sides, sound.sampleRate);
+  const small = await mp3(blob, {}), long = bytes => clock(bytes * 8 / (KBPS * 1000));
   if (small.size <= limit) return small;
-  const most = (limit - 44) / (sound.sampleRate * sides.length * 2);
-  throw new Error(`This recording is ${clock(sound.duration)} long, and at most ${clock(most)} fits in ${Math.floor(limit / 1024 / 1024)} MiB. Trim it, then try again.`);
+  throw new Error(`This recording is ${long(small.size)} long, and at most ${long(limit)} fits in ${Math.floor(limit / 1024 / 1024)} MiB. Trim it, then try again.`);
 }
 const GAP = .2;   // seconds of quiet between two sounds, as in the shipped page
 export async function joinSounds(blobs) {
@@ -70,9 +69,9 @@ async function lame() {
   if (!window.lamejs) await new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = '/page/vendor/lame.min.js'; script.onload = resolve; script.onerror = () => reject(new Error('The MP3 encoder could not be loaded.')); document.head.append(script); });
   return window.lamejs.Mp3Encoder;
 }
-const RATE = 48000;
+const RATE = 48000, KBPS = 192;
 export async function mp3(blob, tags) {
-  const sound = await opened(blob, RATE), Encoder = await lame(), encoder = new Encoder(2, RATE, 192), parts = [], block = RATE / 10;
+  const sound = await opened(blob, RATE), Encoder = await lame(), encoder = new Encoder(2, RATE, KBPS), parts = [], block = RATE / 10;
   const whole = [0, 1].map(side => { const from = sound.getChannelData(Math.min(side, sound.numberOfChannels - 1)); return Int16Array.from(from, level => Math.max(-1, Math.min(1, level)) * (level < 0 ? 32768 : 32767)); });
   for (let at = 0; at < sound.length; at += block) {
     const packed = encoder.encodeBuffer(...whole.map(side => side.subarray(at, at + block)));

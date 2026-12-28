@@ -334,7 +334,7 @@ def song(seconds, width):
 
 
 def check_long_reference(context, problems):
-    """A 24-bit song over the server's 32 MiB goes as 16-bit, and one that still does not fit is never sent."""
+    """A song over the server's 32 MiB goes as MP3, and one that still does not fit is refused with its length."""
     page = opened(context, "/", problems)
     sent, folder = [], tempfile.TemporaryDirectory()
 
@@ -345,32 +345,30 @@ def check_long_reference(context, problems):
         return route.fulfill(status=400, json={"error": "Read by the check."})
 
     context.route("**/api/v1/operations", answer)  # any open tab may be the one that does the work
-    for name, seconds, says in (
-        ("Fits", 130, "Read by the check."),
-        ("Over", 200, "This recording is 3:20 long, and at most 2:54 fits in 32 MiB. Trim it, then try again."),
-    ):
-        file = Path(folder.name) / f"{name}.wav"  # on disk: Playwright takes at most 50 MB from memory
-        file.write_bytes(song(seconds, 3))
-        page.set_input_files("#file", file)
-        tile = page.locator("#wall .tile.sound", has_text=name)
-        expect(tile).to_have_count(1)
-        tile.locator(".open").click()
-        page.get_by_role("button", name="Write out the notes").first.click()
-        page.click("#make")
-        expect(page.get_by_text(says).first).to_be_visible(timeout=30000)
+    file = Path(folder.name) / "Large.wav"  # on disk: Playwright takes at most 50 MB from memory
+    file.write_bytes(song(210, 3))
+    page.set_input_files("#file", file)
+    tile = page.locator("#wall .tile.sound", has_text="Large")
+    expect(tile).to_have_count(1)
+    tile.locator(".open").click()
+    page.get_by_role("button", name="Write out the notes").first.click()
+    page.click("#make")
+    expect(page.get_by_text("Read by the check.").first).to_be_visible(timeout=30000)
     problems[:] = [one for one in problems if not one.startswith("400 ")]
     assert len(sent) == 1, len(sent)
     if BROWSER != "firefox":  # Playwright gives no body this large from it
         raw = base64.b64decode(sent[0]["reference_audio"])
-        assert len(raw) <= 32 * 1024 * 1024, len(raw)
-        with wave.open(io.BytesIO(raw)) as heard:
-            facts = heard.getsampwidth(), heard.getnchannels(), heard.getframerate(), heard.getnframes()
-        assert facts == (2, 2, 48000, 48000 * 130), facts
+        assert raw.startswith(b"ID3") and 5_000_000 < len(raw) < 5_100_000, (raw[:4], len(raw))
+    refused = page.evaluate("""async () => {
+      const {fitSound, writeWav} = await import('/page/app/sound.js');
+      return fitSound(writeWav([new Float32Array(48000 * 70)], 48000), 1048576).then(() => '', error => error.message);
+    }""")
+    assert refused == "This recording is 1:10 long, and at most 0:43 fits in 1 MiB. Trim it, then try again.", refused
     page.get_by_role("button", name="Start from scratch").click()  # the box is kept for the next page
     page.close()
     context.unroute("**/api/v1/operations", answer)
-    folder.cleanup()  # the page reads the files until here
-    print("PASS a large reference goes as 16-bit, and one that is too long says how much fits")
+    folder.cleanup()  # the page reads the file until here
+    print("PASS a large reference goes as MP3, and one that is too long says how much fits")
 
 
 def check_kinds(page):
