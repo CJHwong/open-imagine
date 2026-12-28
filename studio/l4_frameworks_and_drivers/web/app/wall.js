@@ -202,7 +202,7 @@ function waiting(job) {
   const over = job.started && job.wish.about && Date.now() / 1000 - job.started > job.wish.about, progress = job.progress?.total > 0 ? `Step ${job.progress.step} of ${job.progress.total}` : '';
   const spent = job.started ? Date.now() / 1000 - job.started : 0;
   const node = el('div', {className: `tile waiting${failed ? ' failed' : ''}`, data: {kind: actionKind(job)}},
-    el('b', {textContent: failed ? 'This one did not work' : progress || waitingWords(job)}), el('p', {}, ...failed ? [job.error] : tagged(job.wish.text || '', false, job.wish.kind === 'voice')),
+    el('b', {textContent: failed ? 'This one did not work' : progress || waitingWords(job)}), el('p', {}, ...failed ? [tr(job.error)] : tagged(job.wish.text || '', false, job.wish.kind === 'voice')),
     el('div', {className: 'job'}, failed ? null : el('span', {textContent: job.started ? `${clock(spent)}${job.wish.about && !over ? ` of about ${clock(job.wish.about)}` : ''}` : fetching(job) ? 'Only the first time' : 'Waiting'}), liveButton(job),
       el('button', {type: 'button', className: 'ghost', textContent: job.resumable ? 'Try saving again' : failed ? 'Put it back in the box' : 'Stop', data: {stop: job.id}, onclick: () => attempt(async () => {
         if (job.resumable) await local.retry(job.id);
