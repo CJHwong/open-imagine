@@ -1,10 +1,11 @@
 // Any common picture, clip or sound becomes something the models read: PNG, JPEG or WebP, MP4 with H.264, or WAV.
 import {el} from './base.js';
+import {SHEET} from './score.js';
 
 const MAX_BYTES = 64 * 1024 * 1024, MAX_PIXELS = 64_000_000, EDGE = 2048, RATE = 48000;
-const PICTURE = /\.(png|jpe?g|gif|webp|bmp|tiff?|hei[cf]|avif)$/i, CLIP = /\.(mp4|m4v|mov|webm|mkv)$/i, SOUND = /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac|aiff?)$/i;
-export const ACCEPT = 'image/*,video/*,audio/*,.heic,.heif,.tif,.tiff,.mkv,.flac,.aif,.aiff,.ogg,.opus,.m4a';
-const kindOf = file => PICTURE.test(file.name) ? 'picture' : SOUND.test(file.name) ? 'sound' : CLIP.test(file.name) ? 'clip'
+const PICTURE = /\.(png|jpe?g|gif|webp|bmp|tiff?|hei[cf]|avif)$/i, CLIP = /\.(mp4|m4v|mov|webm|mkv)$/i, NOTES = /\.(abc|txt)$/i, SOUND = /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac|aiff?)$/i;
+export const ACCEPT = 'image/*,video/*,audio/*,.heic,.heif,.tif,.tiff,.mkv,.flac,.aif,.aiff,.ogg,.opus,.m4a,.abc,text/vnd.abc,text/plain';
+const kindOf = file => NOTES.test(file.name) || file.type === SHEET ? 'notes' : PICTURE.test(file.name) ? 'picture' : SOUND.test(file.name) ? 'sound' : CLIP.test(file.name) ? 'clip'
   : {image: 'picture', video: 'clip', audio: 'sound'}[file.type.split('/')[0]];
 const renamed = (blob, file, end) => new File([blob], file.name.replace(/\.\w+$/, '') + end, {type: blob.type});
 
@@ -15,7 +16,8 @@ export async function prepare(file) {
   if (kind === 'picture') return picture(file);
   if (kind === 'clip') return clip(file);
   if (kind === 'sound') return sound(file);
-  throw new Error('This page reads pictures, clips and sounds. That file is something else.');
+  if (kind === 'notes') return notes(file);
+  throw new Error('This page reads pictures, clips, sounds and ABC notes. That file is something else.');
 }
 
 // ---- Pictures ---------------------------------------------------------------------------
@@ -105,6 +107,15 @@ export function wav(heard) {
   for (const [at, value] of [[20, 1], [22, sides], [32, sides * 2], [34, 16]]) view.setUint16(at, value, true);
   for (let at = 0; at < heard.length; at++) for (let side = 0; side < sides; side++) view.setInt16(44 + (at * sides + side) * 2, Math.max(-1, Math.min(1, lines[side][at])) * 32767, true);
   return new Blob([view.buffer], {type: 'audio/wav'});
+}
+
+// ---- Notes ------------------------------------------------------------------------------
+/** One tune in ABC, a way to type music as text. A tune starts at its X: line, and its notes start after its K: line. */
+async function notes(file) {
+  const abc = (await file.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim(), tunes = (abc.match(/^X:/gm) || []).length;
+  if (!/^K:.*\n(?=[\s\S]*[A-Ga-gz])/m.test(abc)) throw new Error('There are no ABC notes in that file.');
+  if (tunes > 1) throw new Error(`That file holds ${tunes} tunes. Save one of them as its own file, then add that.`);
+  return renamed(new Blob([abc], {type: SHEET}), file, '.abc');
 }
 
 // ---- Paste, where there is no keyboard --------------------------------------------------

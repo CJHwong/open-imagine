@@ -168,6 +168,8 @@ function voiceControls(model, mode) {
   if (model.id.startsWith('drama_3')) return list;   // its two templates are a direction with a sample line: the Directions card (cues.js) does that and more
   return [...list, ...templates(mode.templates, mode.templates?.[0]?.target === 'voice' ? 'voice' : 'text')];
 }
+/** A score with no recording is played for as long as its notes last. */
+const scoreSeconds = (action, [least, most]) => action.id === 'render' && state.used[0]?.sheet ? Math.round(Math.min(most, Math.max(least, state.used[0].seconds))) : 0;
 const KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'].flatMap(note => [`${note} major`, `${note} minor`]);
 const SAMPLING = {temperature: ['Variation', 0, 2, .05], top_p: ['Top P', .01, 1, .01], top_k: ['Top K', 1, 1000, 1], repetition_penalty: ['Avoid repeats', 1, 2, .05], penalty_window: ['Repeat window', 1, 100, 1], max_tokens: ['Token limit', 1, 16000, 1]};
 function songControls(model, mode, action) {
@@ -178,7 +180,7 @@ function songControls(model, mode, action) {
   return [
     action.id === 'song' && can.modes.includes('plan') && {id: 'result', type: 'segments', group: 'Music', label: 'Make', help: 'A score is quick. Read it, change it, then play it as a song.', options: [['song', 'Song'], ['score', 'Score only']], standard: 'song', local: true},
     styleRow,
-    can.duration_range && number('duration', 'Seconds', Math.ceil(can.duration_range[0]), can.duration_range[1], 1, {standard: cover ? '' : 30, always: !cover}),
+    can.duration_range && number('duration', 'Seconds', Math.ceil(can.duration_range[0]), can.duration_range[1], 1, {standard: cover ? '' : scoreSeconds(action, can.duration_range) || 30, always: !cover}),
     can.duration_range && number('max_duration', 'At most', Math.ceil(can.duration_range[0]), can.duration_range[1], 1, {empty: 'No limit'}),
     can.plan_controls && number('bpm', 'Tempo', 30, 300, 1),
     can.plan_controls && {id: 'keyscale', type: 'select', group: 'Arrangement', label: 'Key', standard: '', options: [['', 'Auto'], ...KEYS.map(key => [key, key])]},
