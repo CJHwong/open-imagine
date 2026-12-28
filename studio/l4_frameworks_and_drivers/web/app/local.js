@@ -2,6 +2,7 @@
 import {ask, askAll, discard, keep, models, plan, retry, stop, visibleJob, work, newId} from './make.js';
 import {strip} from './media.js';
 import {prepare} from './import.js';
+import {SHEET} from './score.js';
 import {waveStrip} from './sound.js';
 import * as store from './store.js';
 
@@ -34,6 +35,10 @@ export const local = {
   async upload(given, making) {
     const file = await prepare(given);
     if (!file) return null;   // they chose Cancel
+    if (file.type === SHEET) {
+      const score = await file.text(), title = /^T:\s*(.+)$/m.exec(score)?.[1].trim() || file.name.replace(/\.\w+$/, '');
+      return (await keep(file, 'song', {text: title, title, score, recipe: null})).id;
+    }
     const kind = KIND[file.type];
     if (!kind) throw new Error('Use a picture (PNG, JPEG, WebP), a clip (MP4) or a sound (WAV).');
     const row = await keep(file, kind, {text: file.name.replace(/\.\w+$/, ''), recipe: null});
@@ -49,7 +54,7 @@ export const local = {
   async restore(facts, blob) {
     if (!facts.id || !KINDS.includes(facts.kind)) throw new Error('Not an item of this page.');
     if (await store.get('items', facts.id)) return 0;
-    const type = {png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', mp4: 'video/mp4', wav: 'audio/wav'}[facts.name.split('.').pop()] || blob.type;
+    const type = {png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', mp4: 'video/mp4', wav: 'audio/wav', abc: SHEET}[facts.name.split('.').pop()] || blob.type;
     const row = await keep(new Blob([blob], {type}), facts.kind, facts);
     if (isMusic(row)) await store.put('items', {...row, kind: 'song'});
     return 1;

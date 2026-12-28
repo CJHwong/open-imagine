@@ -248,7 +248,7 @@ async function keepScore(abc, item) {
 }
 function fromNotes(item, abc) {
   const recipe = item.recipe || {}, {result, ...settings} = recipe.settings || {};
-  if (abc === item.score) acts.restore({...recipe, action: 'render', do: 'render', kind: 'song', settings: {...settings, abc: undefined}, text: item.text, media: [{id: item.id}], model: recipe.action === 'transcribe' ? undefined : recipe.model, seed: undefined});
+  if (abc === item.score) acts.restore({...recipe, action: 'render', do: 'render', kind: 'song', settings: {...settings, abc: undefined}, text: item.recipe ? item.text : '', media: [{id: item.id}], model: recipe.action === 'transcribe' ? undefined : recipe.model, seed: undefined});
   else acts.restore({kind: 'song', action: 'song', settings: {...settings, abc}, text: item.text, lyrics: recipe.lyrics, media: [], model: recipe.action === 'transcribe' ? undefined : recipe.model});
 }
 const planOf = item => item.plan || {plan_version: 1, kind: 'music', style: item.text, lyrics: item.recipe?.lyrics || '', instrumental: !item.recipe?.lyrics?.trim(), seed: item.recipe?.seed, ...item.recipe?.options};

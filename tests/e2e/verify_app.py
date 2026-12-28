@@ -371,6 +371,42 @@ def check_long_reference(context, problems):
     print("PASS a large reference goes as MP3, and one that is too long says how much fits")
 
 
+REEL = "X:1\r\nT:Paper Boat\r\nM:4/4\r\nL:1/4\r\nQ:1/4=90\r\nK:G\r\nGABc|dcBA|GABc|d4|]\r\n"
+
+
+def check_score_file(context, problems):
+    """An ABC file becomes a score named after its tune, and its notes are what a new song is asked for with."""
+    page = opened(context, "/", problems)
+    sent = []
+
+    def answer(route):
+        if route.request.method != "POST":
+            return route.fallback()
+        sent.append(route.request.post_data_json)
+        return route.fulfill(status=400, json={"error": "Read by the score check."})
+
+    context.route("**/api/v1/operations", answer)
+    for text, why in (("Dear diary", "There are no ABC notes in that file."), (REEL * 2, "That file holds 2 tunes.")):
+        page.set_input_files("#file", {"name": "bad.txt", "mimeType": "text/plain", "buffer": text.encode()})
+        expect(page.get_by_text(why).first).to_be_visible()
+    page.set_input_files("#file", {"name": "boat.abc", "mimeType": "", "buffer": REEL.encode()})
+    tile = page.locator("#wall .tile.sound", has_text="Paper Boat")
+    expect(tile).to_have_count(1)
+    expect(tile.locator(".length")).to_have_text("Score")
+    expect(page.locator("#actions")).to_contain_text("New song from its notes")
+    page.fill("#text", "Slow piano")
+    page.click("#make")
+    expect(page.get_by_text("Read by the score check.").first).to_be_visible(timeout=30000)
+    problems[:] = [one for one in problems if not one.startswith("400 ")]
+    assert len(sent) == 1 and sent[0]["mode"] == "generate", sent
+    assert sent[0]["abc"] == REEL.replace("\r\n", "\n").strip() and sent[0]["style"].startswith("Slow piano"), sent
+    assert sent[0]["duration"] == 11, sent  # 4 bars of 4/4 at 90 beats a minute
+    page.get_by_role("button", name="Start from scratch").click()
+    page.close()
+    context.unroute("**/api/v1/operations", answer)
+    print("PASS an ABC file becomes a score, and a new song follows its notes")
+
+
 def check_kinds(page):
     """H3 Flash has no rewriter of its own, so only the Prompt Assistant can offer it one."""
     page.route("**/api/v1/prompts", lambda route: route.fulfill(status=503, json={"error": "No language model."}))
@@ -796,6 +832,7 @@ def main():
         check_way_back(page)
         check_sounds(context, problems)
         check_long_reference(context, problems)
+        check_score_file(context, problems)
         check_phone_app(browser, problems)
         check_phone_bar_stays(browser, problems)
         if BROWSER != "firefox":  # it has no touch screen to stand in for a phone
