@@ -36,6 +36,8 @@ An action shows only when a model on this server can do it. The original always 
 - **One part of a picture:** press **Mark an area** and paint over it. Then say what must be there. The rest can still shift a little.
 - **Pictures in a clip:** each one has a job, such as the first frame, the last frame or a likeness. Drag a picture along the time line to move its moment.
 - **Large pictures:** the page offers a smaller copy above 2,048 pixels. A file can have 400 MB, and a picture 64 MB.
+- **Long clips and recordings:** when a model takes only a part, handles show under the box with the longest part it takes. Drag them to pick the part.
+  A clip to follow, or a sound for a new clip, is used from its start, and the page says how many seconds of it.
 - **Other formats:** the browser converts clips and sounds such as MOV or FLAC. The server converts a picture that the
   browser cannot read, such as HEIC in Chrome. It works in memory and keeps nothing.
 

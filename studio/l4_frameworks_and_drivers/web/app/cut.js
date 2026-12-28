@@ -6,6 +6,7 @@ const RATE = 48000;
 const EXTEND_SOURCE = 145;   // the most frames an H3 extend reads
 const CUT_LEVEL = 25;        // mean grey change of a hard cut; motion inside a shot stays near 3
 const BITS = .5;             // bits per pixel per frame, so a second save shows no loss
+const ROOM = .85;            // an encoder may go over the rate it is given
 
 /** Open a clip, use it, and let it go. */
 export async function withClip(blob, use) {
@@ -32,10 +33,10 @@ export async function soundOf(blob, channels = 2, rate = RATE) {
   catch { return null; }   // a clip with no sound track has nothing to decode
 }
 /** `fit` is 'contain' (bars), 'cover' (crop) or 'fill'. `sound` replaces the parts' own sound. */
-async function compose(parts, [wide, tall], {fit = 'fill', sound} = {}) {
+async function compose(parts, [wide, tall], {fit = 'fill', sound, limit = Infinity} = {}) {
   const {AudioBufferSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output, canEncodeAudio, canEncodeVideo} = await library();
   const size = [wide, tall].map(side => side - side % 2), canvas = new OffscreenCanvas(...size), pen = canvas.getContext('2d', {alpha: false}), total = parts.reduce((sum, part) => sum + part.end - part.start, 0);
-  const heard = sound === undefined ? await Promise.all(parts.map(part => soundOf(part.blob))) : [sound], any = heard.some(Boolean), bits = Math.max(4e6, size[0] * size[1] * FPS * BITS);
+  const heard = sound === undefined ? await Promise.all(parts.map(part => soundOf(part.blob))) : [sound], any = heard.some(Boolean), bits = Math.min(Math.max(4e6, size[0] * size[1] * FPS * BITS), limit * 8 * ROOM / (total / FPS) - (any ? 192e3 : 0));
   if (!await canEncodeVideo('avc', {width: size[0], height: size[1], bitrate: bits})) throw new Error('This browser cannot save MP4 clips. Use Chrome, Edge or Safari.');
   const output = new Output({format: new Mp4OutputFormat({fastStart: 'in-memory'}), target: new BufferTarget()}), film = new CanvasSource(canvas, {codec: 'avc', bitrate: bits, keyFrameInterval: 1});
   output.addVideoTrack(film, {frameRate: FPS});
@@ -74,14 +75,15 @@ function lay(parts, heard, total, whole) {
   return out;
 }
 const facts = blob => withClip(blob, ({width, height, count}) => ({size: [width, height], count}));
-export async function trim(blob, [from, to]) {
+/** `limit` is the most bytes it may take. */
+export async function trim(blob, [from, to], limit) {
   const {size, count} = await facts(blob), start = Math.min(count - 1, Math.round(from * FPS));
-  return compose([{blob, start, end: Math.max(start + 1, Math.min(count, Math.round(to * FPS)))}], size);
+  return compose([{blob, start, end: Math.max(start + 1, Math.min(count, Math.round(to * FPS)))}], size, {limit});
 }
 /** The last part of a clip, as much as an extend reads. */
-export async function tail(blob) {
+export async function tail(blob, limit = Infinity) {
   const {size, count} = await facts(blob);
-  return count <= EXTEND_SOURCE ? blob : compose([{blob, start: count - EXTEND_SOURCE, end: count}], size);
+  return count <= EXTEND_SOURCE && blob.size <= limit ? blob : compose([{blob, start: Math.max(0, count - EXTEND_SOURCE), end: count}], size, {limit});
 }
 export const fit = (blob, size, frames) => compose([{blob, start: 0, end: frames}], size, {fit: 'cover'});
 /** A grey clip of so many frames, for a plan that must not see the real one. */
