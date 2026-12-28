@@ -6,7 +6,7 @@ import {prepare} from './status.js';
 import {markedPrompt} from './marked.js';
 import * as store from './store.js';
 import {notesOf, songJobs} from './songjobs.js';
-import {cutSound} from './sound.js';
+import {cutSound, fitSound} from './sound.js';
 
 const ROUTE = {picture: ['image', 'images'], clip: ['video', 'videos'], voice: ['voice', 'voice'], song: ['music', 'music']};
 const TYPE = {picture: 'image/png', clip: 'video/mp4', voice: 'audio/wav', song: 'audio/wav'};
@@ -59,6 +59,12 @@ export function unsung(style, model = '') {
   if (/^yue/.test(model) || SAYS_SO.test(style)) return style;
   return `${style.trim().replace(/[\s,;，、；]+$/, '').replace(/([^.!?。！？])$/, '$1.')} ${UNSUNG}`.trim();
 }
+/** The recording a song starts from. The server says how large it may be; a stand-in for the plan is always small. */
+async function heardBy(wish, {item}) {
+  if (wish.blank) return b64(item.blob);
+  const {max_reference_bytes: limit} = await (await studio(`music/backends/${wish.model}`, {open: true})).json();
+  return b64(await fitSound(item.blob, limit));
+}
 async function bodyOf(wish, used) {
   const {kind, options = {}} = wish, body = {kind: ROUTE[kind][0], backend: wish.model, mode: wish.mode, seed: wish.seed, ...options};
   if (kind === 'picture') {
@@ -70,7 +76,7 @@ async function bodyOf(wish, used) {
   if (kind === 'clip') return {...body, prompt: wish.text, ...await videoMedia(wish, used, options)};
   if (kind === 'voice') return {...body, ...'template' in body ? {} : {text: wish.text}, ...used.length ? {reference: {name: used[0].item.name, wav_base64: await b64(used[0].item.blob)}} : {}};
   const lyrics = (wish.lyrics || '').trim();
-  return {...body, style: lyrics || wish.mode === 'transcribe' ? wish.style || wish.text : unsung(wish.style || wish.text || '', wish.model), lyrics, instrumental: !lyrics, ...used.length ? {reference_audio: await b64(used[0].item.blob), reference_name: used[0].item.name} : {}};
+  return {...body, style: lyrics || wish.mode === 'transcribe' ? wish.style || wish.text : unsung(wish.style || wish.text || '', wish.model), lyrics, instrumental: !lyrics, ...used.length ? {reference_audio: await heardBy(wish, used[0]), reference_name: used[0].item.name} : {}};
 }
 /** A call that cannot be private, such as the Prompt Assistant. `pictures` are read here, as base64. */
 export async function studioOpen(path, body, signal) {

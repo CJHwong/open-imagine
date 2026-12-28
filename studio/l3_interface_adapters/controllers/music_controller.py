@@ -378,19 +378,24 @@ def _sampling(payload, capabilities):
     return result
 
 
+REFERENCE_TOO_LARGE = "Reference audio must be no larger than 32 MiB. Trim it, then try again."
+
+
 def _reference(payload, mode, limit):
     name = payload.get("reference_name", "")
     if not isinstance(name, str) or len(name) > 255 or "\x00" in name:
         raise InvalidJob("reference_name must be a filename of at most 255 characters", "music.reference_name")
     encoded = payload.get("reference_audio", "")
-    if not isinstance(encoded, str) or len(encoded) > ((limit + 2) // 3) * 4:
-        raise InvalidJob("Reference audio must be base64 and no larger than 32 MiB", "music.reference_encoded")
+    if not isinstance(encoded, str):
+        raise InvalidJob("Reference audio must be a base64 string", "music.reference_encoded")
+    if len(encoded) > ((limit + 2) // 3) * 4:  # refused before the decode takes the memory
+        raise InvalidJob(REFERENCE_TOO_LARGE, "music.reference_size")
     try:
         audio = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
         raise InvalidJob("Reference audio must be valid base64", "music.reference_base64") from None
     if len(audio) > limit:
-        raise InvalidJob("Reference audio must be no larger than 32 MiB", "music.reference_size")
+        raise InvalidJob(REFERENCE_TOO_LARGE, "music.reference_size")
     if mode in ("transcribe", "cover") and not audio:
         raise InvalidJob("Choose a reference audio file for this mode", "music.reference_missing")
     if mode in ("generate", "plan") and audio:
