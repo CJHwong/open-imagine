@@ -45,6 +45,12 @@ export async function fitSound(blob, limit) {
   if (small.size <= limit) return small;
   throw new Error(`This recording is ${long(small.size)} long, and at most ${long(limit)} fits in ${Math.floor(limit / 1024 / 1024)} MiB. Trim it, then try again.`);
 }
+/** A voice sample within a limit in bytes. The voice models read only WAV, so it is saved with 16 bits. */
+export async function fitVoice(blob, limit) {
+  if (blob.size <= limit) return blob;
+  const sound = await opened(blob);
+  return writeWav(Array.from({length: sound.numberOfChannels}, (_, side) => sound.getChannelData(side)), sound.sampleRate);
+}
 const GAP = .2;   // seconds of quiet between two sounds, as in the shipped page
 export async function joinSounds(blobs) {
   const facts = await Promise.all(blobs.map(wavOf)), rate = Math.max(24000, ...facts.map(wav => wav?.rate || 48000)), sounds = [];

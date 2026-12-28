@@ -15,6 +15,7 @@ import {draw as drawControl, drawInputs, drawPanel, whenSet, useVoice} from './i
 import {drawSongHelp, showArt, songActs, songMissing, songWish, styleWords} from './song.js';
 import {canMark, close, playKey, removeOpen, show, stageActs, toggleMark} from './stage.js';
 import {pasted} from './import.js';
+import {cutOf, settle, shares, withPart} from './limits.js';
 import {drawTyped, setActed} from './typed.js';
 import {acts as follows, cueCard, drawCueNote} from './cues.js';
 import {anyMarks, drawRows, hold, holdsMarks, insertWith, lift, markWish, placeAreas, plain, remark, rowsMissing, takeMarks, wordsFor} from './marks.js';
@@ -77,7 +78,8 @@ function draw(quiet) {
   drawUsing(now);
   drawActions(now);
   drawWords(now);
-  drawPart(now.action);
+  drawPart(now);
+  drawFits(now);
   drawQuick(now);
   drawPanel(now.controls, now.values, now.action && drawInputs(now.model, now.action), now.action?.modes && modelCard(now));
   for (const id of ['panel', 'menu']) $(id).dataset.kind = now.action?.kind || 'picture';
@@ -302,30 +304,40 @@ whenSet(quiet => {
 $('menu').addEventListener('toggle', event => { if (event.newState === 'closed') menuOf = null; });
 
 // ---- A part of a clip --------------------------------------------------------------------
-const SHORTEST = .3;   // seconds between the handles
-function drawPart(action) {
-  const clip = action?.part && state.used[0];
-  $('part').hidden = !clip;
-  if (!clip || $('part').dataset.id === clip.id) return;
-  $('part').dataset.id = clip.id;
+let cut = null;   // the thing that is used in part, and how long the part may be
+function drawPart(now) {
+  cut = cutOf(now);
+  $('part').hidden = !cut;
+  if (!cut) return;
+  const {item, most, from, to} = cut, id = `${item.id} ${most}`;
+  if ($('part').dataset.id === id) return;
+  $('part').dataset.id = id;
   $('strip').removeAttribute('src');
-  attempt(async () => { const drawn = await stripOf(clip); if ($('part').dataset.id === clip.id) $('strip').src = drawn; });
-  for (const [name, at] of [['from', .3], ['to', .7]]) Object.assign($(name), {max: clip.seconds, value: clip.seconds * at});
-  markPart(clip);
+  attempt(async () => { const drawn = await stripOf(item); if ($('part').dataset.id === id) $('strip').src = drawn; });
+  for (const name of ['from', 'to']) $(name).max = item.seconds;
+  setPart([from, to]);
 }
-function markPart(clip = state.used[0]) {
-  const from = Number($('from').value), to = Number($('to').value);
-  $('part').style.setProperty('--a', `${100 * from / clip.seconds}%`);
-  $('part').style.setProperty('--b', `${100 * to / clip.seconds}%`);
+const partNow = () => [Number($('from').value), Number($('to').value)];
+function setPart([from, to]) {
+  $('from').value = from; $('to').value = to;
+  $('part').style.setProperty('--a', `${100 * from / cut.item.seconds}%`);
+  $('part').style.setProperty('--b', `${100 * to / cut.item.seconds}%`);
   $('span').textContent = `${from.toFixed(1)} to ${to.toFixed(1)} s`;
 }
-for (const name of ['from', 'to']) $(name).oninput = () => {
-  const from = $('from'), to = $('to');
-  if (name === 'from') from.value = Math.min(from.value, to.value - SHORTEST); else to.value = Math.max(to.value, Number(from.value) + SHORTEST);
-  markPart();
-  const film = $('show').querySelector('video, audio');   // the stage shows the frame under the handle
-  if (film) { film.pause(); film.currentTime = Number($(name).value); }
-};
+for (const name of ['from', 'to']) Object.assign($(name), {
+  oninput() {
+    setPart(settle(cut, partNow(), name));
+    const film = $('show').querySelector('video, audio');   // the stage shows the frame under the handle
+    if (film) { film.pause(); film.currentTime = Number($(name).value); }
+  },
+  onchange: () => price(),   // a shorter part takes less time
+});
+/** What of the things in hand is used, when it is not all of it. */
+function drawFits(now) {
+  const says = [cut?.says, ...now.model && now.action.kind === 'clip' && state.used.length ? shares(wishNow().wish, now) : []].filter(Boolean);
+  $('fits').hidden = !says.length;
+  $('fits').replaceChildren(...says.flatMap(text => [el('span', {textContent: text}), ' ']));
+}
 
 // ---- Asking -------------------------------------------------------------------------------
 function wishNow() {
@@ -334,10 +346,11 @@ function wishNow() {
     media: state.used.map((item, index) => ({id: item.id, ...state.roles[item.id], role: model ? roleOf(item, index, model, action) : ''}))};
   if (action.do) wish.do = action.do;
   if (model?.can.frame_step) wish.lengths = [model.can.min_frames, model.can.max_frames, model.can.frame_step];
-  if (action.part) wish.part = [Number($('from').value), Number($('to').value)];
   if (action.lyrics) wish.lyrics = $('lyrics').value;
   if (action.do === 'talk') wish.voice = values.voice || controls.find(control => control.id === 'voice').standard;
   if (action.id === 'speak') { const spoken = state.used.find(isSound), need = (spoken.seconds - (state.roles[spoken.id]?.from || 0)) * model.can.frame_rate + 6, step = model.can.frame_step; wish.options.num_frames = Math.min(model.can.max_frames, model.can.min_frames + Math.max(0, Math.ceil((need - model.can.min_frames) / step)) * step); }
+  withPart(wish, cut, partNow(), model?.can);
+  if (model) shares(wish, now);
   const effect = effectOf(now);
   if (effect) Object.assign(wish, {do: 'effect', fit: {width: effect.width, height: effect.height, num_frames: effect.num_frames, doubles: effect.doubles_output}});
   Object.assign(wish, markWish(now, wish));
@@ -414,7 +427,7 @@ function restore(recipe) {
   $('text').value = recipe.settings?.task ? '' : recipe.text || '';
   $('lyrics').value = recipe.lyrics || '';
   redraw();
-  if (recipe.part && !$('part').hidden) { $('from').value = recipe.part[0]; $('to').value = recipe.part[1]; markPart(); }
+  if (recipe.part && cut) setPart(settle(cut, recipe.part, 'from'));
   if (recipe.marking && state.used.length) { show(state.used[0]); remark(recipe); }
   write($('text'));
 }

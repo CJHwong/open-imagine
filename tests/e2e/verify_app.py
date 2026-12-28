@@ -407,6 +407,86 @@ def check_score_file(context, problems):
     print("PASS an ABC file becomes a score, and a new song follows its notes")
 
 
+# A grey clip of so many seconds, put in the file box as a person would.
+ADD_CLIP = """async seconds => {
+  const {nothing} = await import('/page/app/cut.js'), box = document.getElementById('file'), all = new DataTransfer();
+  all.items.add(new File([await nothing(seconds * 24)], `Clip of ${seconds}.mp4`, {type: 'video/mp4'}));
+  box.files = all.files;
+  box.dispatchEvent(new Event('change'));
+}"""
+LONG = """async data => {
+  const {read, bytes} = await import('/page/app/media.js');
+  return (await read(bytes(data, 'video/mp4'), 'clip')).seconds;
+}"""
+# What one request may carry: noise is the hardest thing to make small.
+FITTED = """async () => {
+  const {pictures64, shrink} = await import('/page/app/media.js'), {fit, trim} = await import('/page/app/cut.js');
+  const {fitVoice, writeWav} = await import('/page/app/sound.js');
+  const canvas = new OffscreenCanvas(1600, 1600), pen = canvas.getContext('2d'), noise = pen.createImageData(1600, 1600);
+  for (let at = 0; at < noise.data.length; at += 65536) crypto.getRandomValues(noise.data.subarray(at, at + 65536));
+  for (let at = 3; at < noise.data.length; at += 4) noise.data[at] = 255;
+  pen.putImageData(noise, 0, 0);
+  const png = await canvas.convertToBlob(), many = Array(10).fill(png), sent = await pictures64(many);
+  const few = await pictures64([png]), small = await shrink(png, 1e6), sides = [0, 1].map(() => new Float32Array(48000 * 100));
+  const {nothing} = await import('/page/app/cut.js'), clip = await fit(await nothing(96), [1280, 720], 96);
+  const wide = await trim(clip, [0, 4], 300000), voice = writeWav(sides, 48000);
+  return {png: png.size, sent: sent.reduce((sum, one) => sum + one.length, 0), few: few[0].length, small: small.size, wide: wide.size,
+    same: await fitVoice(voice, voice.size) === voice};
+}"""
+
+
+def check_limits(context, problems):
+    """A clip or a recording that is too long shows which part is used before Make, and only that part is sent."""
+    page = opened(context, "/", problems)
+    sent = []
+
+    def answer(route):
+        if route.request.method != "POST":
+            return route.fallback()
+        sent.append(route.request.post_data_json)
+        return route.fulfill(status=400, json={"error": "Read by the limits check."})
+
+    def made(words=""):
+        before = len(sent)
+        page.fill("#text", words)
+        page.click("#make")
+        for _ in range(150):
+            if len(sent) > before:
+                return sent[-1]
+            page.wait_for_timeout(200)
+        raise AssertionError("Nothing was sent.")
+
+    context.route("**/api/v1/operations", answer)
+    fits, span = page.locator("#fits"), page.locator("#span")
+    page.evaluate(ADD_CLIP, 12)
+    act = page.locator("#actions button")
+    act.filter(has_text="Give it sound").click()
+    most = page.evaluate("""async () => (await (await fetch('/api/v1/videos/backends/minimax_h3_flash')).json())
+      .modes.find(mode => mode.id === 'video_to_audio').references[0].max_seconds""")
+    expect(fits).to_have_text(re.compile(f"at most {round(most, 1):g} s"))
+    expect(span).to_have_text(f"0.0 to {most:.1f} s")
+    page.locator("#to").focus()
+    page.keyboard.press("End")  # the other handle follows, so the part never grows past the limit
+    expect(span).to_have_text(f"{12 - most:.1f} to 12.0 s")
+    assert abs(page.evaluate(LONG, made("Rain")["source"]["data"]) - most) < 0.06
+    act.filter(has_text="Trim").click()
+    expect(fits).to_be_hidden()
+    act.filter(has_text="Change it").click()
+    body = made("Make it snow")
+    assert body["num_frames"] / 24 <= page.evaluate(LONG, body["source"]["data"]) + 0.03, body["num_frames"]
+    act.filter(has_text="New clip with this").click()
+    expect(fits).to_have_text(re.compile(r"Only [\d.]+ s of Clip of 12 is used\."))
+    page.get_by_role("button", name="Start from scratch").click()
+    problems[:] = [one for one in problems if not one.startswith("400 ")]
+    size = page.evaluate(FITTED)
+    limit = 93 * 1024 * 1024
+    assert size["png"] * 10 * 4 / 3 > limit > size["sent"], size
+    assert size["few"] >= size["png"] and size["small"] <= 1_000_000 and size["wide"] <= 300_000 and size["same"], size
+    page.close()
+    context.unroute("**/api/v1/operations", answer)
+    print("PASS a long clip shows the part that is used, and large files are made to fit")
+
+
 def check_kinds(page):
     """H3 Flash has no rewriter of its own, so only the Prompt Assistant can offer it one."""
     page.route("**/api/v1/prompts", lambda route: route.fulfill(status=503, json={"error": "No language model."}))
@@ -833,6 +913,7 @@ def main():
         check_sounds(context, problems)
         check_long_reference(context, problems)
         check_score_file(context, problems)
+        check_limits(context, problems)
         check_phone_app(browser, problems)
         check_phone_bar_stays(browser, problems)
         if BROWSER != "firefox":  # it has no touch screen to stand in for a phone

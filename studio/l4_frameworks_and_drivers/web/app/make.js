@@ -1,12 +1,12 @@
 // Turning a wish into a private Studio job. The browser keeps the job's ID and key, so a reload picks it up again.
 import {alone} from './alone.js';
 import {FPS, cuts, fit as fitTo, join, label, nothing, splice, tail, trim} from './cut.js';
-import {b64, bytes, frames, read} from './media.js';
+import {b64, bytes, frames, pictures64, read, shrink} from './media.js';
 import {prepare} from './status.js';
 import {markedPrompt} from './marked.js';
 import * as store from './store.js';
 import {notesOf, songJobs} from './songjobs.js';
-import {cutSound, fitSound} from './sound.js';
+import {cutSound, fitSound, fitVoice} from './sound.js';
 
 const ROUTE = {picture: ['image', 'images'], clip: ['video', 'videos'], voice: ['voice', 'voice'], song: ['music', 'music']};
 const TYPE = {picture: 'image/png', clip: 'video/mp4', voice: 'audio/wav', song: 'audio/wav'};
@@ -40,18 +40,33 @@ export async function models() {
 }
 // ---- Requests --------------------------------------------------------------------------------------------
 const named = async (item, more = {}) => ({name: item.name, data: await b64(item.blob), ...more});
+const MIB = 1024 * 1024, VOICE_BYTES = 32 * MIB;   // what the server takes as a voice sample
+/** What one clip job may carry. A stand-in for the plan is always small. */
+async function roomOf(wish, used) {
+  if (wish.blank) return {each: Infinity, sound: Infinity};
+  const can = await (await studio(`videos/backends/${wish.model}`, {open: true})).json(), all = can.max_media_megabytes * MIB, over = used.reduce((sum, {item}) => sum + item.blob.size, 0) > all;
+  return {each: over ? all / used.length : all, sound: Math.min(can.max_audio_megabytes * MIB, over ? all / used.length : Infinity)};
+}
 async function videoMedia(wish, used, options) {
-  const references = [], more = {}, last = (options.num_frames || 1) - 1;
-  for (const {item, role, at, strength, sound, from} of used) {
-    if (['start', 'end', 'at'].includes(role)) references.push({kind: 'keyframe', name: item.name, image: await b64(item.blob), frame_index: role === 'start' ? 0 : role === 'end' ? last : Math.min(last, Math.round((at || 0) * FPS)), strength: strength ?? 1});
-    else if (role === 'who') references.push({kind: 'picture', name: item.name, image: await b64(item.blob)});
-    else if (role === 'guide') references.push({kind: 'video', with_sound: !!sound, ...await named(item)});
-    else if (role === 'sounds') references.push({kind: 'audio', ...await named(item)});
-    else if (role === 'drive') more.audio = await named(from ? {...item, name: `${item.id}.wav`, blob: await cutSound(item.blob, [Number(from)])} : item, {role: 'drive'});
+  const references = [], more = {}, last = (options.num_frames || 1) - 1, room = await roomOf(wish, used), long = (last + 1) / FPS;
+  const still = async item => b64(await shrink(item.blob, room.each));
+  const film = async (item, span) => ({...item, blob: !wish.blank && (span || item.blob.size > room.each) ? await trim(item.blob, span || [0, Infinity], room.each) : item.blob});
+  const heard = async (item, from = 0) => from || item.blob.size > room.sound ? {...item, name: `${item.id || 'sound'}.wav`, blob: await cutSound(item.blob, [from, item.blob.size > room.sound ? from + long : undefined])} : item;   // no model listens past the end of its clip
+  for (const {item, role, at, strength, sound, from, upto} of used) {
+    if (['start', 'end', 'at'].includes(role)) references.push({kind: 'keyframe', name: item.name, image: await still(item), frame_index: role === 'start' ? 0 : role === 'end' ? last : Math.min(last, Math.round((at || 0) * FPS)), strength: strength ?? 1});
+    else if (role === 'who') references.push({kind: 'picture', name: item.name, image: await still(item)});
+    else if (role === 'guide') references.push({kind: 'video', with_sound: !!sound, ...await named(await film(item, upto && [0, upto]))});
+    else if (role === 'sounds') references.push({kind: 'audio', ...await named(await heard(item))});
+    else if (role === 'drive') more.audio = await named(await heard(item, Number(from) || 0), {role: 'drive'});
     else if (role === 'effect') more.clip = await named({...item, blob: wish.fitted || item.blob});
-    else more.source = await named({...item, blob: wish.mode === 'extend' && !wish.blank ? await tail(item.blob) : item.blob});
+    else more.source = await named(wish.mode === 'extend' && !wish.blank ? {...item, blob: await tail(item.blob, room.each)} : await film(item, wish.part));
   }
   return {...more, ...references.length ? {references} : {}};
+}
+/** A voice sample, or the picked part of it. */
+async function sampleOf(wish, {item}) {
+  if (wish.blank) return b64(item.blob);
+  return b64(await fitVoice(wish.part ? await cutSound(item.blob, wish.part) : item.blob, VOICE_BYTES));
 }
 const UNSUNG = 'Instrumental, no vocals.', SAYS_SO = /\binstrumental\b|\b(no|without) (any )?(vocals?|singing|voices?|lyrics)\b|純音樂|無人聲|沒有人聲|不要人聲/i;
 /** Without lyrics nobody should sing. YuE2 is told so by the server; other models only get empty lyrics, and may sing anyway. */
@@ -68,13 +83,13 @@ async function heardBy(wish, {item}) {
 async function bodyOf(wish, used) {
   const {kind, options = {}} = wish, body = {kind: ROUTE[kind][0], backend: wish.model, mode: wish.mode, seed: wish.seed, ...options};
   if (kind === 'picture') {
-    const pictures = await Promise.all(used.map(({item}) => b64(item.blob)));
+    const pictures = await pictures64(used.map(({item}) => item.blob));
     Object.assign(body, {prompt: wish.text, count: 1});
     if (wish.mask) { pictures.push(wish.mask.split(',').pop()); Object.assign(body, {mask: true, prompt: markedPrompt(wish.marking, pictures.length)}); }
     return pictures.length ? {...body, references: pictures} : body;
   }
   if (kind === 'clip') return {...body, prompt: wish.text, ...await videoMedia(wish, used, options)};
-  if (kind === 'voice') return {...body, ...'template' in body ? {} : {text: wish.text}, ...used.length ? {reference: {name: used[0].item.name, wav_base64: await b64(used[0].item.blob)}} : {}};
+  if (kind === 'voice') return {...body, ...'template' in body ? {} : {text: wish.text}, ...used.length ? {reference: {name: used[0].item.name, wav_base64: await sampleOf(wish, used[0])}} : {}};
   const lyrics = (wish.lyrics || '').trim();
   return {...body, style: lyrics || wish.mode === 'transcribe' ? wish.style || wish.text : unsung(wish.style || wish.text || '', wish.model), lyrics, instrumental: !lyrics, ...used.length ? {reference_audio: await heardBy(wish, used[0]), reference_name: used[0].item.name} : {}};
 }
@@ -82,12 +97,12 @@ async function bodyOf(wish, used) {
 export async function studioOpen(path, body, signal) {
   if (!body) return (await studio(path, {open: true})).json();
   const {pictures, ...rest} = body;
-  if (pictures?.length) rest.images = await Promise.all(pictures.map(async one => b64((await store.get('items', one.id)).blob)));
+  if (pictures?.length) rest.images = await pictures64(await Promise.all(pictures.map(async one => (await store.get('items', one.id)).blob)));
   return (await studio(path, {open: true, body: rest, signal})).json();
 }
 /** The model's own writer, as a private job. */
 export async function rewrite(now, text, signal) {
-  const pictures = now.action.kind === 'picture' ? await Promise.all(now.media.filter(one => one.item.kind === 'picture').map(async one => b64((await store.get('items', one.id)).blob))) : [];
+  const pictures = now.action.kind === 'picture' ? await pictures64(await Promise.all(now.media.filter(one => one.item.kind === 'picture').map(async one => (await store.get('items', one.id)).blob))) : [];
   const taken = await (await studio('operations', {body: {kind: 'rewrite', workspace: ROUTE[now.action.kind][0], backend: now.model.id, mode: now.mode, prompt: text, ...pictures.length ? {references: pictures} : {}}})).json(), id = taken.id;
   try {
     for (;;) {
@@ -115,6 +130,8 @@ async function standIn(item) {
 const blur = text => text.replace(/\p{Script=Han}/gu, '字').replace(/[^\s字.,!?，。！？]/gu, 'a');
 const WORDS = ['prompt', 'text', 'style', 'lyrics', 'negative', 'voice', 'plan_caption', 'ref_text'];
 export async function plan(wish, used) {
+  const lasts = ({item, role, upto}) => wish.part && !['guide', 'who', 'sounds'].includes(role) && item.kind !== 'picture' ? wish.part[1] - wish.part[0] : upto || item.seconds;   // as long as what will be sent
+  used = used.map(one => ({...one, item: {...one.item, seconds: lasts(one)}}));
   const stand = wish.kind !== 'picture' ? await Promise.all(used.map(async one => ({...one, item: {...one.item, name: one.item.kind === 'picture' ? 'a.png' : one.item.kind === 'clip' ? 'a.mp4' : 'a.wav', blob: await standIn(one.item)}}))) : [];
   const body = await bodyOf({...wish, mask: null, seed: 1, blank: true}, stand);
   for (const name of WORDS) if (body[name]) body[name] = blur(body[name]);

@@ -41,5 +41,22 @@ export const frames = (blob, indexes) => withClip(blob, async clip => {
   for await (const sample of clip.frames(indexes)) { sample.draw(pen, 0, 0, out.width, out.height); found.push(await file(out, 'image/png')); }
   return found;
 });
+const PICTURES = 64 * 1024 * 1024;   // together, so the request stays under the server's 93 MB as base64
+/** A picture within so many bytes: saved again at its own size first, and made smaller only when that is not enough. */
+export async function shrink(blob, limit) {
+  if (blob.size <= limit) return blob;
+  const picture = await createImageBitmap(blob);
+  for (let scale = 1; ; scale *= .8) {
+    const [node, pen] = canvas(picture.width * scale, picture.height * scale);
+    pen.drawImage(picture, 0, 0, node.width, node.height);
+    const small = await file(node, blob.type === 'image/jpeg' ? 'image/jpeg' : 'image/webp', .95);
+    if (small && small.size <= limit) return small;
+  }
+}
+/** Pictures as base64 for one request. Only when they are too much together, the large ones are made smaller. */
+export async function pictures64(blobs) {
+  const over = blobs.reduce((sum, blob) => sum + blob.size, 0) > PICTURES;
+  return Promise.all(blobs.map(async blob => b64(over ? await shrink(blob, PICTURES / blobs.length) : blob)));
+}
 export const b64 = blob => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(',')[1]); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); });
 export const bytes = (text, type) => new Blob([Uint8Array.from(atob(text.split(',').pop()), letter => letter.charCodeAt(0))], {type});
