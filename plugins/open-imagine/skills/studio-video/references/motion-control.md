@@ -4,6 +4,9 @@ Read when a shot drifts from its intended staging, a fixed camera needs precise 
 
 ## Choose references by function
 
+For a video driving camera travel, [prepare a low-detail grayscale copy](blockout.md#prepare-the-camera-guide).
+Check that it retains the required movement. Verify the intended materials and light in a separate color keyframe.
+
 | Need | Useful input | Check before use |
 |---|---|---|
 | Identity and wardrobe | High-resolution actor master and verified angle library | These are identity references, not automatically frames on the timeline |

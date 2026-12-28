@@ -1,8 +1,9 @@
 # Limits of the current stack
 
 These limits come from two real productions and one maker audit, not from reading the engine. They hold for a film whose shots are made one by one from pictures and words.
-**A film that is played in one 3D scene first ([Make a film](../SKILL.md#make-a-film)) has its places, positions and movement from there. The rules about one plate, five shots and many places do not bind it:** its
-minute has 16 to 24 shots. The part about lip sync and [the memory gate](#the-servers-memory-gate) hold for every film.
+For a staged film, use the shared scene for positions and movement. The historical shot counts impose no quota.
+Prefer [native multi-shot generation](filming.md#longer-films) throughout the film.
+The lip sync rules and [memory gate](#the-servers-memory-gate) apply to every film.
 
 ## What failed
 

@@ -2,7 +2,39 @@
 
 Discover `GET /api/docs` and its OpenAPI link, then `GET /api/v1/studio` and `/api/v1/state`. Inspect the actual backend with `/api/v1/{images|videos|voice}/backends/{id}`. Modes and installed models can differ by server; a documentation example is not proof that its model is available.
 
-Prefer asynchronous operations when offered. Only one generation operation owns this Studio's model memory. Asynchronous operations queue up to the configured limit and answer `429` when full; synchronous routes are not queued and return `409` while busy. Ordered batches are useful, but choose batch size according to the preview/review stage. Save exact requests separately, including the real supplied references. Inspect the current operation schema and result types rather than assuming image JSON, binary WAV, and binary MP4 use the same parser.
+## Generation queue
+
+Keep ordered batches within the current review stage. Check the live schema for each result type.
+Image JSON, audio bytes and video bytes need different readers.
+
+Studio runs one job at a time in arrival order. Use the shared queue even when `busy` is true.
+An independent job has its inputs, approval and budget now. Keep jobs for the same model together when practical.
+If C needs A's last frame, queue A and independent B now. Hold C until A succeeds and its ending passes review.
+Studio resolves references on submission. A failed job does not stop later jobs.
+
+1. Read `queue` in `GET /api/v1/state`. Check `max_queued - queued` and the byte limits.
+   Another caller can take a place. Validate video requests with `POST /api/v1/videos/plan`.
+2. **Standalone clips.** Send one `POST /api/v1/operations` per ready generation with a unique `client_id`.
+   Save the request, references and each returned `id` and `status_url`. Submit the next job after acceptance.
+   Synchronous generation routes cannot queue.
+3. **Projects on a running Studio.** Keep the project checks. Run `python3 <skill-dir>/scripts/live.py project.json make work/A.json`
+   in the background per approved job with a fresh output path. Confirm `<out>.run/accepted.json` before
+   starting B so the attempt count includes A. Keep A's process collecting while B waits.
+   If A exits without acceptance, check its error and saved records first. Never launch all submissions at once.
+   The owned runner's local job list runs sequentially on its own server.
+4. Track every accepted operation until `succeeded`, `failed` or `cancelled`. Report `queue_position` while waiting.
+   Download each success immediately using its latest `result_url`. Check failures individually. Review each result.
+
+| Response | Action |
+|---|---|
+| `202` running or queued | Poll the saved status URL. Never resubmit. |
+| `429` | Wait for capacity. Retry only the refused job. `live.py make` retries automatically. |
+| `409` without a code | Wait for idle if queuing is disabled or Studio is stopping. |
+| `409 model_not_ready` | Resolve model preparation before submitting again. |
+| Lost response | Look up the saved `client_id` in `/api/v1/state`. For a project read `<out>.run/client.json`. Recover the existing operation. If ambiguous, stop and report uncertainty. |
+
+If the collector stopped, use `python3 <skill-dir>/scripts/live.py project.json follow <id> --out <path>` with the recovered operation ID and a fresh output path.
+Never start a second collector for an active job. Cancel only your own authorized operations.
 
 An acceptance response may have a null `result_url`. Refresh the operation and use its latest non-null URL. A finished sampler may still be decoding or saving. Fetch completed batch items as they become available and after cancellation/failure; preserve them locally. Server results expire and a restart clears them.
 

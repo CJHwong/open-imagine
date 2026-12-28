@@ -66,7 +66,7 @@ Give every keyframe its geometry from the staging map:
 2. Place everyone present at the shot's world time at their timeline position. The camera decides who is visible. Nobody moves between shots unless the timeline moves them.
 3. Give every camera a place, height, aim point and field of view. Write down the heights and lenses that the map leaves open. Frame a close shot with a narrower lens, not a crop.
 4. Draw the layout for each shot, with a labelled copy for review. Show the layouts to the producer before any generation; geometry is cheap to fix here.
-5. Generate each keyframe with the cast references, one look image of the setting, and the layout last. The prompt names which person each coloured figure is and asks to keep the layout's camera, walls, furniture and figure positions.
+5. [Build each live-action keyframe independently](filming.md#prepare-every-generation) from portraits, photographic references and a written camera description. Compare it to the layout afterward. For a deliberate layout edit, name the person each figure represents and check for borrowed proxy textures.
 6. Run the frame check against the layout as well as the map.
 
 Start with flat-coloured proxies. Add detail (figure silhouettes, wall texture, shading) only where a test shows that the model ignores the layout or copies its flat look. Record which level the project uses.
