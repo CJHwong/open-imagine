@@ -91,7 +91,7 @@ def test_too_many_pictures_or_stills_fail_closed():
         estimate_peak_gib({"width": 512, "height": 288, "num_frames": 124, "pictures": [{"image": "a"}] * 10}) is None
     )
     assert (
-        estimate_peak_gib({"width": 512, "height": 288, "num_frames": 124, "references": [{"image": "a"}] * 3}) is None
+        estimate_peak_gib({"width": 512, "height": 288, "num_frames": 124, "references": [{"image": "a"}] * 4}) is None
     )
 
 
@@ -529,11 +529,37 @@ def test_c5_reads_its_own_measurement_over_the_inferred_text_figure(estimate, me
     assert estimate(payload) == measured and not isinstance(estimate(payload), Bounded)
 
 
-def test_a_clip_with_more_keyframes_than_the_model_takes_names_no_figure():
-    keyframes = [{"frame_index": frame} for frame in (0, 40, 80)]
+@pytest.mark.parametrize("estimate", (estimate_peak_gib, flash_memory_estimate.estimate_peak_gib))
+def test_three_keyframes_have_a_bound_with_or_without_a_guide(estimate):
+    keyframes = [{"kind": "keyframe", "frame_index": frame} for frame in (0, 159, 293)]
+    guide = {"kind": "video", "width": 640, "height": 352, "seconds": 12.25, "with_sound": False}
+    payload = {"width": 1024, "height": 576, "num_frames": 294}
+    refs = [*keyframes, *[SPARK_PICTURE] * 5, guide]
 
-    assert estimate_peak_gib({**CLIP, "references": [*keyframes, TINY_CLIP]}) is None
-    assert estimate_peak_gib({**CLIP, "references": [*keyframes[:2], TINY_CLIP]}) is not None
+    assert isinstance(estimate({**CLIP, "references": [{"frame_index": i} for i in (0, 40, 80)]}), Bounded)
+    figure = estimate({**payload, "references": refs})
+    assert isinstance(figure, Bounded)
+    assert figure >= estimate({**payload, "references": refs[1:]})
+    assert estimate({**payload, "references": [*refs, {"frame_index": 90}]}) is None
+
+
+def test_third_keyframe_cannot_lower_the_flash_estimate_across_a_dip_in_the_media_line():
+    guide = {"kind": "video", "width": 512, "height": 288, "seconds": 3.75, "with_sound": False}
+    pair = [{"frame_index": 0}, {"frame_index": 89}]
+    payload = {**CLIP, "num_frames": 90}
+    estimate = flash_memory_estimate.estimate_peak_gib
+
+    before = estimate({**payload, "references": [*pair, guide]})
+    after = estimate({**payload, "references": [*pair, {"frame_index": 45}, guide]})
+    assert isinstance(before, Bounded) and isinstance(after, Bounded)
+    assert after >= before
+
+
+def test_three_keyframes_cannot_turn_an_inferred_media_peak_into_a_measurement():
+    fit = replace(BASE_FIT, media=LINE)
+    refs = [{"frame_index": i} for i in (0, 40, 80)]
+    assert isinstance(estimate_with(fit, {**CLIP, "references": [*refs, TINY_CLIP]}, 288), Bounded)
+    assert estimate_peak_gib({**C3, "references": [*refs, spark_clip(14.4)]}) is None
 
 
 def block_b_clip(sound=False):

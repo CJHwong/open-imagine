@@ -37,7 +37,6 @@ FLASH_CUDA_PICTURE_GIB = 3.5
 FLASH_CUDA_AUDIO_GIB = 1.0
 FLASH_CUDA_MAX_PICTURES = 9
 FLASH_CUDA_MEASURED_PICTURES = 2
-FLASH_CUDA_MAX_STILLS = 2
 FLASH_CUDA_MAX_DIMENSION = 1280
 # Edit, extend and video to audio on Flash: the Spark est rows of 2026-12-11 on main b660e3ef
 # (ledger-spark-ops.md), the studio API, warm, seed 0, six steps, against a baseline of
@@ -112,7 +111,6 @@ FLASH_FIT = CudaFit(
     FLASH_CUDA_AUDIO_GIB,
     FLASH_CUDA_MEASURED_PICTURES,
     FLASH_CUDA_MAX_PICTURES,
-    FLASH_CUDA_MAX_STILLS,
     edit=FLASH_EDIT_LINE,
     extend=FLASH_EXTEND_LINE,
     score=FLASH_SCORE_LINE,
