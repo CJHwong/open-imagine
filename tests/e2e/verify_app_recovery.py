@@ -4,7 +4,10 @@ Usage: uv run --with playwright python tests/e2e/verify_app_recovery.py <port>
 All files live in disposable browser contexts. The private operation is a synthetic response.
 """
 
+import base64
+import io
 import sys
+import wave
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -297,11 +300,103 @@ def check_leave(page, url):
     assert page.evaluate("sessionStorage.film") is None
 
 
+def check_voice_part(page, url):
+    """A line copies the part of a long voice a person picks, with the words said there, and says what is missing."""
+    open_film(page, url)
+    sent = []
+
+    def answer(route):
+        if route.request.method != "POST":
+            return route.fallback()
+        sent.append(route.request.post_data_json)
+        return route.fulfill(status=400, json={"error": "Read by the voice check."})
+
+    page.route("**/api/v1/operations", answer)
+    page.evaluate("""async () => {
+      const {writeWav, mp3} = await import('/sound.js');
+      const ramp = seconds => writeWav([Float32Array.from({length: 24000 * seconds}, (_, at) => at / 24000 / 100)], 24000);
+      await project.folder.write('04-sound/LONG/v001/take.wav', ramp(40));
+      await project.folder.write('04-sound/SHORT/v001/take.wav', ramp(6));
+      await project.folder.write('04-sound/MP3/v001/take.mp3', await mp3(ramp(6), {}));
+      const voice = (id, file) => ({id, kind: 'voice', label: id, description: '', selected: 'v001',
+        versions: [{id: 'v001', audio: `04-sound/${id}/v001/${file}`, render_status: 'complete', review_status: 'unreviewed', inputs: []}]});
+      await project.update(manifest => {
+        manifest.assets.push(voice('LONG', 'take.wav'), voice('SHORT', 'take.wav'), voice('MP3', 'take.mp3'));
+        manifest.shots.push({id: 'SH01', start: 0, duration: 5, versions: [], dialogue: [{at: 0, line: 'Good evening.', speaker: 'Mei'}]});
+      });
+      window.record = async voice => {
+        const before = new Set(editorApp.works.jobs);
+        await project.update(manifest => { manifest.shots[0].dialogue[0].voice = voice; });
+        await editorApp.recordLine(project.shot('SH01'), 0, 'drama_3');
+        for (;;) {
+          const job = editorApp.works.jobs.find(one => !before.has(one) && one.state === 'failed');
+          if (job) { const error = job.error; await editorApp.works.drop(job); return error; }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+      };
+    }""")
+
+    def heard():
+        """The reference of the last request: its seconds, and the second of the recording it starts at."""
+        with wave.open(io.BytesIO(base64.b64decode(sent[-1]["reference"]["wav_base64"]))) as sound:
+            first = int.from_bytes(sound.readframes(1), "little", signed=True)
+            return round(sound.getnframes() / sound.getframerate(), 1), round(first / 32767 * 100, 1)
+
+    def settings(voice):
+        page.evaluate("id => editorApp.select({type: 'asset', id})", voice)
+        page.get_by_role("button", name="Voice settings").click()
+
+    def slide(name, value):
+        page.get_by_role("slider", name=name).evaluate(
+            "(node, value) => { node.value = value; node.oninput(); node.onchange(); }", value
+        )
+
+    def write(name, words):
+        page.get_by_role("textbox", name=name).fill(words)
+        page.get_by_role("textbox", name=name).blur()
+
+    assert "hears at most 15 s" in page.evaluate("record('LONG')") and not sent
+    page.evaluate("editorApp.select({type: 'asset', id: 'LONG'})")
+    expect(page.get_by_text("This recording is long.")).to_be_visible()
+    settings("LONG")
+    slide("Copies from", 20)
+    page.wait_for_function("project.asset('LONG').versions[0].reference_part?.from === 20")
+    slide("Copies for", 8)
+    page.wait_for_function("project.asset('LONG').versions[0].reference_part.seconds === 8")
+    write("Words in this part", "The kettle sings.")
+    page.wait_for_function("project.asset('LONG').versions[0].reference_part.transcript === 'The kettle sings.'")
+    page.keyboard.press("Escape")
+    expect(page.get_by_text("This recording is long.")).to_have_count(0)
+    assert "Read by the voice check." in page.evaluate("record('LONG')")
+    assert sent[-1]["mode"] == "clone" and sent[-1]["ref_text"] == "The kettle sings.", sent[-1].keys()
+    assert heard() == (8.0, 20.0), heard()
+    settings("LONG")
+    slide("Copies from", 30)
+    page.wait_for_function("project.asset('LONG').versions[0].reference_part.from === 30")
+    assert page.evaluate("project.asset('LONG').versions[0].reference_part.transcript") == ""
+    expect(page.get_by_role("textbox", name="Words in this part")).to_have_value("")
+    page.keyboard.press("Escape")
+    count = len(sent)
+    assert "needs the words" in page.evaluate("record('LONG')") and len(sent) == count
+    for voice in ("SHORT", "MP3"):
+        assert "needs the words" in page.evaluate("id => record(id)", voice) and len(sent) == count
+        settings(voice)
+        expect(page.get_by_role("slider", name="Copies from")).to_have_count(0)
+        write("Words in the recording", "A short one.")
+        page.wait_for_function("id => project.asset(id).versions[0].transcript === 'A short one.'", arg=voice)
+        page.keyboard.press("Escape")
+        assert "Read by the voice check." in page.evaluate("id => record(id)", voice)
+        count += 1
+        assert len(sent) == count and sent[-1]["ref_text"] == "A short one."
+        assert 5.9 <= heard()[0] <= 6.2, heard()
+    page.unroute("**/api/v1/operations", answer)
+
+
 def main():
     url = f"http://127.0.0.1:{sys.argv[1]}"
     with sync_playwright() as tool:
         browser = tool.chromium.launch()
-        cases = [check_move, check_retry, check_erase, check_create, check_save, check_leave]
+        cases = [check_move, check_retry, check_erase, check_create, check_save, check_leave, check_voice_part]
         for check in cases:
             for failure in ["item", "done", "blob"] if check is check_retry else [None]:
                 context = browser.new_context(locale="en-US")

@@ -7,6 +7,7 @@ import {wav} from '../import.js';
 import {bytes, frames, read} from '../media.js';
 import {desk, sha256} from './folder.js';
 import {FPS, linesOf, looksIn, selectedOf} from './project.js';
+import {partOnly, readsWords, sampleFor} from './sample.js';
 
 let all = [];
 export const models = async () => (all = await listModels());
@@ -219,7 +220,7 @@ const DO = {
       from.push(item); uses.push({item: {...item, blob}, role: 'guide'});
       cast.push('Follow the movement and the camera of <Video 1>, and nothing else of it.');
     }
-    if (job.like && canSoundLike(model) && uses.some(one => ['who', 'guide'].includes(one.role))) { const voice = project.asset(job.like), version = selectedOf(voice), path = version?.reference_audio || version?.audio; if (path) { await use(path, 'sounds', {asset_id: voice.id, version: version.id, use: 'voice_reference'}); cast.push('The voice sounds like <Audio 1>.'); } }
+    if (job.like && canSoundLike(model) && uses.some(one => ['who', 'guide'].includes(one.role))) { const voice = project.asset(job.like), version = selectedOf(voice), path = version?.reference_audio || version?.audio; if (path) { const item = await works.file(path); from.push(item); uses.push({item: await partOnly(version, item), role: 'sounds'}); inputs.push({asset_id: voice.id, version: version.id, use: 'voice_reference'}); cast.push('The voice sounds like <Audio 1>.'); } }
     const lines = job.drive && canDrive(model) ? linesOf(shot).filter(one => one.audio) : [], count = lengthFor(model, job.seconds);
     const said = await Promise.all(lines.map(one => works.file(one.audio))), track = lines.length && {name: 'line.wav', blob: await placed(said.map((item, index) => ({blob: item.blob, at: lines[index].at || 0})), count / FPS)};
     if (track) uses.push({item: track, role: 'drive'});
@@ -355,11 +356,14 @@ const DO = {
   async line(works, job) {
     const {project} = works, voice = job.voice && selectedOf(project.asset(job.voice)), sample = voice?.reference_audio || voice?.audio, model = sample ? pick('voice', 'clone', job.model) : speakers().find(one => one.id === job.model) || speakers()[0];
     if (!model) throw new Error('No model on the server can speak yet. Set one up on the simple page first.');
-    const mode = sample ? 'clone' : speaks(model), own = mode === 'generate' || modeOf(model, mode).params?.some(one => one.id === 'ref_text');   // such a model reads how to say it inside the words, also when it copies a voice
+    const mode = sample ? 'clone' : speaks(model), own = mode === 'generate' || readsWords(model);   // such a model reads how to say it inside the words, also when it copies a voice
     job.model = model.id;
+    const whole = sample && await works.file(sample), heard = whole && await sampleFor(model, voice, whole, (await read(whole.blob, 'voice')).seconds);
     await works.claim(job, {transcript: job.text, description: job.direction, inputs: voice ? [{asset_id: job.voice, version: voice.id, use: 'audio'}] : []});
-    const output = `${job.home}/${job.version}/take.wav`, source = sample && await works.file(sample);
-    const {blob, done} = await works.operate(job, 'Recording the line', output, () => bodyOf({kind: 'voice', model: model.id, mode, seed: job.seed, text: own && job.direction ? `[${job.direction}] ${job.text}` : job.text, options: source ? voice.transcript && modeOf(model, 'clone').params?.some(one => one.id === 'ref_text') ? {ref_text: voice.transcript} : {} : own ? {} : {voice: job.direction || voice?.description || 'A natural voice at an easy pace, with clear diction.', seconds: 0, convert: 'off'}}, source ? [{item: source}] : []), source ? [source] : []);
+    const output = `${job.home}/${job.version}/take.wav`, source = heard?.item;
+    if (heard?.cut) { source.path = `${output}.run/sample.wav`; await project.folder.write(source.path, source.blob); }   // kept, so the same line can be asked for again
+    const options = !source ? own ? {} : {voice: job.direction || voice?.description || 'A natural voice at an easy pace, with clear diction.', seconds: 0, convert: 'off'} : readsWords(model) ? {ref_text: heard.words} : {};
+    const {blob, done} = await works.operate(job, 'Recording the line', output, () => bodyOf({kind: 'voice', model: model.id, mode, seed: job.seed, text: own && job.direction ? `[${job.direction}] ${job.text}` : job.text, options}, source ? [{item: source}] : []), source ? [source] : []);
     await project.folder.write(output, blob);
     await works.mark(job, {audio: output, render_status: 'complete'});
     await project.update(manifest => {

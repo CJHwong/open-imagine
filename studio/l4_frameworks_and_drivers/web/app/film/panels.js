@@ -8,6 +8,8 @@ import {closeWindow, drawWindow, showWindow} from './windows.js';
 import {able, canCast, canDrive, canEnd, canFollow, canHush, canLast, canPass, canSoundLike, changers, longest, secondsFor, sizesFor, speakers} from './jobs.js';
 import {levelButton, levelRow, levels, partOf} from './level.js';
 import {joinRows, lookParts, slipRow, soundRows} from './polish.js';
+import {sound} from './play.js';
+import {movePart, partOfSample, readsWords, wordsOfSample, writeWords} from './sample.js';
 import {bare, tagsOf, written} from './names.js';
 import {FPS, end, linesOf, looksIn, selectedOf, waitsForYou} from './project.js';
 import {frames} from '../media.js';
@@ -151,6 +153,16 @@ export async function listen(path) {
   ear.src = media.url; await ear.play(); playing = path; drawTakes();
 }
 export const hush = () => ear.pause();
+/** Plays one part of a recording, once. */
+async function listenTo(path, from, to) {
+  ear.pause();
+  const media = await app.project.media(path);
+  if (!media) throw new Error(`${path} is missing from the folder.`);
+  ear.src = media.url; ear.currentTime = from;
+  ear.ontimeupdate = () => { if (ear.src === media.url && ear.currentTime >= to) ear.pause(); };
+  ear.addEventListener('pause', () => { ear.ontimeupdate = null; }, {once: true});
+  await ear.play();
+}
 function drawHeard({owner, now, job, use}) {
   const takes = (owner?.versions || []).filter(take => take.audio || take.reference_audio).reverse(), pathOf = take => take.audio || take.reference_audio;
   count(takes.length, 0, false, job);
@@ -466,13 +478,30 @@ function assetPaper({id}) {
   if (!asset) return null;
   const change = act => project.update(manifest => act(manifest.assets.find(one => one.id === id))), from = poster(selectedOf(asset));
   const name = () => named('Name', field({label: 'Name', hint: 'Name', value: asset.label || '', does: label => app.nameAsset(id, label)}), 'Write this name in a shot, and the editor offers to put them in.'), about = text => change(one => { one.description = text; });
-  if (asset.kind === 'voice') return paper({modes: ui.about({icon: 'voice', label: nameOf(asset), own: true, says: 'Spoken lines can copy this voice.'}), words: field({id: 'words', label: 'Description', lines: 'many', hint: 'Whose voice it is, and how it sounds', value: asset.description || '', does: about}), settings: [settingsButton(() => [name()], {name: 'Name', text: 'Spoken lines can copy this voice.'})], helps: [].filter(Boolean)});
+  if (asset.kind === 'voice') return voicePaper(asset, name, about);
   if (asset.kind === 'music') return songPaper(asset);
   const how = from ? starts.get(`${id}-how`) || 'change' : 'over', change1 = how === 'change';
   const details = () => [name(), named('Always', field({label: 'Description', lines: 'many', hint: 'What must stay the same every time', value: asset.description || '', does: about}), 'about'),
     asset.kind === 'character' ? named('Sounds like', field({label: 'Sounds like', lines: 'many', hint: 'Woman of 27, light clear voice, Taiwanese Mandarin accent', value: asset.voice_description || '', does: text => change(one => { one.voice_description = text; })}), 'soundslike') : null];
   return writer({id: `${id}-${how}`, ways: from ? ui.modes({label: 'What to do', value: how, options: PERSON, does: value => { shelf = ''; starts.set(`${id}-how`, value); drawPaper(); writeHere(); }}) : only({...PERSON[1], label: 'Make its picture', says: 'Makes a picture from your words. Every shot it is in follows this picture.', how: {...PERSON[1].how, expect: 'One picture. Make others and keep the best.'}}), news: filmedBefore(asset), keeps: true, start: change1 ? '' : asset.description || '', kind: 'picture', does: change1 ? 'edit' : 'generate', name: 'Name and details', extra: details, helps: [button({label: 'Use a file', folds: true, icon: 'folder', note: 'file', does: () => app.importPicture(asset)})],
     hint: change1 ? {character: 'Angry, seen from the side. Everything else stays.', setting: 'Make it dusk, with lamps lit. Everything else stays.'}[asset.kind] || 'Paint it red. Everything else stays.' : 'What does it look like?', button: {label: change1 ? 'Change it' : 'Make the picture', does: (text, model) => app.makePicture(asset, text, model, change1 ? from : '', !!from)}});
+}
+const lengths = new Map();   // how long each recording is, once it was read
+function lengthOf(path) {
+  if (path && !lengths.has(path)) { lengths.set(path, 0); attempt(async () => { lengths.set(path, (await sound(app.project, path))?.duration || 0); drawPaper(); }); }
+  return lengths.get(path) || 0;
+}
+/** A voice to copy: whose it is, which part of a long recording is copied, and the words said there. */
+function voicePaper(asset, name, about) {
+  const now = selectedOf(asset), path = now?.reference_audio || now?.audio, models = able('voice', 'clone'), reader = models.find(readsWords), partIn = version => partOfSample(version, lengthOf(path), models), part = now && partIn(now), words = now ? wordsOfSample(now, part) : '';
+  const change = act => app.project.updateOne('assets', asset.id, 'versions', one => act(one.versions.find(version => version.id === now.id))), move = to => change(version => { const held = partIn(version); movePart(version, {...held, from: Math.min(held.from, held.last + held.seconds - (to.seconds || held.seconds)), ...to}); });   // read again each time, because the window can be older than the last change
+  const rows = () => [name(),
+    part && ui.slider({label: 'Copies from', note: 'copyfrom', value: part.from, from: 0, to: part.last, step: .1, shows: from => `${from.toFixed(1)} s`, does: from => move({from})}),
+    part && ui.slider({label: 'Copies for', note: 'copyfor', value: part.seconds, from: part.least, to: part.longest, step: .1, shows: seconds => `${seconds.toFixed(1)} s`, does: seconds => move({seconds})}),
+    part && button({label: 'Hear this part', icon: 'play', does: () => listenTo(path, part.from, part.from + part.seconds)}),
+    path && named(part ? 'Words in this part' : 'Words in the recording', field({label: part ? 'Words in this part' : 'Words in the recording', lines: 'many', rows: 3, hint: 'Exactly what is said, word for word', value: words, does: text => change(version => writeWords(version, partIn(version), text.trim()))}), 'samplewords')];
+  const missing = path && reader && !words.trim() && note(part ? 'This recording is long. Pick the part to copy and write its words in Voice settings.' : `${reader.name} needs the words said in this recording. Write them in Voice settings.`);
+  return paper({modes: ui.about({icon: 'voice', label: nameOf(asset), own: true, says: 'Spoken lines can copy this voice.'}), uses: missing ? [missing] : [], words: field({id: 'words', label: 'Description', lines: 'many', hint: 'Whose voice it is, and how it sounds', value: asset.description || '', does: about}), settings: [settingsButton(rows, {name: 'Voice settings', text: 'What spoken lines copy from this voice.'})]});
 }
 /** A field with its name above it, for a window. */
 const named = (name, control, about) => stack({gap: 'close', note: about, inside: [label(name), control]});
