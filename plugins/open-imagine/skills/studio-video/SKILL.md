@@ -1,6 +1,6 @@
 ---
 name: studio-video
-description: Make films and clips with Open Imagine, from one sentence to a finished cut. Use for a short film, trailer, ad, music film or story: it writes the story, plays it in a 3D scene, films the same movement from several cameras, makes independent keyframes and films multiple shots in one H3 Flash prompt or edits several generations into a longer film. Use also for one clip, lip sync, dubbing, exact translated speech, recasts, consistent characters across shots, phone stories, CCTV, stop motion, multilingual animation, product demos, storyboards, animatics, camera rehearsals (blockouts), REAV source analysis, Foyege-style scene direction, plan-only requests, and a project the producer changed in the film editor. Invoke the studio-image skill for a still frame or keyframe you prompt yourself, and the studio-voice skill for every spoken line. Also 短片, 微電影, 廣告, 分鏡, 配音, 對嘴, 故事板, 動畫, 音樂錄影帶.
+description: Make films and clips with Open Imagine, from one sentence to a finished cut. Use for a short film, trailer, ad, music film or story: it writes the story, plays it in a 3D scene, films the same movement from several cameras, makes independent keyframes and films multiple shots in one H3 Flash prompt or edits several generations into a longer film. Use also for one clip, lip sync, dubbing, exact translated speech, recasts, consistent characters across shots, phone stories, CCTV, stop motion, multilingual animation, product demos, storyboards, animatics, camera rehearsals (blockouts), REAV source analysis, Foyege-style scene direction, plan-only requests, and a project the producer changed in the film editor. Invoke the studio-image skill for a still frame or keyframe you prompt yourself, and the studio-voice skill for every spoken line. Use it too for a sound effect without a picture (foley, SFX, a loop of rain or a motor). Also 音效, 短片, 微電影, 廣告, 分鏡, 配音, 對嘴, 故事板, 動畫, 音樂錄影帶.
 ---
 
 # Studio Video
@@ -41,6 +41,7 @@ generation, explain the limit and recommend the longer route. Offer a shorter ve
 | The producer approves each stage, or the project has a storyboard and a review page | [board-production.md](references/board-production.md) |
 | One continuous shot whose camera travels a path, passes a person, or must show or hide a hand | A blockout first, before any prompt: [blockout.md](references/blockout.md) |
 | A phone story, a security camera, stop motion, a cartoon | [capture-styles.md](references/capture-styles.md), then a clip or a film |
+| A sound effect without a picture: a door, a step, a drip, a motor, rain | [sound-effects.md](references/sound-effects.md). No format question and no project |
 | A real page or app in the film | [product-demo.md](references/product-demo.md). The license question comes before the first render |
 
 Read the reference before you answer a request of this kind, also when the answer is only a plan:

@@ -1,6 +1,6 @@
 ---
 name: studio-image
-description: Create and refine still images with Open Imagine's Image API. Direct composition, camera angle, framing, lens and lighting effects across photography, historical art, fantasy, anime, and illustration. Also covers images that carry text or layout (posters, covers, logos, app screens, infographics, packaging, signs, memes), characters and game assets, and reference edits such as restoration, composites and try-on. Use for shoots, coherent image sets, visual exploration, and reference-based edits with visual review.
+description: Create and refine still images with Open Imagine's Image API. Direct composition, camera angle, framing, lens and lighting effects across photography, historical art, fantasy, anime, and illustration. Also covers images that carry text or layout (posters, covers, logos, app screens, infographics, packaging, signs, memes), characters and game assets, accurate species and objects, surfaces for 3D models, and reference edits such as restoration, composites and try-on. Use for shoots, coherent image sets, visual exploration, and reference-based edits with visual review.
 ---
 
 # Studio Image
@@ -103,7 +103,9 @@ default ratio, and whether Rewrite helped on the tested model. Before you write 
 use Rewrite, read [prompt craft](references/prompt-craft.md). For an image that carries words or a
 layout, read [design and text](references/design-and-text.md). For stickers, icons, characters,
 comics, sprites or other drawn assets, read [illustration and
-assets](references/illustration-and-assets.md). For any Edit, read [editing](references/editing.md).
+assets](references/illustration-and-assets.md). For a species or an object that people can check, a
+surface for a 3D model, a wet or pale cutout or a trace, read [real
+objects](references/real-objects.md). For any Edit, read [editing](references/editing.md).
 
 For composition, viewpoint, framing, focus, camera effects, lighting, or subject staging, read [shot
 design](references/shot-design.md). Treat these as independent decisions from style. Choose the
