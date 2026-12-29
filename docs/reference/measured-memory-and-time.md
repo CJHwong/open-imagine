@@ -1312,7 +1312,7 @@ The Spark uses an NVIDIA GB10 with 121.7 GiB of unified memory. Requests use see
 A resident request does not load a new model. A fresh child can still read cached weights.
 MP means megapixels. H3-Image CUDA uses the selected working canvas. A non-grid Match uses the nearest 32-pixel canvas and returns the reference dimensions.
 Qwen CUDA requests at 1328 × 1328 decode to 1312 × 1312.
-The current CUDA LTX backend rejects Fast mode. The CUDA YuE2 backend rejects lyrics above 1,500 characters, or 600 in Chinese, Japanese or Korean.
+The current CUDA LTX backend rejects Fast mode. The CUDA YuE2 backend rejects lyrics above 2,500 characters, or 800 in Chinese, Japanese or Korean.
 
 ### Compute profile, 2026-12-05
 
@@ -1884,10 +1884,12 @@ The first and warm short requests use the same worker. The other cases use their
 | `yue_2`: generate, bf16, 535 characters, 136.0 s of decoded audio at 48000 Hz | 6.13 | 198.4 | Decoded | 1 |
 | `yue_2`: bf16, style and one lyric line | 1.72 | 17.0 | Succeeded (structured result) | 1 |
 
-Longer lyrics on bf16, 2026-12-29, through the studio API with the limit raised in memory. None
-reached a token budget. A speech recognizer heard 30 of 30 and 37 of 38 verse and bridge lines in the
-two seed 7 English songs, and 10 of 16 and 19 of 30 in the two seed 8 ones. Whether the rest were
-skipped or misheard is not settled.
+Longer lyrics on bf16, 2026-12-29. None reached a token budget. The first five rows ran through the
+studio API with the limit raised in memory. The last four ran in a child of their own beside the idle
+studio, with a token budget of 15,000 that none of them needed. A speech recognizer heard every verse
+and bridge line of those four: 40 of 40 in English and 38 of 38 in Chinese, on both seeds. An earlier
+check of the first five compared words by position and heard fewer lines on seed 8. It was not
+repeated with the better comparison, so it settles nothing.
 
 | Lyric | Seed | Song (s) | Tokens | Time (s) |
 | --- | --- | --- | --- | --- |
@@ -1896,6 +1898,10 @@ skipped or misheard is not settled.
 | 1,193 characters, English | 8 | 203.1 | 7,376 | 236 |
 | 1,582 characters, English | 7 | 186.0 | 6,848 | 217 |
 | 359 characters, Chinese | 7 | 159.0 | 5,424 | 171 |
+| 2,636 characters, English | 7 | 304.2 | 10,784 | 354 |
+| 2,636 characters, English | 8 | 301.7 | 11,088 | 362 |
+| 804 characters, Chinese | 7 | 270.0 | 8,928 | 303 |
+| 804 characters, Chinese | 8 | 235.9 | 8,048 | 258 |
 
 #### Transcription and Cover
 

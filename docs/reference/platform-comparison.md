@@ -216,7 +216,7 @@ the records as of 2026-12-12. A cell is the control the form draws.
 | `minimax_h3_image` | generate | 0 | no | 7 | 7 | 4 | yes |
 | `minimax_h3_image` | edit | 1 to 4 | no | 6 | 5 | 4 | yes |
 | `minimax_h3_image` | edit | 1 to 4 | no | 5 | 5 | 4 | yes |
-| `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a lyric limit of 1,500 characters, or 600 in Chinese, Japanese or Korean |
+| `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a lyric limit of 2,500 characters, or 800 in Chinese, Japanese or Korean |
 
 During the campaign, `ltx_2_5` inherited unsupported MLX controls.
 The current backend advertises Generate only. It refuses Edit, source audio, Fast mode, and LoRAs.

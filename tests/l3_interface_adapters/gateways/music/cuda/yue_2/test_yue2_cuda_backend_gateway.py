@@ -104,21 +104,21 @@ def test_the_payload_the_child_receives_survives_json():
 
 
 @pytest.mark.parametrize("mode", ["generate", "plan"])
-@pytest.mark.parametrize("lyrics", ["a" * 1501, "字" * 601, "a" * 1000 + "字" * 201], ids=["latin", "chinese", "mixed"])
+@pytest.mark.parametrize("lyrics", ["a" * 2501, "字" * 801, "a" * 1250 + "字" * 401], ids=["latin", "chinese", "mixed"])
 def test_lyrics_over_the_limit_are_refused_before_the_child_runs(lyrics, mode):
     child = Mock()
     gateway = Yue2CudaBackendGateway(child)
 
-    with pytest.raises(InvalidJob, match="1500 characters of lyrics, or 600 in Chinese") as refused:
+    with pytest.raises(InvalidJob, match="2500 characters of lyrics, or 800 in Chinese") as refused:
         gateway.run(MusicJob(style="piano", lyrics=lyrics, seed=7, mode=mode), Mock(), lambda: False)
     assert refused.value.code == "music.cuda_lyrics"
-    assert refused.value.values == {"high": "1500", "dense": "600", "count": str(len(lyrics))}
+    assert refused.value.values == {"high": "2500", "dense": "800", "count": str(len(lyrics))}
     assert unwritable(refused.value) == []
 
     child.request.assert_not_called()
 
 
-@pytest.mark.parametrize("lyrics", ["a" * 1500, "字" * 600, "a" * 1000 + "字" * 200], ids=["latin", "chinese", "mixed"])
+@pytest.mark.parametrize("lyrics", ["a" * 2500, "字" * 800, "a" * 1250 + "字" * 400], ids=["latin", "chinese", "mixed"])
 def test_lyrics_at_the_limit_reach_the_child(lyrics):
     child = Mock()
     child.request.return_value = {"wav": wav(), "score": ""}
