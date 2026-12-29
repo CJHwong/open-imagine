@@ -3,7 +3,7 @@ import {carryOn, quiet as stopCard} from './listen.js';
 import {$, attempt, clock, describe, el, icon, isSound, local, src, state, toast, write} from './base.js';
 import {optionsOf, valuesOf} from './models.js';
 import {keep, studio} from './make.js';
-import {SHEET, mashup, melodyIn, shiftVocal, timing, transpose} from './score.js';
+import {SHEET, mashup, melodyIn, shiftVocal, timing, transpose, wordsIn} from './score.js';
 import {flac, mp3} from './sound.js';
 import {STYLES} from './styles.js';
 import {calm} from './motion.js';
@@ -248,7 +248,7 @@ async function keepScore(abc, item) {
   toast('The score is in your library.');
 }
 function fromNotes(item, abc) {
-  const recipe = item.recipe || {}, {result, ...settings} = recipe.settings || {};
+  const recipe = item.recipe || {lyrics: wordsIn(abc)}, {result, ...settings} = recipe.settings || {};
   if (abc === item.score) acts.restore({...recipe, action: 'render', do: 'render', kind: 'song', settings: {...settings, abc: undefined}, text: item.recipe ? item.text : '', media: [{id: item.id}], model: recipe.action === 'transcribe' ? undefined : recipe.model, seed: undefined});
   else acts.restore({kind: 'song', action: 'song', settings: {...settings, abc}, text: item.text, lyrics: recipe.lyrics, media: [], model: recipe.action === 'transcribe' ? undefined : recipe.model});
 }
@@ -296,6 +296,14 @@ export function songStory(item) {
   if (item.kind === 'voice') return {save: saving(item)};
   const title = el('input', {type: 'text', value: item.title || '', placeholder: 'Name this song', maxLength: 120, 'aria-label': 'Name', onchange: () => attempt(() => change(item, {title: title.value.trim()}))});
   return {title, save: saving(item), uses: [el('div', {className: 'buttons'}, item.score ? button('Score', () => openScore({title: 'Score', abc: item.score, name: fileName(item), item, use: abc => fromNotes(item, abc)})) : null, item.score ? button('New song from its notes', () => fromNotes(item, item.score)) : null, artButton(item)), again(item)].filter(Boolean)};
+}
+
+/** A score that comes with words brings them along. Lyrics already in the box stay, and the person can choose. */
+export function bringWords(item) {
+  const words = item.score && !item.recipe && wordsIn(item.score), box = $('lyrics'), before = box.value;
+  if (!words || before.trim() === words) return;
+  const put = text => { box.value = text; acts.redraw(); };
+  if (!before.trim()) { put(words); toast('The words of the score are in Lyrics.'); } else toast('This score has words too. Your own lyrics are kept.', 'Use its words', () => put(words));
 }
 
 // ---- The box, when it makes a song --------------------------------------------------------

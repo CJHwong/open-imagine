@@ -12,7 +12,7 @@ import {deskActs} from './desk.js';
 import './sheets.js';
 import {compose, drawTemplate, packed, pickerOf, start, templateActs} from './templates.js';
 import {draw as drawControl, drawInputs, drawPanel, whenSet, useVoice} from './inspector.js';
-import {drawSongHelp, showArt, songActs, songMissing, songWish, styleWords} from './song.js';
+import {bringWords, drawSongHelp, showArt, songActs, songMissing, songWish, styleWords} from './song.js';
 import {canMark, close, playKey, removeOpen, show, stageActs, toggleMark} from './stage.js';
 import {pasted} from './import.js';
 import {cutOf, settle, shares, withPart} from './limits.js';
@@ -436,6 +436,7 @@ function use(item) {
   if (at >= 0) state.used.splice(at, 1); else { state.used.push(item); go('make'); }
   state.pinned = null;
   redraw();
+  if (at < 0) bringWords(item);
 }
 async function addFiles(files) {
   const making = state.used.length ? '' : current().action?.kind;   // once something is added the box follows that, and it says nothing about the next file
