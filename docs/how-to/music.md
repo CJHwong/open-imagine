@@ -159,8 +159,8 @@ unmeasured. The full tables are in
 a pick adds words about the sound. **Ideas** starts from a finished example when the model brings some.
 
 The length follows the composition unless the model takes one. The first part of a run has no known
-length, so the bar starts to move when the sound is made. A model that reaches a token limit
-fails the job. It never publishes half a song as a success.
+length, so the bar starts to move when the sound is made. A YuE2 song that reaches a token limit
+is kept. Its window then says that the ending may be missing.
 The result is 48 kHz stereo. The stub makes a silent test recording and says so.
 
 **Plan first** writes the melody and chords before the sound. Music without lyrics needs a plan.

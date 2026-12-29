@@ -16,6 +16,7 @@ from studio.l3_interface_adapters.gateways.music.cuda.yue_2.capabilities import 
     lyric_load,
     yue2_cuda_capabilities,
 )
+from studio.l3_interface_adapters.gateways.music.cut_short import with_cut_short
 from studio.l3_interface_adapters.gateways.preparation import run_step
 
 
@@ -58,16 +59,13 @@ class Yue2CudaBackendGateway(MusicBackendGateway):
         payload = asdict(job)
         payload["reference_audio"] = base64.b64encode(payload.get("reference_audio", b"")).decode("ascii")
         reply = self._child.request(payload, on_step, should_stop)
-        if any(reply.get("truncated", {}).values()):
-            raise InvalidJob(
-                "YuE2 reached a generation limit. Shorten the lyrics or try another seed.", "music.generation_limit"
-            )
+        metadata = with_cut_short(reply)
         if getattr(job, "mode", "generate") in {"plan", "transcribe"}:
             if not reply.get("score", "").strip():
                 raise InvalidJob("YuE2 did not return a composition score.", "music.no_score")
-            return MusicResult(b"", 0, 48000, job.seed, reply["score"], reply.get("metadata", {}))
+            return MusicResult(b"", 0, 48000, job.seed, reply["score"], metadata)
         raw = base64.b64decode(reply["wav"], validate=True)
         samples, rate = soundfile.read(io.BytesIO(raw), dtype="float32", always_2d=True)
         if rate != 48000 or samples.shape[1] != 2 or not len(samples) or not np.isfinite(samples).all():
             raise InvalidJob("YuE2 must return finite 48 kHz stereo audio.", "music.bad_audio")
-        return MusicResult(raw, len(samples) / rate, rate, job.seed, reply.get("score", ""), reply.get("metadata", {}))
+        return MusicResult(raw, len(samples) / rate, rate, job.seed, reply.get("score", ""), metadata)

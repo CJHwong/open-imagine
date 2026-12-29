@@ -7,7 +7,7 @@ import {cutSound, joinSounds} from './sound.js';
 export async function notesOf(operation, studio, abc = '') {
   try {
     const {score, metadata = {}} = await (await studio(`operations/${operation}/metadata`)).json();
-    return {score: score || abc || '', session: metadata.session_id || '', plan: metadata.plan || null, files: (metadata.artifacts || []).filter(file => typeof file.name === 'string' && typeof file.base64 === 'string').map(file => ({name: file.name.split(/[\\/]/).at(-1), type: file.content_type || 'application/octet-stream', base64: file.base64}))};
+    return {score: score || abc || '', session: metadata.session_id || '', plan: metadata.plan || null, ...metadata.cut_short?.length && {cutShort: metadata.cut_short}, files: (metadata.artifacts || []).filter(file => typeof file.name === 'string' && typeof file.base64 === 'string').map(file => ({name: file.name.split(/[\\/]/).at(-1), type: file.content_type || 'application/octet-stream', base64: file.base64}))};
   } catch (error) { console.warn('No score came with this song:', error.message); return {score: abc || ''}; }
 }
 export const songJobs = ({step, bodyOf, bytes, Refused}) => ({

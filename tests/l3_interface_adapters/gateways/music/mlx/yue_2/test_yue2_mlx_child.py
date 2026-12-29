@@ -43,7 +43,8 @@ def test_worker_preserves_stereo_score_and_identity():
     assert child.answer(engine, {**job(), "abc": "X:1"})["score"] == ""
     assert engine.call_args.kwargs["abc"] == "X:1"
     engine.return_value.truncated["semantic"] = True
-    assert child.answer(engine, job())["kind"] == "input"
+    kept = child.answer(engine, job())
+    assert kept["wav"] and kept["truncated"]["semantic"]
 
 
 @pytest.mark.parametrize(
@@ -288,7 +289,8 @@ def test_plan_returns_full_exact_planner_tokens_without_audio():
     assert engine.plan.call_args.kwargs["cfg_scale"] == 2
     engine.assert_not_called()
     engine.plan.return_value.truncated = True
-    assert child.answer(engine, {**job(), "mode": "plan"})["kind"] == "input"
+    cut = child.answer(engine, {**job(), "mode": "plan"})
+    assert cut["score"] == plan().abc and cut["truncated"] == {"abc": True}
     engine.plan.return_value.truncated = False
     engine.plan.return_value.abc = None
     assert child.answer(engine, {**job(), "mode": "plan"})["score"] == ""

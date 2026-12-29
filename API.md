@@ -1454,7 +1454,8 @@ synthesis stage. Omit it, or omit a field inside it, to keep that stage's own de
 ```
 
 The same values reach both stages. `max_tokens` is a safety limit, not a target length: a song
-that reaches it fails rather than publishing an incomplete file. The page's Advanced section
+that reaches it is kept, and its ending may be missing. `metadata.cut_short` then names the stage that
+stopped: `score`, `singing` or both. The field is absent when the run finished. The page's Advanced section
 carries the same six fields, and a blank field keeps the engine default.
 
 ### ACE Music live stream, FLAC, plan, examples and score tools

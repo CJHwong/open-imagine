@@ -7,7 +7,7 @@ import {playOn, quiet, takeBack} from './listen.js';
 import {boxOf, calm, fly, land, move, stillOf, unfold} from './motion.js';
 import {dress} from './picture.js';
 import {bring, faceOf, stacks, wave} from './wall.js';
-import {artOf, drawSheet, hush, offCard, songStory} from './song.js';
+import {artOf, cutNote, drawSheet, hush, offCard, songStory} from './song.js';
 import {lyrics, sungOf} from './sung.js';
 import {tagged} from './typed.js';
 
@@ -156,6 +156,7 @@ function drawStory(item, takes) {
   const from = (recipe.media || []).map(one => state.items.find(entry => entry.id === one.id)).filter(Boolean);
   const asked = !!(recipe.model || recipe.action), {title, uses, save} = songStory(item), sung = sungOf(item);
   $('story').replaceChildren(...[
+    cutNote(item) && el('p', {className: 'hint', role: 'note', textContent: cutNote(item)}),
     item.text && asked && chapter('What you asked for', 'text', title, item.text !== item.title && longText(item.text, item.kind === 'voice'), el('div', {className: 'buttons'}, el('button', {type: 'button', className: 'ghost', onclick: () => acts.restore(recipe.action ? recipe : {kind: item.kind, text: item.text, seed: recipe.seed})}, 'Make it again'),
       ...navigator.clipboard ? [el('button', {type: 'button', className: 'ghost', onclick: () => attempt(async () => { await navigator.clipboard.writeText(item.text); toast('Words copied.'); })}, 'Copy words')] : [], ...recipe.seed ? [el('button', {type: 'button', className: 'ghost', title: `Seed ${recipe.seed}`, onclick: () => acts.seed(recipe.seed)}, 'Use this seed')] : [])),
     !asked && chapter('Name', 'text', title || longText(describe(item))),

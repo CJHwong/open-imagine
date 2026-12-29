@@ -407,6 +407,30 @@ def check_score_file(context, problems):
     print("PASS an ABC file becomes a score, and a new song follows its notes")
 
 
+def check_cut_song(context, problems):
+    """A song that reached the model's limit is kept, and its window says the ending may be missing."""
+    page = opened(context, "/", problems)
+
+    def stopped(route):
+        details = route.fetch().json()
+        details["metadata"]["cut_short"] = ["singing"]
+        route.fulfill(json=details)
+
+    context.route("**/metadata", stopped)
+    page.set_input_files("#file", {"name": "cut.abc", "mimeType": "", "buffer": REEL.encode()})
+    expect(page.locator("#actions")).to_contain_text("New song from its notes")
+    page.fill("#text", "A song cut short")
+    page.click("#make")
+    song = page.locator(f"{FINISHED}[data-kind=song]", has_text="A song cut short").locator(".open")
+    song.first.click(timeout=30000)
+    expect(page.locator("#story [role=note]")).to_have_text(
+        "This song reached the length limit of the model, so its ending may be missing."
+    )
+    page.close()
+    context.unroute("**/metadata", stopped)
+    print("PASS a song that reached the limit is kept and says so")
+
+
 HEAD = "X:1\nM:4/4\nL:1/4\nQ:1/4=120\n"
 # What each tune is: its text, the bars it is written in, the seconds it plays for, and whether it splits in two tracks.
 TUNES = {
@@ -974,6 +998,7 @@ def main():
         check_sounds(context, problems)
         check_long_reference(context, problems)
         check_score_file(context, problems)
+        check_cut_song(context, problems)
         check_limits(context, problems)
         check_score_player(context, problems)
         check_phone_app(browser, problems)

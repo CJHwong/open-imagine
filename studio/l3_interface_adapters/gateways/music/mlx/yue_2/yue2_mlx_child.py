@@ -372,7 +372,7 @@ def answer(worker, job):
             raise ValueError("Instrumental music requires melody or full score planning.")
         if not score:
             planned = engine.plan(**params, **plan_sampling)
-            if planned.truncated:
+            if planned.truncated:  # half a score cannot be rearranged, and no sound is lost yet
                 return {
                     "error": "YuE2 reached a generation limit. Shorten the lyrics or try another seed.",
                     "kind": "input",
@@ -381,14 +381,10 @@ def answer(worker, job):
         params["abc"], params["lyrics"], extra["instrumental_transfer"] = instrumental_score(score)
     if mode == "plan":
         plan = engine.plan(**params, **plan_sampling)
-        if plan.truncated:
-            return {
-                "error": "YuE2 reached a generation limit. Shorten the lyrics or try another seed.",
-                "kind": "input",
-            }
         return {
             "wav": "",
             "score": plan.abc or "",
+            "truncated": {"abc": bool(plan.truncated)},
             "metadata": {
                 **extra,
                 "engine": "mlx-q8",
@@ -401,8 +397,6 @@ def answer(worker, job):
             },
         }
     result = engine(**params, **song_sampling)
-    if any(result.truncated.values()):
-        return {"error": "YuE2 reached a generation limit. Shorten the lyrics or try another seed.", "kind": "input"}
     if (
         result.sample_rate != 48000
         or result.audio.ndim != 2

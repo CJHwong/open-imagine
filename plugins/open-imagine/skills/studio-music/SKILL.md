@@ -124,8 +124,9 @@ Save the audio and metadata promptly. Public results stay in server memory for t
 private results stay encrypted for one hour. Keep the exact request, seed, mode and planning
 with each saved file.
 
-A generation that reaches its token limit fails instead of publishing a partial song. Treat
-that as a failure, report it, and shorten the lyrics or choose another seed. Never present an
+A YuE2 generation that reaches its token limit succeeds, and `metadata.cut_short` names the stage
+that stopped: `score`, `singing` or both. Read that field on every take. When it is present, the
+ending may be missing: say so, then shorten the lyrics or choose another seed. Never present an
 incomplete take as a finished song.
 
 ## Work with the score

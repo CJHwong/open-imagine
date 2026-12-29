@@ -77,3 +77,4 @@
   #words > .long label { padding-top: 8px; padding-bottom: 4px; } #words:has(#lyrics:not([hidden])) > .long > :is(#typed, textarea) { grid-area: 2 / 1 / 3 / -1; } #words:has(#lyrics:not([hidden])) .long :is(#text, #lyrics) { padding: 1px 12px 8px; }
 }
 @media (max-width: 599px) { #words:has(#lyrics:not([hidden])) { margin: 4px 0 !important; } }
+#story > [role=note] { margin: 4px 24px 14px; }
