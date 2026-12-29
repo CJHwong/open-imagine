@@ -4,6 +4,9 @@ Read this for a sound without a picture: a door, a step, a slap, a drip, a motor
 picture and sound together, so film one small thing in a silent room and throw the picture away. The
 method comes from about 80 sound files of a finished game.
 
+For a button, a card, dice or a jingle, use [code sounds](../../studio-music/references/code-sounds.md): no model, no file and no
+limit from a model license.
+
 For one even bed under a film scene, use `{"ambience": ...}` in [the film plan](film-plan.md) instead.
 
 The H3 license forbids use in the United States, the EU, the UK and South Korea, and it forbids showing the

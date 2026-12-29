@@ -24,7 +24,8 @@ Keep realism words out of a stylized brief. Quality boosters pull the image towa
 A name does not hold a character. Write one fixed paragraph: age, build, hair, face, each piece of
 clothing with its color, and props. Send that exact paragraph in every prompt of the set. For more
 images of one character, make a character sheet first, then use it as an Edit reference for each
-new scene.
+new scene. For moods, a whole cast and a style that holds over hundreds of pictures, read
+[a large picture set](game-picture-set.md).
 
 ## Panels, sheets and frames
 
