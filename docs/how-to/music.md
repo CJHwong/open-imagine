@@ -176,6 +176,8 @@ Then choose **New song from its notes** to play it in a style you describe.
 You can also add a score you already have: add an `.abc` file, or a `.txt` file that holds ABC, the way you add a picture.
 The file holds one tune, with its `K:` line. The page keeps it as a score and offers **New song from its notes**.
 The new song is as long as the notes last, until you set another length.
+If the score has words (`w:` or `W:` lines), they go into **Lyrics** as normal lines, with `[Verse]` and similar tags.
+Lyrics you already wrote stay, and the page offers the words of the score instead.
 
 A new song from an edited score is a new recording. It does not keep parts of an old one.
 A song with singing keeps your ABC text as it is. Music without singing can move the vocal melody into an instrument.

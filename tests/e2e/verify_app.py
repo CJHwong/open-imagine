@@ -407,6 +407,66 @@ def check_score_file(context, problems):
     print("PASS an ABC file becomes a score, and a new song follows its notes")
 
 
+HEADED = "X:1\nM:4/4\nL:1/4\nK:C\n"
+# The words of a score, and the lyrics a person would write for them.
+WORDS = (
+    ("CDEF|\n", ""),
+    ("CDEF|\nw: * * _\n", ""),
+    (
+        "CDEF|\nw: Row, row your boat, gent-ly down__ *\nCDEF|\nw: mer-ri-ly~so well\\-known % note\n",
+        "[Verse]\nRow, row your boat, gently down\nmerrily so well-known",
+    ),
+    (
+        "CDEF|\nw: 1.~One here\nw: 2.~Two here\nGABc|\nw: one more\nw: two more\n",
+        "[Verse]\nOne here\none more\n\n[Verse]\nTwo here\ntwo more",
+    ),
+    ("CDEF|\nw: sing hal-le-\nGABc|\nw: lu-jah _ now\n", "[Verse]\nsing hallelujah now"),
+    ("CDEF|\nw: \u6211 \u7684 \u5fc3 love you\n", "[Verse]\n\u6211\u7684\u5fc3 love you"),
+    ("V:Ins\nCDEF|\nw: ah ah\nV:Vocal\ncdef|\nw: the real words\n", "[Verse]\nthe real words"),
+    ("% Verse 1\nCDEF|\nw: a b\n% Chorus\nGABc|\nw: c d\n", "[Verse]\na b\n\n[Chorus]\nc d"),
+    (
+        "CDEF|\nw: one two\n+: three\nW:2. Second verse\nW:\nW:Chorus:\nW:La la\n",
+        "[Verse]\none two three\n\n[Verse]\nSecond verse\n\n[Chorus]\nLa la",
+    ),
+)
+
+
+def check_score_words(context, problems):
+    """The words of a score go into empty Lyrics, and never over the lyrics a person wrote."""
+    page = opened(context, "/", problems)
+    read = page.evaluate(
+        "async scores => { const {wordsIn} = await import('/score.js'); return scores.map(wordsIn); }",
+        [HEADED + notes for notes, _ in WORDS],
+    )
+    assert read == [words for _, words in WORDS], read
+    lyrics = page.locator("#lyrics")
+
+    def add(name, words):
+        text = f"X:1\nT:{name}\nM:4/4\nL:1/4\nK:C\nCDEF|\nw: {words}\n"
+        page.set_input_files("#file", {"name": "sung.abc", "mimeType": "", "buffer": text.encode()})
+        expect(page.locator("#wall .tile.sound", has_text=name)).to_have_count(1)
+
+    add("First sung", "gent-ly down")
+    expect(lyrics).to_have_value("[Verse]\ngently down")
+    expect(page.get_by_text("The words of the score are in Lyrics.")).to_be_visible()
+    page.get_by_role("button", name="Start from scratch").click()
+    page.locator("#actions [data-kind=song]").first.click()
+    lyrics.fill("My own line")
+    add("Second sung", "an-oth-er song")
+    expect(page.get_by_text("Your own lyrics are kept.")).to_be_visible()
+    expect(lyrics).to_have_value("My own line")
+    page.get_by_role("button", name="Use its words").click()
+    expect(lyrics).to_have_value("[Verse]\nanother song")
+    page.locator("#wall .tile.sound", has_text="First sung").locator(".open").click()
+    page.get_by_role("button", name="New song from its notes").last.click()
+    expect(lyrics).to_have_value("[Verse]\ngently down")
+    lyrics.fill("")
+    page.get_by_role("button", name="Start from scratch").click()
+    page.locator("#actions [data-kind=picture]").first.click()
+    page.close()
+    print("PASS the words of a score go into Lyrics, and a person's own lyrics stay")
+
+
 def check_cut_song(context, problems):
     """A song that reached the model's limit is kept, and its window says the ending may be missing."""
     page = opened(context, "/", problems)
@@ -1062,6 +1122,7 @@ def main():
         check_sounds(context, problems)
         check_long_reference(context, problems)
         check_score_file(context, problems)
+        check_score_words(context, problems)
         check_cut_song(context, problems)
         check_lyric_count(context, problems)
         check_limits(context, problems)

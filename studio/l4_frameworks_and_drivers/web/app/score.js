@@ -155,6 +155,50 @@ function* linesByVoice(abc) {
     yield {line, music: body, voice};
   }
 }
+const PART = /^(intro|verse|pre-chorus|chorus|refrain|bridge|outro)\b[\s\d.:]*$/i;
+const partIn = text => { const [, name] = PART.exec(text.replace(/[[\]]/g, '').trim()) || []; return name && (/refrain/i.test(name) ? 'Chorus' : name.toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase())); };
+/** Words as a person writes them. ABC cuts them to fit the notes: `-` splits a word, `_` holds, `*` skips a note and `~` is a space. */
+const spoken = text => text.replace(/(^|[^\\])%.*$/, '$1').replace(/\\-/g, '\0').replace(/[_*|]/g, ' ').replace(/\s*-[-\s]*/g, '').replace(/~/g, ' ').replace(/\0/g, '-')
+  .replace(/\s+/g, ' ').trim().replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー，。、！？]) (?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー，。、！？])/gu, '$1');
+const unnumbered = line => line.replace(/^\d+[.)]\s*/, '');
+/** The words a score carries, as lyrics with a tag above each part, or nothing. Lines under the same notes are one verse each. Of several voices, one is read, or a choir would sing every line four times. */
+export function wordsIn(abc) {
+  const read = new Map(), after = [];
+  let section = {name: 'Verse'}, verse = 0, last = null;
+  for (const {line, voice} of linesByVoice(abc)) {
+    const [, field, text] = /^([wW+]):(.*)$/.exec(line) || [];
+    if (field === '+') { last?.(text); continue; }
+    if (field === 'W') { after.push(text); last = more => { after[after.length - 1] += ` ${more}`; }; continue; }
+    if (field !== 'w') {
+      const named = line.startsWith('%') && partIn(line.replace(/^%+/, ''));
+      if (named) section = {name: named};
+      if (!FIELD.test(line) && !line.startsWith('%')) verse = 0;
+      last = null;
+      continue;
+    }
+    if (!read.has(voice)) read.set(voice, []);
+    const parts = read.get(voice);
+    if (parts.at(-1)?.section !== section) parts.push({section, name: section.name, verses: []});
+    const lines = parts.at(-1).verses[verse++] ??= [];
+    lines.push(text);
+    last = more => { lines[lines.length - 1] += ` ${more}`; };
+  }
+  const sung = list => list?.some(part => part.verses.some(lines => lines.some(line => spoken(line)))), target = vocalVoice(abc);
+  const chosen = sung(read.get(target)) ? read.get(target) : [...read.values()].find(sung) || [], blocks = [];
+  for (let at = 0; at < Math.max(0, ...chosen.map(part => part.verses.length)); at++) for (const {name, verses} of chosen) {
+    // A word may be cut by the end of a line, and then its rest starts the next one.
+    const lines = (verses[at] || []).reduce((all, line) => { if (/[^\\]-\s*$/.test(all.at(-1) || '')) all.push(all.pop() + line); else all.push(line); return all; }, []).map(spoken).filter(Boolean);
+    if (lines.length) blocks.push([`[${name}]`, unnumbered(lines[0]), ...lines.slice(1)]);
+  }
+  let block = null;   // the words printed below the notes: an empty line, or a name such as Chorus, starts the next part
+  for (const raw of after) {
+    const line = unnumbered(raw.replace(/(^|[^\\])%.*$/, '$1').replace(/\s+/g, ' ').trim()), name = partIn(line);
+    if (!line) block = null;
+    else if (name) blocks.push(block = [`[${name}]`]);
+    else { if (!block) blocks.push(block = ['[Verse]']); block.push(line); }
+  }
+  return blocks.filter(lines => lines.length > 1).map(lines => lines.join('\n')).join('\n\n');
+}
 /** Where the sung melody stands in the text, and its place among the voices. The rest is the other voices, and the chord names. Null when there is nothing else to hear. */
 export function melodyIn(abc) {
   const target = vocalVoice(abc), ids = [...new Set(voicesOf(abc.split('\n')).map(([, id]) => id))], spans = [];
