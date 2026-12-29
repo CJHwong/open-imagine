@@ -135,7 +135,7 @@ The engines reuse supported models and conditioning; this does not imply paralle
 | ACE Music v1 Flash (`ace_music_v1_flash`) | Music | Style, lyrics, optional ABC score, optional reference audio | 48 kHz stereo WAV, ABC, plan metadata, transcription artifacts |
 
 [Music setup and API](../how-to/music.md). The separate worker uses native MLX Q8 on Apple Silicon;
-CUDA offers bf16. Lyrics allow 20,000 characters on MLX and 1,500 on CUDA, or 600 in Chinese, Japanese or Korean.
+CUDA offers bf16. Lyrics allow 20,000 characters on MLX and 2,500 on CUDA, or 800 in Chinese, Japanese or Korean.
 Both allow 4,000 style characters and 100,000 ABC characters. Song duration follows the composition.
 
 ACE Music v1 Flash runs on MLX and CUDA and appears beside YuE2 in both shipped pickers. It offers Generate and Compose;

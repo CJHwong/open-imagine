@@ -9,30 +9,29 @@ import unicodedata
 
 from studio.l1_entities.music_capabilities import MusicCapabilities, MusicEstimate
 
-MAX_LYRICS_CHARACTERS = 1500
+MAX_LYRICS_CHARACTERS = 2500
 """How much lyric this engine finishes in one song, for a text in an alphabet.
 
-The engine writes at most 4,096 tokens of score and 9,000 of singing, and a song that
-reaches either end is thrown away. Measured on the DGX Spark on 2026-12-29, bf16, with
-whole songs of verses and choruses:
+The engine writes at most 4,096 tokens of score and 9,000 of singing, its own defaults, and
+a song that reaches either end is kept without its ending. Measured on the DGX Spark on
+2026-12-29, bf16, with whole songs of verses and choruses, none of which reached an end:
 
-    characters    song     tokens of both stages
-    776           162.6 s  5,856
-    1,193         239.1 s  8,784
-    1,193         203.1 s  7,376
-    1,582         186.0 s  6,848, 4,650 of them singing
-    359, Chinese  159.0 s  5,424, 3,975 of them singing
+    characters     song              score         singing
+    2,636          304.2, 301.7 s    3,179, 3,546  7,605, 7,542
+    1,582          186.0 s           2,198         4,650
+    1,193          239.1, 203.1 s    2,806, 2,298  5,978, 5,078
+    804, Chinese   270.0, 235.9 s    2,178, 2,150  6,750, 5,898
+    359, Chinese   159.0 s           1,449         3,975
 
-The limit is the longest finished song minus a margin. An earlier limit of 600 came from
-one line repeated to fill the length (2026-11-14, 760 characters reached the budget). Such
-a text takes more singing per character than a song does, so it can still reach the
-engine's own error after the run.
+A speech recognizer heard every verse and bridge line of the four longest. The limit is the
+longest finished song minus a margin, and the score is the budget it comes closest to. One
+line repeated to fill the length takes more singing per character than a song does, so it
+can still lose its ending.
 """
 
-MAX_DENSE_CHARACTERS = 600
-"""The same limit for Chinese, where one character is a whole syllable. It took 11 to 15
-singing tokens per character, against 4 to 8 in English. Japanese and Korean are held to it
-too, unmeasured, because they also write a syllable per character."""
+MAX_DENSE_CHARACTERS = 800
+"""The same limit for Chinese, where one character is a whole syllable. Japanese and Korean
+are held to it too, unmeasured, because they also write a syllable per character."""
 
 
 def lyric_load(lyrics: str) -> float:

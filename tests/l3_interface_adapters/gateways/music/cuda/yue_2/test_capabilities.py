@@ -23,7 +23,7 @@ def test_the_badge_names_the_build_that_runs():
 def test_the_form_refuses_the_lyric_the_engine_would_refuse():
     capabilities = yue2_cuda_capabilities()
 
-    assert capabilities.max_lyrics_characters == MAX_LYRICS_CHARACTERS == 1500
+    assert capabilities.max_lyrics_characters == MAX_LYRICS_CHARACTERS == 2500
 
 
 def test_the_packed_entry_reads_the_pack_s_sweep():
