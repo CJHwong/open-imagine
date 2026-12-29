@@ -8,6 +8,7 @@ import {flac, mp3} from './sound.js';
 import {STYLES} from './styles.js';
 import {calm} from './motion.js';
 import * as store from './store.js';
+import {lyricLength} from '/page/lib/lyric-limit.js';
 
 let acts = {};
 export const songActs = given => { acts = given; };
@@ -318,8 +319,8 @@ export function songWish(wish, {values, model}) {
 export function songMissing({action, model}) {
   if (action?.id === 'mash') try { mashup(state.used[0].score, state.used[1].score); } catch (error) { return error.message; }
   if (action?.kind !== 'song' || !action.lyrics || !model) return '';
-  const sung = [...$('lyrics').value].length, style = [...$('text').value].length, {max_lyrics_characters: most, max_style_characters: wide, max_text_characters: both} = model.can;
-  return sung > most ? `The lyrics can have ${most.toLocaleString()} characters.` : style > wide ? `The style can have ${wide.toLocaleString()} characters.` : both && sung + style > both ? `Style and lyrics together can have ${both.toLocaleString()} characters.` : '';
+  const sung = [...$('lyrics').value].length, style = [...$('text').value].length, {max_style_characters: wide, max_text_characters: both} = model.can, {count: long, limit: most} = lyricLength($('lyrics').value, model.can);
+  return long > most ? `The lyrics can have ${most.toLocaleString()} characters.` : style > wide ? `The style can have ${wide.toLocaleString()} characters.` : both && sung + style > both ? `Style and lyrics together can have ${both.toLocaleString()} characters.` : '';
 }
 const TAGS = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Bridge', 'Instrumental', 'Outro'];
 function section(tag) {
@@ -333,12 +334,11 @@ const help = el('div', {id: 'song-help', hidden: true}, counted, tags);
 $('lyrics-part').firstElementChild.append(help);
 $('style-part').firstElementChild.append(button('Ideas', () => attempt(ideas), {title: 'Ready songs, with a style and words'}));
 $('lyrics').addEventListener('input', () => { count(); acts.redraw(true); });
-let limit = 0, drawn = {};
-const count = () => { counted.textContent = $('lyrics').value ? `${[...$('lyrics').value].length.toLocaleString()} of ${limit.toLocaleString()}` : ''; };
+let drawn = {};
+const count = () => { const {count: long, limit} = lyricLength($('lyrics').value, drawn.model?.can); counted.textContent = long ? `${long.toLocaleString()} of ${limit.toLocaleString()}` : ''; };
 export function drawSongHelp(now) {
   drawn = now;
   help.hidden = !now.action?.lyrics || !now.model;
-  limit = now.model?.can.max_lyrics_characters || 0;
   if (!help.hidden) count();
 }
 

@@ -2474,6 +2474,10 @@ def music_schemas() -> dict[str, Any]:
                 "channels": {"const": 2},
                 "max_style_characters": {"type": "integer"},
                 "max_lyrics_characters": {"type": "integer"},
+                "max_dense_lyrics_characters": {
+                    "type": ["integer", "null"],
+                    "description": "The lyric limit for Chinese, Japanese and Korean, or null when max_lyrics_characters serves every script. A mixed lyric counts each script by its own limit.",
+                },
                 "max_score_characters": {"type": "integer"},
                 "max_batch": {"type": "integer", "description": "Most songs one BatchRequest may ask for"},
                 "templates": {

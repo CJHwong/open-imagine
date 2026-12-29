@@ -4,6 +4,7 @@ import {musicSongs, saveMusicSong, updateMusicSong, deleteMusicSong, musicDraft,
   musicSource, putMusicSource, sourceIdFor, sweepMusicSources, musicLink, putMusicLink, deleteMusicLink} from '../lib/music-store.js';
 import {renderNotation} from '../lib/music-notation.js';
 import {renderSongText} from '../lib/music-lyrics.js';
+import {lyricLength} from '../lib/lyric-limit.js';
 import {closeMenus, menuItem, toggleMenu} from './popup-menu.js';
 import {blobBase64, normalizeReference} from '../lib/voice-audio.js';
 import {MINIMUM_ACTIVE_SECONDS, startRecording} from '../lib/recorder.js';
@@ -927,7 +928,8 @@ class MusicStudio extends HTMLElement {
     const cursor = lyrics.selectionStart ?? lyrics.value.length;
     const before = lyrics.value.slice(0, cursor);
     const insertion = (before && !before.endsWith('\n') ? '\n' : '') + tag + '\n';
-    if (this.capabilities && Array.from(lyrics.value + insertion).length > this.capabilities.max_lyrics_characters) {
+    const {count, limit} = lyricLength(lyrics.value + insertion, this.capabilities);
+    if (this.capabilities && count > limit) {
       this.options.notify('error', t('music.error.lyrics_too_long')); return;
     }
     lyrics.focus();
@@ -2042,9 +2044,9 @@ class MusicStudio extends HTMLElement {
       transcribe || scoreOnly ? null : t('music.summary.guidance', {value: draft.cfg_scale}),
       seed ? t('music.summary.seed', {value: seed}) : t('music.summary.random_seed'),
     ].filter(Boolean).join(t('ui.list.separator'));
-    const lyricsLimit = this.capabilities?.max_lyrics_characters || Infinity;
     // The API counts Unicode code points before trimming, including emoji.
-    const characters = Array.from(draft.lyrics).length;
+    const {count: characters, limit} = lyricLength(draft.lyrics, this.capabilities);
+    const lyricsLimit = limit || Infinity;
     const lyricsOver = !transcribe && characters > lyricsLimit;
     const lyricsCount = this.controls.querySelector('#music-lyrics-count');
     lyricsCount.textContent = Number.isFinite(lyricsLimit)

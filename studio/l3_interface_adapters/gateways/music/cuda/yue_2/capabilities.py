@@ -120,9 +120,10 @@ def yue2_cuda_capabilities(backend_id: str = "yue_2", name: str = "YuE2", badge:
         name,
         badge,
         description=DESCRIPTIONS.get(backend_id, DESCRIPTIONS["yue_2"]),
-        # The form refuses past this count, and the gateway holds a dense script to less. The
-        # shared record's 20000 is the model's own figure, not this engine's.
+        # The form counts and refuses by these two, as `lyric_load` does. The shared record's
+        # 20000 is the model's own figure, not this engine's.
         max_lyrics_characters=MAX_LYRICS_CHARACTERS,
+        max_dense_lyrics_characters=MAX_DENSE_CHARACTERS,
         estimate=ESTIMATES.get(badge, BF16_ESTIMATE),
         engine="cuda",
     )

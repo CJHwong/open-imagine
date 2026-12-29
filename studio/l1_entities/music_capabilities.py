@@ -56,6 +56,9 @@ class MusicCapabilities:
     channels: int = 2
     max_style_characters: int = 4000
     max_lyrics_characters: int = 20000
+    max_dense_lyrics_characters: int | None = None
+    """The lyric limit for a script that writes a syllable per character, such as Chinese, or
+    None when one limit serves every script. A mixed lyric counts each script by its limit."""
     max_text_characters: int | None = None
     """The caption and lyrics together. A model that counts them as one prompt sets this."""
     sampling_fields: tuple[str, ...] = (

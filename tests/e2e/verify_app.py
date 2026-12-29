@@ -426,9 +426,73 @@ def check_cut_song(context, problems):
     expect(page.locator("#story [role=note]")).to_have_text(
         "This song reached the length limit of the model, so its ending may be missing."
     )
+    page.goto(URL)
+    page.get_by_role("button", name="Start from scratch").click()
     page.close()
     context.unroute("**/metadata", stopped)
     print("PASS a song that reached the limit is kept and says so")
+
+
+# Each lyric, what the counter shows for it, and whether a model that takes 2,500, or 800 in Chinese, sings it.
+LYRICS = (
+    ("a" * 2500, "2,500 of 2,500", True),
+    ("a" * 2501, "2,501 of 2,500", False),
+    ("\u6b4c" * 800, "800 of 800", True),
+    ("\u6b4c" * 801, "801 of 800", False),
+    ("\u6b4c" * 700 + "a" * 312, "800 of 800", True),
+    ("\u6b4c" * 700 + "a" * 313, "801 of 800", False),
+    ("a" * 2000 + "\u6b4c" * 160, "2,500 of 2,500", True),
+    ("a" * 2000 + "\u6b4c" * 161, "2,504 of 2,500", False),
+)
+
+
+def check_lyric_count(context, problems):
+    """The counter of both song pages shows the limit for the script of the lyric, and Make holds to it."""
+    page = context.new_page()
+    page.set_default_timeout(15000)
+    page.on("pageerror", lambda error: problems.append(f"lyric count: {error}"))
+
+    def two_limits(route):
+        record = route.fetch().json()
+        route.fulfill(
+            json={
+                **record,
+                "max_lyrics_characters": 2500,
+                "max_dense_lyrics_characters": 800,
+                "max_text_characters": None,
+            }
+        )
+
+    page.route("**/api/v1/music/backends/*", two_limits)
+    page.goto(URL + "/old?workspace=music")
+    page.wait_for_function("document.querySelector('#music-studio')?.capabilities")
+    page.evaluate("""() => {
+      const studio = document.querySelector('#music-studio');
+      studio.capabilities = {...studio.capabilities, max_lyrics_characters: 2500, max_dense_lyrics_characters: 800};
+    }""")
+    for lyric, shown, sings in LYRICS:
+        page.locator("#music-lyrics").evaluate(
+            "(box, text) => { box.value = text; box.dispatchEvent(new Event('input', {bubbles: true})); }", lyric
+        )
+        counter = page.locator("#music-lyrics-count")
+        expect(counter).to_have_text(shown.replace(" of ", " / "))
+        assert counter.evaluate("one => one.classList.contains('is-over')") != sings, (shown, sings)
+    page.locator("#music-lyrics").evaluate(
+        "box => { box.value = ''; box.dispatchEvent(new Event('input', {bubbles: true})); }"
+    )
+    page.goto(URL)
+    page.click('#actions button:has-text("Song")')
+    page.fill("#text", "Slow piano")
+    for lyric, shown, sings in LYRICS:
+        page.fill("#lyrics", lyric)
+        expect(page.locator("#song-help .count")).to_have_text(shown)
+        limit = shown.split(" of ")[1]
+        expect(page.get_by_text(f"The lyrics can have {limit} characters.")).to_have_count(0 if sings else 1)
+    page.fill("#lyrics", "")
+    expect(page.locator("#song-help .count")).to_have_text("")
+    page.locator("#actions [data-kind=picture]").first.click()
+    page.close()
+    print("PASS the lyric counter shows the limit for the script of the lyric, on both pages")
 
 
 HEAD = "X:1\nM:4/4\nL:1/4\nQ:1/4=120\n"
@@ -999,6 +1063,7 @@ def main():
         check_long_reference(context, problems)
         check_score_file(context, problems)
         check_cut_song(context, problems)
+        check_lyric_count(context, problems)
         check_limits(context, problems)
         check_score_player(context, problems)
         check_phone_app(browser, problems)
