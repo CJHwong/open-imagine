@@ -18,7 +18,7 @@ const FOR = {
   cot: 'Writes the melody and chords before it makes the sound. Music without lyrics needs a plan.', loop_depth: 'How many times the core of the model works on each step. 2 is usual. A change makes the model load again.',
   score_semitones: 'Moves your own score up or down. 12 semitones make one octave.', score_octaves: 'Moves your own score up or down by whole octaves.', abc: 'Write or paste notes in ABC, a way to type music as text. The song then follows these notes.',
   temperature: 'How varied the result is. Lower is steadier, higher brings more surprises.', top_p: 'Lower keeps to the most likely sounds. Higher lets rarer ones in.', top_k: 'How many options the model weighs at each moment. Lower is steadier, higher is more varied.',
-  repetition_penalty: 'Higher repeats itself less.', penalty_window: 'How far back the model looks for repeats.', max_tokens: 'A safety limit, not a length. If the model reaches it, the job stops with an error.',
+  repetition_penalty: 'Higher repeats itself less.', penalty_window: 'How far back the model looks for repeats.', max_tokens: 'A safety limit, not a length. A song that reaches it is kept, but may lose its ending. Speech that reaches it stops with an error.',
 };
 export const helpOf = ({id, label, type, help}) => { const key = id.replace(/^sampling\./, ''); return FOR[`${key}:${label}`] || FOR[`${key}:${type}`] || FOR[key] || help || ''; };
 export const SETTING = FOR;

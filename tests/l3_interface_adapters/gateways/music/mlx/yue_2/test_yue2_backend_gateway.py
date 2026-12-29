@@ -87,11 +87,8 @@ def test_maps_composition_to_engine_and_preserves_stereo():
     assert result.metadata == {"timing": 1}
     with pytest.raises(Cancelled):
         gateway.run(job, step, lambda: True)
-    child.request.return_value = {"truncated": {"abc": True}}
-    with pytest.raises(InvalidJob, match="generation limit") as refused:
-        gateway.run(job, step, stop)
-    assert (refused.value.code, refused.value.values) == ("music.generation_limit", {})
-    assert unwritable(refused.value) == []
+    child.request.return_value["truncated"] = {"abc": True, "semantic": False}
+    assert gateway.run(job, step, stop).metadata == {"timing": 1, "cut_short": ["score"]}
 
 
 @pytest.mark.parametrize("raw", [wav(rate=24000), wav(channels=1), wav(frames=0)])

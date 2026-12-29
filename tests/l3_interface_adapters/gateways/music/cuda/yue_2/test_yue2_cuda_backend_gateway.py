@@ -35,15 +35,17 @@ def test_a_generate_run_returns_the_audio_the_child_sent():
     assert result.score == "X:1" and result.metadata == {"mode": "generate"}
 
 
-def test_a_truncated_song_is_refused():
+@pytest.mark.parametrize(
+    ("truncated", "stopped"),
+    [({"semantic": True}, ["singing"]), ({"abc": True, "semantic": True}, ["score", "singing"])],
+)
+def test_a_song_that_reached_the_limit_is_kept_and_says_so(truncated, stopped):
     child = Mock()
-    child.request.return_value = {"wav": wav(), "truncated": {"semantic": True}}
-    gateway = Yue2CudaBackendGateway(child)
+    child.request.return_value = {"wav": wav(), "truncated": truncated, "metadata": {"mode": "generate"}}
 
-    with pytest.raises(InvalidJob, match="generation limit") as refused:
-        gateway.run(job(), Mock(), lambda: False)
-    assert (refused.value.code, refused.value.values) == ("music.generation_limit", {})
-    assert unwritable(refused.value) == []
+    result = Yue2CudaBackendGateway(child).run(job(), Mock(), lambda: False)
+
+    assert result.wav and result.metadata == {"mode": "generate", "cut_short": stopped}
 
 
 def test_a_plan_returns_the_score_and_no_audio():

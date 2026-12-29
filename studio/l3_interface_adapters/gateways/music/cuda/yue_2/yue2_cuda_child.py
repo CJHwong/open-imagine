@@ -757,7 +757,11 @@ def run(pipe, job: dict, extras_dir: Path, *, transcriber=None) -> dict:
     plan_sampling = {"abc_sampling": sampling} if sampling else {}
     if job.get("mode", "generate") == "plan":
         plan = pipe.plan(**request_for(job), **plan_sampling, on_token=on_token)
-        return {"score": getattr(plan, "abc", "") or "", "metadata": {"mode": "plan"}}
+        return {
+            "score": getattr(plan, "abc", "") or "",
+            "truncated": {"abc": bool(getattr(plan, "truncated", False))},
+            "metadata": {"mode": "plan"},
+        }
     import soundfile
 
     song_sampling = {**plan_sampling, "semantic_sampling": sampling} if sampling else {}

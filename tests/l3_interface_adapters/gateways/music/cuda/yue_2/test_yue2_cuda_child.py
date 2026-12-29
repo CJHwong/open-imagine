@@ -939,7 +939,7 @@ def test_a_plan_job_returns_the_score_only(monkeypatch):
 
     reply = child.run(pipe, job(mode="plan"), Path("/tmp/yue2-extras"))
 
-    assert reply == {"score": "X:1", "metadata": {"mode": "plan"}}
+    assert reply == {"score": "X:1", "truncated": {"abc": False}, "metadata": {"mode": "plan"}}
     assert pipe.requests[0][0] == "plan"
 
 

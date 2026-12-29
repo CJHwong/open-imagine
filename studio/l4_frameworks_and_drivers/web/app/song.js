@@ -287,6 +287,9 @@ function again(item) {
   }));
   return el('details', {className: 'inner'}, el('summary', {}, el('span', {textContent: 'Keep the opening'}), icon('caret')), ...item.score ? [by] : [], time, hint, notes, el('div', {className: 'buttons'}, go), el('p', {className: 'hint', textContent: 'Works for the last two songs this model made.'}));
 }
+/** Why the end of a song may be missing. The model stops at its own limit, and the song is kept. */
+export const cutNote = ({cutShort, sheet}) => !cutShort ? '' : cutShort.includes('singing') ? 'This song reached the length limit of the model, so its ending may be missing.'
+  : sheet ? 'These notes reached the length limit of the model, so the last part is missing.' : 'The notes behind this song reached the length limit of the model, so its last part may not follow them.';
 export function songStory(item) {
   if (!isSound(item)) return {};
   if (item.kind === 'voice') return {save: saving(item)};
