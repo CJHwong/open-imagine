@@ -1,6 +1,6 @@
 ---
 name: studio-voice
-description: Design, clone and edit speech with Open Imagine's Voice API, and direct spoken lines. Choose between AuK Flash, AuK Base and Drama-3, write a voice description or performance cues, clone from a clean reference, edit words, pace, pitch or emotion in a recording, check the words by ear, and deliver takes a film can use. Use for narration, voice-over, character voices, dialogue lines for a video, dubbing and translated lines, voice casting, pronunciation fixes and voice edits; also for 配音, 旁白, 語音合成, 聲音設計, 聲音複製 and 台詞.
+description: Design, clone and edit speech with Open Imagine's Voice API, and direct spoken lines. Choose between AuK Flash, AuK Base and Drama-3, write a voice description or performance cues, clone from a clean reference, edit words, pace, pitch or emotion in a recording, check the words by ear, and deliver takes a film or a game can use. Use for narration, voice-over, character voices, dramatic or whispered game lines, dialogue lines for a video, dubbing and translated lines, voice casting, pronunciation fixes and voice edits; also for 配音, 旁白, 語音合成, 聲音設計, 聲音複製 and 台詞.
 ---
 
 # Studio Voice
@@ -62,6 +62,10 @@ Every Mandarin voice speaks Taiwanese Mandarin (台灣國語), unless the produc
 in their own words. A story set elsewhere, a character's origin or simplified characters in the
 script are not such an instruction: ask, or keep the default.
 
+- **A cue alone does not give the accent on Drama-3.** With 不捲舌 in the cue, 1 of 7
+  clones had the flat tongue of Taiwan. With sh, zh, ch and r spelled in the sample (是 as `si4`, 這 as `ze4`), it
+  was 12 of 13. Read [a Taiwanese accent](references/taiwanese-accent.md) before you write a Mandarin sample.
+- For one Mandarin line, make that sample first and clone the line from it. The line keeps its exact words.
 - Write the cue in Chinese. For one film line the producer picked a take with a Chinese cue over
   takes with an English one. Name what makes the accent: 咬字放鬆, 不捲舌, 日常的台灣國語.
 - Say it in every request that speaks Mandarin, in the voice description: `Taiwanese Mandarin accent
@@ -69,7 +73,8 @@ script are not such an instruction: ask, or keep the default.
   `Taipei Mandarin accent`.
 - Write the words the way people in Taiwan say them, in Traditional characters.
 - A clone keeps the accent of its reference, so the reference must be Taiwanese Mandarin too.
-- A transcription cannot check an accent. Say that you did not hear it, and let the producer listen.
+- A transcription cannot check an accent. `sound_edit.py tongue` measures the curled tongue and no more. Say
+  that you did not hear it, and let the producer listen.
 
 ## Design a voice for a character
 
@@ -88,11 +93,12 @@ only then write a request. Do this once per character, before their first real l
    could all be this person, not one idea with other adjectives.
 4. **Write what they would say.** Compose 8 to 13 seconds in the character's own words, about the
    story (35 to 48 Chinese characters: 62 came back as 14 to 17 seconds, and a clone takes 15), in everyday speech of the place, with its particles. Ordinary spoken words carry an accent
-   better than a label does. For Mandarin: 欸, 喔, 啦, 齁, 那個, 有澆水啦, 這樣. Leave the script's own
+   better than a label does. For Mandarin: 欸, 喔, 啦, 齁, 那個, 有澆水啦, 這樣.
+   For Mandarin, spell sh, zh, ch and r in this sample: [a Taiwanese accent](references/taiwanese-accent.md). Leave the script's own
    lines out of it, because a clone of its own sentence only repeats the sample.
 5. **Design with Drama-3.** Use `generate`, two seeds for each idea. Put the voice card in one cue in
    front of the words, in the language that the character speaks:
-   `[二十七歲的台灣女生，講日常的台灣國語，咬字放鬆，不捲舌。聲音軟，有點鼻音，老實又有點心虛] 欸，你回來了喔。那個，植物我都有澆水啦。`
+   `[二十七歲的台灣女生，講日常的台灣國語，咬字放鬆，不捲舌。聲音軟，有點鼻音，老實又有點心虛] 欸，你怎麼<|phoneme_start|>ze4<|phoneme_end|><|phoneme_start|>si2<|phoneme_end|>候才回來啦。那個，<|phoneme_start|>zi2<|phoneme_end|>物我都有澆<|phoneme_start|>sui3<|phoneme_end|>喔。`
    Save the takes as versions of a `voice` asset, `04-sound/<NAME>-VOICE/vNNN/`.
 6. **Check what can be checked.** The saved request holds the cue. The words are right. The length is
    under the 15 seconds that a clone accepts. The pitch is possible for this person: most women speak
@@ -107,6 +113,17 @@ only then write a request. Do this once per character, before their first real l
    the person sounds the same in every shot.
 
 Do this before lip sync. A clip that follows the voice must be made again when the voice changes.
+
+## Act a line
+
+For a line that must carry a feeling (a game, a horror tape, a trailer, a drama), read
+[acted lines](references/acted-lines.md) before you write a request. In short:
+
+1. Rewrite the line as somebody says it, and show the change.
+2. Offer two or three ways to play it, not one voice with other adjectives.
+3. Put three moods into the sample itself. A calm sample gives calm lines.
+4. Record **one take per sentence**, each with its own direction: what the speaker does, not a mood word.
+5. Set the pauses and the level of each sentence in the edit. A shout stays louder than a whisper.
 
 ## Write the request
 

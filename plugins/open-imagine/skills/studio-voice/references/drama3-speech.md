@@ -40,6 +40,8 @@ Discover what the local Studio exposes for `drama3` (modes, reference format and
 
 Keep readable words, submitted direction/phoneme text, speaker/voice version, pronunciation rules, request and waveform under the project root. The clone transcript matches audible words, excluding unspoken direction markup. Inspect for spoken-out tags, dropped/repeated words, wrong names, identity drift and unnatural pauses; ASR helps check words but cannot validate acting. A clone without a cue repeats the reference's delivery, so a shocked line cloned from a boast comes out as a boast: record each line's `direction` and generate with it. `studio-video/scripts/sound_check.py` measures pitch range, pauses and loudness per take for the sound check in [board review](../../studio-video/references/board-review.md). Measure actual line length before placing it in the edit. Align on-camera speech to the selected waveform; keep offscreen dialogue independent of silent picture. Batch script variants using the pinned cast reference, preserve successful performances, and retry only observed defects.
 
+For a line that must carry a feeling, use the recipe in [acted lines](acted-lines.md).
+
 What a twenty-shot local test showed:
 
 - **A clone of its own sentence copies the reference.** When the reference says the exact line, every take came back with the reference's melody and length, whatever the cue or temperature. Clone that line from another take of the same speaker.
