@@ -1,6 +1,6 @@
 ---
 name: studio-music
-description: Create songs, instrumentals, covers and scores with Open Imagine's Music API. Write and adapt lyrics, choose planning and an ABC score, transcribe a recording, edit a score while preserving the melody, and compare takes by listening. Use for song requests, first songs, lyric writing, instrumental cues, covers, reharmonization, score editing, shuffled song sets and listening comparisons, and when the user does not know where to start and wants to be guided; also for 歌曲生成, 純音樂, 翻唱, 轉譜, 改譜 and 歌詞改寫.
+description: Create songs, instrumentals, covers and scores with Open Imagine's Music API. Write and adapt lyrics, choose planning and an ABC score, transcribe a recording, edit a score while preserving the melody, and compare takes by listening. Use for song requests, first songs, lyric writing, instrumental cues, game music, underscore and seamless loops, covers, reharmonization, score editing, shuffled song sets and listening comparisons, and when the user does not know where to start and wants to be guided; also for 歌曲生成, 純音樂, 遊戲配樂, 翻唱, 轉譜, 改譜 and 歌詞改寫.
 ---
 
 # Studio Music
@@ -40,6 +40,8 @@ This skill was first written on YuE2. On ACE these rules differ:
 | A melody first, with free accompaniment | Generate with planning `melody` (YuE2) |
 | A song without symbolic planning | Generate with planning `off`; no useful score |
 | An instrumental | Generate with `instrumental: true` and blank lyrics |
+| Music under a game, a menu or a scene, or a loop | Generate with `instrumental: true`, then close the loop: [underscore and loops](references/underscore-and-loops.md) |
+| A sound effect | The video model makes it: [sound effects](../studio-video/references/sound-effects.md) |
 | Sheet music only | Plan: a score, no audio |
 | A new performance of a recording | Cover: reference audio plus style and lyrics |
 | A score from a recording | Transcribe: reference audio, a score, no audio |
