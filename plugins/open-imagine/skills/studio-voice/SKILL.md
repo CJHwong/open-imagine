@@ -1,6 +1,6 @@
 ---
 name: studio-voice
-description: Design, clone and edit speech with Open Imagine's Voice API, and direct spoken lines. Choose between AuK Flash, AuK Base and Drama-3, write a voice description or performance cues, clone from a clean reference, edit words, pace, pitch or emotion in a recording, check the words by ear, and deliver takes a film or a game can use. Use for narration, voice-over, character voices, dramatic or whispered game lines, dialogue lines for a video, dubbing and translated lines, voice casting, pronunciation fixes and voice edits; also for 配音, 旁白, 語音合成, 聲音設計, 聲音複製 and 台詞.
+description: Design, clone and edit speech with Open Imagine's Voice API, and direct spoken lines. Choose between AuK Flash, AuK Base and Drama-3, write a voice description or performance cues, clone from a clean reference, edit words, pace, pitch or emotion in a recording, check the words by ear, and deliver takes a film or a game can use. Use for narration, voice-over, character voices, dramatic or whispered game lines, deadpan calls, radio and telephone voices, dialogue lines for a video, dubbing and translated lines, voice casting, pronunciation fixes and voice edits; also for 配音, 旁白, 語音合成, 聲音設計, 聲音複製 and 台詞.
 ---
 
 # Studio Voice
@@ -124,6 +124,9 @@ For a line that must carry a feeling (a game, a horror tape, a trailer, a drama)
 3. Put three moods into the sample itself. A calm sample gives calm lines.
 4. Record **one take per sentence**, each with its own direction: what the speaker does, not a mood word.
 5. Set the pauses and the level of each sentence in the edit. A shout stays louder than a whisper.
+
+For a voice that stays serious on purpose, or that comes out of a radio, a telephone or a loudspeaker, read
+[deadpan and radio](references/deadpan-and-radio.md) instead.
 
 ## Write the request
 

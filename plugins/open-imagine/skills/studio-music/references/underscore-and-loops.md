@@ -42,5 +42,24 @@ python3 ../studio-video/scripts/sound_edit.py loop theme.wav theme-loop.wav --st
 - Set the level in the player against the voice, not alone.
 - Play the seam three times before you deliver it, or say that nobody has heard it.
 
+## Music for a trailer
+
+A trailer needs the start at full speed and cuts on the beat. This request to ACE Music v1 Flash carried an approved 44-second game
+trailer at the first take:
+
+```json
+{"kind": "music", "backend": "ace_music_v1_flash", "instrumental": true, "lyrics": "", "duration": 45, "bpm": 144,
+ "keyscale": "D minor", "timesignature": "4",
+ "style": "Instrumental comedy heist chase for a cartoon trailer: walking upright bass and tight brushed drums, twangy surf guitar, short brass stabs, bongos, starts at once at full speed, very rhythmic, playful and sneaky, ends with one short hard stop."}
+```
+
+- **Say how it starts and how it ends.** A trailer has no time for an intro.
+- **Measure the tempo, do not trust the request.** 144 was asked and 140.01 came back. Plan the cuts in bars of the measured tempo:
+  `4 * 60 / 140.01` is 1.714 seconds. The first bar began at 0.18 seconds.
+- **Use the parts, not the whole.** The trailer used bars 1 to 4, then 9 to 20, and a riff from bar 23 under the title. A joint on a bar line, with a fade of
+  0.01 to 0.03 seconds, holds together.
+- **Take the music away for one joke.** The trailer went silent under one small tune from the street, and came back with the chase.
+- The take peaked at +1.9 dB. Lower it before you mix, and put the limiter on the whole mix at -14 LUFS.
+
 For a hit, a step or a machine, read [sound effects](../../studio-video/references/sound-effects.md). The
 video model makes those better than a music model.
