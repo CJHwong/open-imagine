@@ -13,6 +13,8 @@ from studio.l4_frameworks_and_drivers.connect import (
 
 TICKET = "endpoint" + "a" * 60
 DEVICE_KEY = "a" * 64
+# macOS checks a new script the first time it runs, and on a busy Mac that can take over a second.
+HELPER_WAIT = 20.0
 
 
 def fake_binary(tmp_path, body: str, *, allowlist_support=True):
@@ -60,7 +62,7 @@ def scripted(tmp_path, listener_exit: int = 0) -> DumbpipeTransport:
         8765,
         allow=(DEVICE_KEY,),
         settle=0.05,
-        wait=1.0,
+        wait=HELPER_WAIT,
     )
 
 
@@ -97,7 +99,9 @@ def test_the_listener_watches_the_identity_file_it_was_given(tmp_path):
         f'  listen) printf "%s\\n" "$@" > "{recorded}"; exec sleep 30;;\n'
         f"esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(
+        str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=HELPER_WAIT
+    )
 
     transport.start()
 
@@ -275,7 +279,9 @@ def test_stop_kills_a_listener_that_ignores_termination(tmp_path):
         tmp_path,
         f'case "$1" in\n  generate-ticket) echo "{TICKET}";;\n  listen) trap \'\' TERM; exec sleep 30;;\nesac\n',
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(
+        str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=HELPER_WAIT
+    )
     assert transport.start().running
 
     transport.stop()
@@ -295,7 +301,9 @@ def test_devices_report_a_connection_from_the_listener(tmp_path):
         f" sleep 30;;\n"
         f"esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(
+        str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=HELPER_WAIT
+    )
     transport.start()
     try:
         found = []
@@ -321,7 +329,9 @@ def test_a_device_seen_long_ago_is_not_active(tmp_path):
         f" sleep 30;;\n"
         f"esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(
+        str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=HELPER_WAIT
+    )
     transport.start()
     try:
         found = []
@@ -349,7 +359,9 @@ def test_device_status_ignores_lines_it_cannot_read(tmp_path):
         " sleep 30;;\n"
         "esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(
+        str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=HELPER_WAIT
+    )
     transport.start()
     try:
         found = []
@@ -628,7 +640,7 @@ def recording(tmp_path, *, allow=(), phone_port=None) -> tuple[DumbpipeTransport
         f"esac\n",
     )
     transport = DumbpipeTransport(
-        str(binary), tmp_path / "identity", 8765, phone_port=phone_port, allow=allow, settle=0.05, wait=1.0
+        str(binary), tmp_path / "identity", 8765, phone_port=phone_port, allow=allow, settle=0.05, wait=HELPER_WAIT
     )
     return transport, recorded
 

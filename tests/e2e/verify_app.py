@@ -658,6 +658,7 @@ def check_limits(context, problems):
     def made(words=""):
         before = len(sent)
         page.fill("#text", words)
+        page.wait_for_timeout(800)  # the page takes two presses within 0.7 s for one, and Chromium is that quick
         page.click("#make")
         for _ in range(150):
             if len(sent) > before:
