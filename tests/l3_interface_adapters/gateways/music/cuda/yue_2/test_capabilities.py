@@ -1,6 +1,11 @@
+import re
+import unicodedata
+from pathlib import Path
+
 import pytest
 
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.capabilities import (
+    MAX_DENSE_CHARACTERS,
     MAX_LYRICS_CHARACTERS,
     yue2_cuda_capabilities,
 )
@@ -24,6 +29,21 @@ def test_the_form_refuses_the_lyric_the_engine_would_refuse():
     capabilities = yue2_cuda_capabilities()
 
     assert capabilities.max_lyrics_characters == MAX_LYRICS_CHARACTERS == 2500
+    assert capabilities.max_dense_lyrics_characters == MAX_DENSE_CHARACTERS == 800
+
+
+def test_the_page_weighs_the_same_characters_as_the_gateway():
+    web = next(path for path in Path(__file__).parents if (path / "studio.toml").is_file())
+    source = (web / "studio/l4_frameworks_and_drivers/web/lib/lyric-limit.js").read_text(encoding="utf-8")
+    written = re.search(r"^const DENSE = /(\[.+\])/gu;$", source, re.MULTILINE)
+    assert written
+    dense = re.compile(re.sub(r"\\u\{(\w+)\}", lambda code: chr(int(code[1], 16)), written[1]))
+
+    # Letters, numbers and punctuation. Emoji may differ, because the page takes whole blocks.
+    for character in map(chr, range(0x110000)):
+        if unicodedata.category(character)[0] in "LNP":
+            wide = unicodedata.east_asian_width(character) in "WF"
+            assert bool(dense.fullmatch(character)) == wide, hex(ord(character))
 
 
 def test_the_packed_entry_reads_the_pack_s_sweep():
