@@ -19,7 +19,7 @@ Inside a video production, save each image in its stage of the studio-video fold
 ## Cutout recipe
 
 1. Generate on pure white, or on pure magenta (#FF00FF) or green (#00FF00) when the subject is white
-   or pale. Ask for "no shadow" and an even margin on all sides.
+   or pale. For wet or thin things in cream, brown or red, use [saturated blue](real-objects.md#a-wet-pale-or-thin-thing-to-cut-out). Ask for "no shadow" and an even margin on all sides.
 2. Sample the background before you key it. The model does not hit a hex: #FF00FF came back about
    (223, 7, 176) and #00FF00 about (28, 212, 0), both flat. A "pure white" cutout edit came back at
    245 to 252 with no pixel at 255. Key on the sampled color, or clip near-white to 255.
