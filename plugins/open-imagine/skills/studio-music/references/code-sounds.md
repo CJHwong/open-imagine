@@ -8,6 +8,7 @@ loads no audio file at all.
 |---|---|
 | A button, a card, dice, a stamp, a chime, a jingle of a few notes | Code, this page |
 | A real door, a slap, rain, a motor that must sound real | The video model: [sound effects](../../studio-video/references/sound-effects.md). Its license has limits, your own code has none |
+| Steps, breath, hands: the sounds of a body | A recording in the public domain: [look for it first](../../studio-video/references/sound-effects.md#a-body-look-for-a-recording-first). Made by code they sounded weird |
 | A theme with instruments, a song | A music model: [underscore and loops](underscore-and-loops.md) |
 
 ## Two tools make almost everything
