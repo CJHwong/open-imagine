@@ -203,6 +203,12 @@ class Film(unittest.TestCase):
         mixed = self.at(1.2)
         self.assertTrue(80 < mixed[0] < 180 and 80 < mixed[2] < 180, mixed)
 
+    def test_the_film_names_its_colours_so_every_player_shows_the_same(self):
+        names = ("color_range", "color_space", "color_transfer", "color_primaries")
+        facts = ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", f"stream={','.join(names)}"]
+        told = json.loads(subprocess.check_output([*facts, "-of", "json", str(self.out)], text=True))["streams"][0]
+        self.assertEqual([told.get(name) for name in names], ["tv", "bt709", "bt709", "bt709"])
+
     def test_the_title_stands_in_the_gap_only(self):
         lit = sum(self.frames[round(2.5 * 24)].convert("L").histogram()[60:])
         # A black gap has none. The count of a title depends on the font: 39 with PingFang, 16 on the GitHub runner.
