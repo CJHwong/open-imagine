@@ -13,6 +13,19 @@ The H3 license forbids use in the United States, the EU, the UK and South Korea,
 results there. A sound made here has that limit too. Say so before you make the first one for a public game
 or page, and let the producer decide.
 
+## A body: look for a recording first
+
+An ear knows steps, breath and hands very well. For one film, two versions of bare steps made by code sounded weird to the producer. A real recording solved it.
+
+1. **Search for a recording in the public domain** (CC0), for example on Freesound. Use it first when the result goes to a public page: it has no limit from the H3 license.
+2. **Read the license on the page of each file.** One site mixes CC0, "name the author" and "not for sale". A search filter or the name of a pack is no proof.
+3. **Write down** the author, the file number, the license, the address and the date, beside the sound.
+4. **Match the surface and the pace**: bare feet on tiles, slow. Cut single steps with `hits`, and use different ones.
+5. **Soften the first click** of a step with a compressor when it sticks out. Do not put a breath after every step.
+
+If there is no fitting recording, film it as below where the license allows it. Code comes last for a body.
+You cannot search, or have no network? Say what to search for, and do not invent a file or a license.
+
 ## Film one thing in a dead room
 
 ```json

@@ -42,7 +42,8 @@ generation, explain the limit and recommend the longer route. Offer a shorter ve
 | One continuous shot whose camera travels a path, passes a person, or must show or hide a hand | A blockout first, before any prompt: [blockout.md](references/blockout.md) |
 | A phone story, a security camera, stop motion, a cartoon | [capture-styles.md](references/capture-styles.md), then a clip or a film |
 | A sound effect without a picture: a door, a step, a drip, a motor, rain | [sound-effects.md](references/sound-effects.md). No format question and no project |
-| A real page or app in the film | [product-demo.md](references/product-demo.md). The license question comes before the first render |
+| A real page, app or running game in the film | [product-demo.md](references/product-demo.md). The license question comes before the first render |
+| A teaser or a promo that must not give the content away | [teaser.md](references/teaser.md) first, then the path that makes the pictures |
 
 Read the reference before you answer a request of this kind, also when the answer is only a plan:
 

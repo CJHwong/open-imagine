@@ -29,6 +29,67 @@ Use `scripts/record_page.py`. It takes a list of steps, saves the frames and the
 - Check every picture that is visible on the page, such as examples and gallery cards. The license rules cover them too.
 - Say "Waiting time shortened" on screen when you cut a wait. Tell the producer when the typed words are shorter than the real prompt.
 
+## Film a real game or 3D app
+
+A screen recording of a game drops frames, and no two recordings are equal. Film it frame by frame instead: stop its own loop, give it the time, and save each picture.
+It needs no video model, so no model license limits these pictures. The game's own models, fonts, pictures and sounds still have theirs.
+
+1. **Work on a local copy, with a fresh browser profile.** Never touch the saved game of the producer. Keep the film code out of the game.
+2. **Stop the game's own loop** and its timers (in three.js `renderer.setAnimationLoop(null)`). Give the page one function, `drawAt(second)`, that sets
+   everything for that moment and draws it. Set `window.ready` when all is loaded.
+3. **Write camera, light and actors as functions of the second.** Give random numbers a fixed seed. The same second then always gives the same picture, so
+   a wrong part can be filmed again alone, and parts can run at one time. A simulation that builds on its last step has to run up to the first frame.
+4. **Look at every 15th frame first**, at normal size. Then film all of them.
+
+This script films from one second to another. It draws 12 moments for each frame and averages them, which gives motion blur like a camera with a half-open shutter:
+
+```python
+# uv run --no-project --with playwright python film_app.py ADDRESS FOLDER FROM TO
+import base64
+import sys
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+FPS, MOMENTS = 30, 12
+MIXER = """() => {
+  const game = document.querySelector('canvas'), sheet = document.createElement('canvas');
+  sheet.width = game.width; sheet.height = game.height;
+  const pen = sheet.getContext('2d');
+  window.picture = (second, moments, fps) => {
+    for (let n = 0; n < moments; n++) {
+      drawAt(second + n / moments * .5 / fps);
+      pen.globalAlpha = 1 / (n + 1);
+      pen.drawImage(game, 0, 0);
+    }
+    return sheet.toDataURL('image/png').split(',')[1];
+  };
+}"""
+
+address, out, first, last = sys.argv[1], Path(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4])
+out.mkdir(parents=True, exist_ok=True)
+with sync_playwright() as playwright:
+    page = playwright.chromium.launch().new_page(viewport={"width": 1920, "height": 1080})
+    page.goto(address)
+    page.wait_for_function("window.ready")
+    page.evaluate(MIXER)
+    for frame in range(round(first * FPS), round(last * FPS)):
+        data = page.evaluate("([s, m, f]) => picture(s, m, f)", [frame / FPS, MOMENTS, FPS])
+        (out / f"{frame:05d}.png").write_bytes(base64.b64decode(data))
+```
+
+`toDataURL` has to follow the drawing in the same call, or a WebGL picture comes back empty. Without fast movement set `MOMENTS` to 1: it is much faster. For smoother
+edges, set `device_scale_factor=2` on the page and make the film smaller at the end.
+
+```bash
+ffmpeg -framerate 30 -i frames/%05d.png -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709" -c:v libx264 -crf 16 film.mp4
+```
+
+Keep the colour part: without it a player can show other colours than the game. With JPEG frames, put `in_color_matrix=bt601:` in front of `out_color_matrix`.
+
+**A light that changes, or a shadow that needs work:** film the same seconds once with the light, once without it and once as a black and white mask. Join them with the
+`maskedmerge` filter of ffmpeg. The shadow can then get darker without another run.
+
 ## Cut
 
 Use `scripts/beat_cut.py`. List the shots in one `edit.json`; the tool moves each cut to the nearest beat, moves the camera over stills, lowers the music under a voice and fades the end. To move a cut, change one number and render again. Run `plan` first and read how far each cut moved.
