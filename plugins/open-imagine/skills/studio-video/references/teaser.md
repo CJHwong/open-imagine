@@ -12,12 +12,16 @@ showed less and worked better.
 
 - **Leave the play to the player.** Do not show how one wins, what a hit does or what waits at the end.
 - **One place, one ordinary object, one threat.** The object belongs to daily life. The viewer looks at it, and the threat comes from where nobody looks.
+- **Take the place, the object and the threat from the game itself.** Do not build a set that the game does not have: it promises something else to the player.
+  If you have not seen the game, say so, and name what you need from it.
 - **Suggest the threat.** A shadow, a sound behind the viewer, an empty room after a noise. The viewer must be able to name it and never sees it clearly.
 - **One take through somebody's eyes** needs no explanation. A montage of moments asks for one.
 - **Few words.** The name, and where to get it. No full stop after a title line.
 - **Leave out what the engine draws badly.** A hand that looks good in play looked wrong in a close shot. Show a dark shape, or stage it without the hand.
 
 ## One order that worked
+
+This is an example, not a template. Find the one thing that is special in this game, and build the order around it. When every teaser has the same noise and the same turn, nobody is surprised.
 
 1. Quiet attention: the viewer comes near an ordinary thing and looks closely. The other sounds fade.
 2. One sudden sound from behind.
@@ -32,7 +36,8 @@ want dread and no jump scare.
 
 ## Keep the secret
 
-1. Before the first shot, ask what nobody may learn, and write the list into the brief. Include names, notes, objects, rooms and the ending.
+1. Before the first shot, ask what nobody may learn, and write the list into the brief. Include names, notes, objects, rooms and the ending. A plan shows this list too.
+   If you do not know the game, write what probably belongs on it, and let the producer complete it.
 2. Look at every shot at full size against that list, also at the background.
 3. Check again for each new framing. A tall version filmed with a wider view shows more floor and ceiling than the wide one.
 4. The file name, the description and the cover picture count too.
