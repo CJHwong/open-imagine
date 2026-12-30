@@ -507,6 +507,8 @@ def loudness_of(path):
 
 def encoder(out, size, sound, grain):
     noise = f"noise=c0s={grain}:c0f=t+u," if grain else ""
+    # ffmpeg 9 takes these two from the pictures and not from the options in `label`.
+    named = "setparams=color_primaries=bt709:color_trc=bt709"
     raw = [
         "-f",
         "rawvideo",
@@ -523,7 +525,7 @@ def encoder(out, size, sound, grain):
     ]
     film = [
         "-vf",
-        f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,{noise}format=yuv420p",
+        f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,{noise}format=yuv420p,{named}",
         "-c:v",
         "libx264",
         "-crf",
