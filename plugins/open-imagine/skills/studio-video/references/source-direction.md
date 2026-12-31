@@ -56,6 +56,37 @@ This beat is an example, not a published prompt:
 
 For a close-up, name pore-level skin detail only in that shot. Use the six-part formula in [studio-image prompt craft](../../studio-image/references/prompt-craft.md#skin-texture-on-a-character-sheet-and-in-video).
 
+## Direct a face that says nothing
+
+This is the default for every readable face, not a special effect. Most people in a film read, wait, listen or think. Write four things for each shot:
+
+1. **The thought.** "She reads that the ferry closes." The movement follows from it.
+2. **One change, or two with a rest between them, in five seconds.** With three, the first one ran over its time and the second one was nearly gone.
+3. **The part that moves, the direction and the time.** "At 1.5 seconds one brow goes up and the other stays low." Not only "she doubts".
+4. **The end state.** Say what the face looks like in the last second.
+
+A background person gets one small thing too: a blink, a glance at a paper. In the plan of a film, all this goes into `action`.
+
+**What H3 Flash did**, in three takes of five seconds with one woman, close, on one seed. It is a first look and no proof:
+
+| Asked for | Result | Write |
+|---|---|---|
+| Brows drawn together, eyes narrow | Clear and natural | As it stands |
+| Doubt: one brow up, the other low, the head tilts a little | Clear and natural | As it stands |
+| A smile that she holds back | A full, warm smile for more than two seconds. Natural, but not held back | Use it for a real smile. For a trace of one, ask for less and test: "only the corners of her eyes crease" |
+| Lips pressed together and pulled to one side | Came, and looked a little like a smile | Pair it with drawn brows |
+| Worry after that smile | Nearly absent | Give it a shot of its own |
+| A hard swallow, the chin tightens | A large pout | Leave out the chin. Not solved yet |
+| Only the eyes glance down to the side, the head stays | The eyes went first, then the head turned with them | Good for a glance away. For the eyes alone, not solved yet |
+| Relief: eyes close, shoulders sink, breath out through the nose | A tired sigh, and the head turned away | Say what relaxes and where the eyes end |
+| A breath out through the nose, lips closed | The mouth opened, 2 of 2 | Leave the breath out when the lips must stay closed |
+
+The model makes small feelings large. **Ask for less than you want**, and give each one its own time. A frown in the first picture stays in the take, so [start from the face before the change](one-room-example.md#the-cast-twice).
+
+**Check it** on a sheet of the face alone, four pictures a second: does each change come at its time, is it the size you want, and does the face go back to rest?
+`ffmpeg -i clip.mp4 -vf "crop=430:480:180:20,fps=4,scale=384:-2,tile=5x4" -frames:v 1 face.png`, with the crop on the face of your shot. Then watch it once at normal speed.
+
+
 ## Test positions with one motion reference
 
 Keep three coordinates apart. The overhead map fixes room position. The camera move fixes viewpoint. The shot timecode fixes what the camera sees: who is in the foreground or background, whom each person faces and who speaks. Do not restate room position as screen left or right in the global layer; the repeated definition can conflict with the map. A reverse shot puts the other person's shoulder in the blurred foreground and names the subject's gaze, for example C2 looks toward C1 with C1's shoulder blurred at lower left, then C1 looks toward C2 with C2's shoulder blurred at lower right.

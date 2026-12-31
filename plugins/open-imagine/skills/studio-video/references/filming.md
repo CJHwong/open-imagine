@@ -43,7 +43,7 @@ including any retake. A request for one uninterrupted shot always has one camera
    Resolve conflicts before submitting. Ask if two required originals disagree.
 6. **Write one prompt.** Follow the [H3 prompt guide](h3-prompt-guide.md#several-shots-in-one-generation).
    Define identities, lighting, room, screen sides and initial prop state once. Give each view its own
-   camera, framing, action and gaze. Use one soundscape and stable speaker labels. Describe what must be
+   camera, framing, action and gaze, and each readable face [its small movements](source-direction.md#direct-a-face-that-says-nothing). Use one soundscape and stable speaker labels. Describe what must be
    true at the end. For a single shot omit all cut instructions.
 
 For example, the action section of a 124-frame scene at 24 fps can read as follows.
@@ -93,7 +93,7 @@ without renewed review.
 ## Check the result
 
 Watch every complete take and each assembled export at normal speed with sound. Check performance,
-timing and whether the action reads without the prompt. Compare faces, fabric, lighting, screen direction and props
+timing and whether the action reads without the prompt. Check each readable face alone: a blank face and an overdone one are both faults. Compare faces, fabric, lighting, screen direction and props
 on both sides of each cut. Compare fixed landmarks to the guide for camera travel. Locate the actual cut
 frame by frame. A requested timestamp can land early or late. Save measured in/out frames, keep the
 original, correct the edit if needed and verify the export against the agreed timing and any locked audio.

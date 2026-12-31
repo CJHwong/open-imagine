@@ -30,6 +30,9 @@ generation, explain the limit and recommend the longer route. Offer a shorter ve
   guide reduced to 32 × 18 and enlarged back. Keep enough detail for contacts. Write timed cuts in one
   prompt. Compare references side by side before submission. [Review every take and export](references/filming.md#check-the-result).
   Carry only an accepted ending into the next generation.
+- **Every face that a viewer can read.** Plan its small movements in every shot, without being asked and also when nobody speaks:
+  what the person thinks, one or two changes with a time, and which part of the face moves. Follow [a face that says nothing](references/source-direction.md#direct-a-face-that-says-nothing).
+  A person whose face stays blank looks fake. Leave out faces that are too small, turned away or meant to be still, such as a robot.
 
 ## Choose the path
 
@@ -54,7 +57,7 @@ Read the reference before you answer a request of this kind, also when the answe
 | A finished drawn or 3D film again with real people, or real pages on filmed monitors | Mark the parts, keep the pages and the sound, film the screens plain white | [remake.md](references/remake.md), with the order of work and three tools: `remake.py`, `screens.py`, `narrate.py` |
 | Many shots in one real-looking place, or a room, a desk or a light that changes between shots | Floor plan, a photo of each side, a table of shots, then the camera moves that hold | [one-room.md](references/one-room.md), and the [complete prompts](references/one-room-example.md) of an approved film |
 | A scene after a REAV or Foyege-style source | Settle a disputed cut frame by frame and write the evidence down. Call a prompt a reconstruction unless its author published it | [source-direction.md](references/source-direction.md) |
-| Acting in a close shot | Timed beats with visible changes in the face: start, peak, release | [source-direction.md](references/source-direction.md#direct-a-performance-beat-by-beat) |
+| Acting, 微表情, a face that looks blank or overacts | Timed beats with visible changes in the face: start, peak, release. The model makes small feelings big | With words: [source-direction.md](references/source-direction.md#direct-a-performance-beat-by-beat). Silent: [what H3 Flash did](references/source-direction.md#direct-a-face-that-says-nothing) |
 | A new hat or haircut, a face in another style, or a face that drifts after an extension | Keep identity, the wanted change and the pose apart. Go back to the last good part | [character-continuity.md](references/character-continuity.md) |
 | Two clips that must look like one take, or a choice between cuts | Overlap them and keep the shared part once. Compare several cuts in motion | [source-recast.md](references/source-recast.md), [moving-edit.md](references/moving-edit.md) |
 | A background that bends or splits | A short test that keeps the fault in view, against the rigid 3D guide | [source-recast.md](references/source-recast.md) |
