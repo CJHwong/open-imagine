@@ -22,12 +22,12 @@ Needs ffmpeg, numpy and Pillow.
 import argparse
 import json
 import subprocess
-from fractions import Fraction
 from functools import cache
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
+from safe_media import picture_facts, ready, write_film
 
 COARSE = 4  # the screen is found on every fourth pixel, and its corners on all of them
 WHITE = 0.72  # a pixel belongs to the screen from this share of the light at the marked point
@@ -44,20 +44,8 @@ HOLD = 0.3  # share of the clip before the camera moves on into the screen
 
 
 def facts(clip):
-    command = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=width,height,r_frame_rate",
-        "-of",
-        "json",
-        str(clip),
-    ]
-    stream = json.loads(subprocess.run(command, check=True, capture_output=True, text=True).stdout)["streams"][0]
-    return stream["width"], stream["height"], Fraction(stream["r_frame_rate"])
+    stream = picture_facts(clip)
+    return stream["width"], stream["height"], stream["rate"]
 
 
 def frames_of(clip, size, filters=()):
@@ -133,6 +121,8 @@ def smoothed(track):
 def follow(lights, point):
     """The corners of one screen in every frame, starting at a point on it."""
     column, row = point
+    if not (0 <= column < lights[0].shape[1] and 0 <= row < lights[0].shape[0]):
+        raise SystemExit(f"{column},{row} lies outside the picture of {lights[0].shape[1]}x{lights[0].shape[0]}")
     level = float(np.median(lights[0][max(row - 4, 0) : row + 5, max(column - 4, 0) : column + 5]))
     if level < DARK:
         raise SystemExit(f"{column},{row} is dark in the first frame. Give a point on the white screen")
@@ -324,8 +314,18 @@ def read_show(path, screens):
     show = json.loads(path.read_text())
     if len(show["screens"]) != screens:
         raise SystemExit(f"{path} has pages for {len(show['screens'])} screens, and the corners are of {screens}")
-    show["screens"] = [[(start, path.parent / name) for start, name in pages] for pages in show["screens"]]
+    show["screens"] = [sorted((start, path.parent / name) for start, name in pages) for pages in show["screens"]]
     return show
+
+
+def shown_frames(frames, tracks, show, rate):
+    """Every frame with its pages, as the bytes that ffmpeg reads."""
+    into = show.get("into")
+    for number, frame in enumerate(frames):
+        quads = [track[min(number, len(track) - 1)] for track in tracks]
+        pages = [page_at(entries, number / rate) for entries in show["screens"]]
+        pull = pull_at(number / max(len(frames) - 1, 1)) if into is not None else 0.0
+        yield composed(frame, quads, pages, into, pull).tobytes()
 
 
 def put(clip, corners_path, show_path, out, size):
@@ -334,35 +334,13 @@ def put(clip, corners_path, show_path, out, size):
     size = size or (width // 2 * 2, height // 2 * 2)
     tracks = fitted(found["screens"], (width, height), size)
     show = read_show(show_path, len(tracks))
+    if size[0] % 2 or size[1] % 2:
+        raise SystemExit(f"{size[0]}x{size[1]}: both sides of a film have to be even")
     fill = f"scale={size[0]}:{size[1]}:force_original_aspect_ratio=increase:flags=lanczos,crop={size[0]}:{size[1]}"
     frames = list(frames_of(clip, size, ["-vf", fill]))
-    command = [
-        "ffmpeg",
-        "-v",
-        "error",
-        "-y",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgb24",
-        "-s",
-        f"{size[0]}x{size[1]}",
-        "-r",
-        str(rate),
-        "-i",
-        "-",
-    ]
-    command += ["-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", str(out)]
-    writer = subprocess.Popen(command, stdin=subprocess.PIPE)
-    for number, frame in enumerate(frames):
-        quads = [track[min(number, len(track) - 1)] for track in tracks]
-        pages = [page_at(entries, number / rate) for entries in show["screens"]]
-        into = show.get("into")
-        pull = pull_at(number / max(len(frames) - 1, 1)) if into is not None else 0.0
-        writer.stdin.write(composed(frame, quads, pages, into, pull).tobytes())
-    writer.stdin.close()
-    if writer.wait():
-        raise SystemExit("ffmpeg could not write the clip")
+    command = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}"]
+    command += ["-r", rate, "-i", "-", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p"]
+    write_film(shown_frames(frames, tracks, show, rate), command, out)
     print(f"{out}: {len(frames)} frames, {len(tracks)} screens")
 
 
@@ -389,16 +367,17 @@ def main(arguments=None):
     place.add_argument("--corners", action="append", type=quad_of)
     look.add_argument("--locked", action="store_true")
     show = steps.add_parser("put")
-    for name in ("clip", "corners", "show", "out"):
+    for name in ("clip", "corners_file", "show", "out"):
         show.add_argument(name, type=Path)
     show.add_argument("--size", type=lambda text: pair(text, "x"))
     options = parser.parse_args(arguments)
+    ready(options.out, *(getattr(options, name, None) for name in ("clip", "corners_file", "show")))
     if options.step == "find" and options.corners:
         keep(options.clip, options.out, facts(options.clip)[:2], options.corners)
     elif options.step == "find":
         find(options.clip, options.out, options.at, options.locked)
     else:
-        put(options.clip, options.corners, options.show, options.out, options.size)
+        put(options.clip, options.corners_file, options.show, options.out, options.size)
 
 
 if __name__ == "__main__":

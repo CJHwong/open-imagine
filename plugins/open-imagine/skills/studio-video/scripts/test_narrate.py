@@ -148,6 +148,42 @@ class Narrate(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "are needed"):
             narrate.part(take, 60)
 
+    def test_a_short_bed_loses_no_line(self):
+        self.wav("line.wav", tone(2))
+        lines = self.note("lines.json", [{"take": "line.wav", "at": 6, "latest": 9}])
+        _, said = said_by(narrate.mix, lines, self.root / "mix.wav", self.wav("bed.wav", silence(4)), None, 0.4, 1.15)
+        self.assertIn("longer than the bed", said)
+        self.assertGreater(self.loudness(narrate.read(self.root / "mix.wav"), 6.2, 7.8), -30)
+
+    def test_a_separated_track_of_another_length_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "has 5.0 s and"):
+            narrate.bed(
+                self.wav("a.wav", tone(5)), self.wav("b.wav", tone(3)), self.note("h.json", []), self.root / "o.wav", 0
+            )
+
+    def test_the_order_of_the_list_does_not_matter(self):
+        self.wav("line.wav", tone(1))
+        lines = [{"take": "line.wav", "at": at, "latest": at + 2} for at in (10, 2)]
+        placed, _ = said_by(narrate.lay_lines, lines, self.root, 0.4, 1.15)
+        self.assertEqual([begin for begin, _ in placed], [2, 10])
+
+    def test_a_scene_without_a_fade_and_a_very_short_take_work(self):
+        self.assertEqual(narrate.scenes([{"take": "x", "from": 0, "to": 5, "level": -29}])[0]["fade"], narrate.FADE)
+        self.assertGreater(len(narrate.tightened(tone(0.03), 0.4)), 0)
+
+    def test_a_missing_take_and_an_empty_list_are_named(self):
+        with self.assertRaisesRegex(SystemExit, "nothing.wav.*No such file"):
+            narrate.read(self.root / "nothing.wav")
+        with self.assertRaisesRegex(SystemExit, "has no lines"):
+            narrate.mix(self.note("none.json", []), self.root / "mix.wav", None, None, 0.4, 1.15)
+
+    def test_the_bed_is_never_overwritten(self):
+        self.wav("line.wav", tone(1))
+        bed = self.wav("bed.wav", silence(4))
+        lines = self.note("lines.json", [{"take": "line.wav", "at": 1, "latest": 3}])
+        with self.assertRaisesRegex(SystemExit, "is also an input"):
+            said_by(narrate.mix, lines, bed, bed, None, 0.4, 1.15)
+
 
 if __name__ == "__main__":
     unittest.main()

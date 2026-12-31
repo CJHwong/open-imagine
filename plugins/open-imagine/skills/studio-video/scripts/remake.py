@@ -15,7 +15,6 @@ Needs ffmpeg and Pillow.
 """
 
 import argparse
-import contextlib
 import json
 import subprocess
 import sys
@@ -23,7 +22,10 @@ from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
 
+from safe_media import picture_facts, ready, run, write_film
+
 PAGE = Path(__file__).resolve().parent.parent / "assets" / "mark-film.html"
+MADE = "<title>Mark the parts to remake</title>"  # how the tool knows a page of its own
 THUMB_EVERY = 2  # seconds between two small pictures on the timeline
 SMALL = (480, 270)
 SAME = 6.0  # mean difference of 255. Two passes through H.264 stayed below 2.5 in a film of eight minutes
@@ -36,34 +38,13 @@ MATRIX = {
 ACROSS = 3  # pairs in one row of the sheet of cuts
 
 
-def output(*command):
-    return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
-
-
 def facts(film):
     """Size, frame rate, number of frames and colour tags of the picture."""
-    fields = "width,height,r_frame_rate,nb_read_packets,color_space,color_primaries,color_transfer,color_range"
-    command = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-count_packets",
-        "-show_entries",
-        f"stream={fields}",
-        "-of",
-        "json",
-        str(film),
-    ]
-    stream = json.loads(output(*command))["streams"][0]
+    colours = ("color_space", "color_primaries", "color_transfer", "color_range")
+    stream = picture_facts(film, "nb_read_packets", *colours, count=True)
     # A film in full range has to stay there: a detour through the short range makes every picture paler.
     pixels = "yuvj420p" if stream.get("color_range") == "pc" else "yuv420p"
-    return stream | {
-        "rate": Fraction(stream["r_frame_rate"]),
-        "frames": int(stream["nb_read_packets"]),
-        "pixels": pixels,
-    }
+    return stream | {"frames": int(stream["nb_read_packets"]), "pixels": pixels}
 
 
 def read_parts(path, film):
@@ -75,8 +56,13 @@ def read_parts(path, film):
     parts.sort(key=lambda part: part["first"])
     end = 0
     for part in parts:
-        if not end <= part["first"] < part["last"] <= film["frames"]:
-            raise SystemExit(f"{part['from']} to {part['to']} overlaps another part or leaves the film")
+        name = f"The part from {part['from']} to {part['to']}"
+        if part["last"] <= part["first"]:
+            raise SystemExit(f"{name} is shorter than one frame")
+        if part["first"] < end:
+            raise SystemExit(f"{name} overlaps the part before it")
+        if part["first"] < 0 or part["last"] > film["frames"]:
+            raise SystemExit(f"{name} leaves the film, which has {float(film['frames'] / film['rate']):.2f} s")
         end = part["last"]
     return parts
 
@@ -140,9 +126,12 @@ def film_frames(source, parts, film, first, last):
 def lay(source, parts_path, out, only=None):
     film = facts(source)
     parts = read_parts(parts_path, film)
+    ready(out, source, *(part["clip"] for part in parts))
     first, last = (
         (min(round(second * film["rate"]), film["frames"]) for second in only) if only else (0, film["frames"])
     )
+    if not 0 <= first < last:
+        raise SystemExit("--only needs a start inside the film and an end after it")
     sound = [] if only else ["-i", str(source), "-map", "0:v", "-map", "1:a?", "-c:a", "copy"]
     command = [
         "ffmpeg",
@@ -177,18 +166,7 @@ def lay(source, parts_path, out, only=None):
     }
     for option, key in tags.items():
         command += [option, film[key]] if film.get(key, "unknown") != "unknown" else []
-    writer = subprocess.Popen([*command, str(out)], stdin=subprocess.PIPE)
-    try:
-        for frame in film_frames(source, parts, film, first, last):
-            writer.stdin.write(frame)
-    except BaseException:
-        writer.kill()
-        writer.communicate()
-        out.unlink(missing_ok=True)  # half a film looks like a finished one
-        raise
-    writer.stdin.close()
-    if writer.wait():
-        raise SystemExit("ffmpeg could not write the film")
+    write_film(film_frames(source, parts, film, first, last), command, out)
     covered = [max(min(part["last"], last) - max(part["first"], first), 0) for part in parts]
     print(
         f"{out}: {sum(map(bool, covered))} new shots, {float(sum(covered) / film['rate']):.1f} of {float((last - first) / film['rate']):.1f} s"
@@ -209,14 +187,10 @@ def pictures(film, numbers):
 
 def sound_of(film):
     """The MD5 of the sound as it is stored, or nothing for a silent film."""
-    streams = output(
-        "ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(film)
-    )
-    return (
-        output("ffmpeg", "-v", "error", "-i", str(film), "-map", "0:a", "-c", "copy", "-f", "md5", "-")
-        if streams
-        else ""
-    )
+    look = ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", film]
+    if not run(look, film).strip():
+        return b""
+    return run(["ffmpeg", "-v", "error", "-i", film, "-map", "0:a", "-c", "copy", "-f", "md5", "-"], film)
 
 
 def untouched(parts, count):
@@ -247,6 +221,9 @@ def draw_joins(cuts, shown, rate, out):
 
 
 def check(source, new, parts_path, joins):
+    if joins.suffix.lower() not in (".jpg", ".jpeg", ".png"):
+        raise SystemExit(f"{joins} has to end in .jpg or .png")
+    ready(joins, source, new, parts_path)
     old_facts, new_facts = facts(source), facts(new)
     parts = read_parts(parts_path, old_facts)
     count = min(old_facts["frames"], new_facts["frames"])
@@ -257,19 +234,18 @@ def check(source, new, parts_path, joins):
         before, after = pool.map(lambda job: pictures(*job), jobs)
     same_sound = sound_of(source) == sound_of(new)
     worst = max(((difference(before[number], after[number]), number) for number in pages), default=(0.0, 0))
-    draw_joins(cuts, after, old_facts["rate"], joins) if cuts else None
+    same_count = old_facts["frames"] == new_facts["frames"]
+    where = f"largest difference {worst[0]:.2f} at {float(worst[1] / old_facts['rate']):.2f} s"
     results = {
-        f"frames: {old_facts['frames']} before, {new_facts['frames']} after": old_facts["frames"]
-        == new_facts["frames"],
-        "sound: the same stream" if same_sound else "sound: another stream": same_sound,
-        f"untouched: {len(pages)} frames, largest difference {worst[0]:.2f} at {float(worst[1] / old_facts['rate']):.2f} s": worst[
-            0
-        ]
-        <= SAME,
+        f"frames: {old_facts['frames']} before, {new_facts['frames']} after": same_count,
+        f"sound: {'the same' if same_sound else 'another'} stream": same_sound,
+        f"untouched: {len(pages)} frames, {where}": worst[0] <= SAME,
     }
     for line, good in results.items():
         print("ok  " if good else "BAD ", line)
-    print(f"Look at {joins}: {len(cuts)} cuts. This check does not see the film in motion.")
+    if cuts:
+        draw_joins(cuts, after, old_facts["rate"], joins)
+        print(f"Look at {joins}: {len(cuts)} cuts. This check does not see the film in motion.")
     return all(results.values())
 
 
@@ -277,7 +253,13 @@ def mark(source, folder, lines, ideas):
     """A page with a small copy of the film. The producer marks parts there and copies one text back."""
     film = facts(source)
     seconds = float(film["frames"] / film["rate"])
-    (folder / "thumbs").mkdir(parents=True, exist_ok=True)
+    copy, page, thumbs = folder / "film.mp4", folder / "index.html", folder / "thumbs"
+    if (copy.exists() or thumbs.exists()) and not (page.exists() and MADE in page.read_text()):
+        raise SystemExit(f"{folder} holds other files. Give the page a folder of its own")
+    ready(copy, source)
+    thumbs.mkdir(exist_ok=True)
+    for old in thumbs.glob("[0-9]*.jpg"):  # of a longer film that was marked here before
+        old.unlink()
     small = [
         "-vf",
         "scale=-2:720",
@@ -294,9 +276,9 @@ def mark(source, folder, lines, ideas):
         "-movflags",
         "+faststart",
     ]
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), *small, str(folder / "film.mp4")], check=True)
-    thumbs = ["-vf", f"fps=1/{THUMB_EVERY},scale=164:-2", "-q:v", "4", str(folder / "thumbs" / "%04d.jpg")]
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), *thumbs], check=True)
+    run(["ffmpeg", "-v", "error", "-y", "-i", source, *small, copy], source)
+    pictures_of = ["-vf", f"fps=1/{THUMB_EVERY},scale=164:-2", "-q:v", "4", thumbs / "%04d.jpg"]
+    run(["ffmpeg", "-v", "error", "-y", "-i", source, *pictures_of], source)
     data = {
         "film": str(source),
         "duration": seconds,
@@ -305,10 +287,10 @@ def mark(source, folder, lines, ideas):
         "lines": lines,
         "ideas": ideas,
     }
-    data["thumbs"] = len(list((folder / "thumbs").glob("*.jpg")))
+    data["thumbs"] = len(list(thumbs.glob("*.jpg")))
     text = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    (folder / "index.html").write_text(PAGE.read_text().replace("/*DATA*/null", text))
-    print(f"Open {folder / 'index.html'}. {len(ideas)} suggestions, {len(lines)} lines of narration.")
+    page.write_text(PAGE.read_text().replace("/*DATA*/null", text))
+    print(f"Open {page}. {len(ideas)} suggestions, {len(lines)} lines of narration.")
 
 
 def rows(path):
@@ -340,5 +322,4 @@ def main(arguments=None):
 
 
 if __name__ == "__main__":
-    with contextlib.suppress(BrokenPipeError):
-        sys.exit(main())
+    sys.exit(main())

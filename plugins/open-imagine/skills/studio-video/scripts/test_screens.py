@@ -147,6 +147,56 @@ class Screens(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "pages for 2 screens"):
             screens.read_show(self.show, 1)
 
+    def test_pages_in_any_order_show_by_their_second(self):
+        self.show.write_text(json.dumps({"screens": [[[1.0, "green.png"], [0, "blue.png"]]]}))
+        pages = screens.read_show(self.show, 1)["screens"][0]
+        self.assertEqual(screens.page_at(pages, 1.5).getpixel((5, 5)), (0, 200, 60))
+
+    def test_a_clip_that_is_stored_lying_down_has_its_shown_size(self):
+        write_clip(self.clip, [room() for _ in range(3)])
+        turned = self.root / "turned.mp4"
+        command = [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-display_rotation:v:0",
+            "90",
+            "-i",
+            str(self.clip),
+            "-c",
+            "copy",
+            str(turned),
+        ]
+        subprocess.run(command, check=True)
+        self.assertEqual(screens.facts(turned)[:2], (180, 320))
+
+    def test_the_take_is_never_overwritten(self):
+        write_clip(self.clip, [room() for _ in range(3)])
+        before = self.clip.read_bytes()
+        self.pages()
+        with self.assertRaisesRegex(SystemExit, "is also an input"):
+            screens.main(["put", str(self.clip), str(self.corners), str(self.show), str(self.clip)])
+        self.assertEqual(self.clip.read_bytes(), before)
+
+    def test_corners_by_hand_and_pages_through_the_command_line(self):
+        write_clip(self.clip, [room() for _ in range(3)])
+        self.pages()
+        found = self.root / "fresh" / "corners.json"
+        by_hand = [
+            text
+            for quad in (LEFT, RIGHT)
+            for text in ("--corners", ",".join(str(value) for corner in quad for value in corner))
+        ]
+        quiet(screens.main, ["find", str(self.clip), str(found), *by_hand])
+        quiet(screens.main, ["put", str(self.clip), str(found), str(self.show), str(self.out), "--size", "640x360"])
+        self.assertEqual(screens.facts(self.out)[:2], (640, 360))
+        with self.assertRaisesRegex(SystemExit, "even"):
+            screens.main(["put", str(self.clip), str(found), str(self.show), str(self.out), "--size", "641x361"])
+
+    def test_a_point_outside_the_picture_is_named(self):
+        with self.assertRaisesRegex(SystemExit, "outside the picture"):
+            screens.follow([np.zeros((180, 320), np.uint8)], (900, 20))
+
 
 if __name__ == "__main__":
     unittest.main()

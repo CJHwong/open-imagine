@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -146,6 +147,62 @@ class Remake(unittest.TestCase):
         self.assertIn("the desk", page)
         self.assertTrue((folder / "film.mp4").exists())
         self.assertTrue(list((folder / "thumbs").glob("*.jpg")))
+
+    def test_the_film_is_never_its_own_result(self):
+        copy = self.root / "copy.mp4"
+        shutil.copy(self.film, copy)
+        with self.assertRaisesRegex(SystemExit, "is also an input"):
+            quiet(remake.lay, copy, self.parts, copy)
+        self.assertEqual(copy.read_bytes(), self.film.read_bytes())
+
+    def test_a_failed_run_keeps_the_film_that_was_there(self):
+        short, out = self.root / "short2.json", self.root / "kept.mp4"
+        short.write_text(json.dumps([{"clip": "clip.mp4", "from": 0.25, "to": 1.75}]))
+        out.write_bytes(b"an earlier film")
+        with self.assertRaises(SystemExit):
+            quiet(remake.lay, self.film, short, out)
+        self.assertEqual(out.read_bytes(), b"an earlier film")
+        self.assertEqual(list(self.root.glob("*.part.*")), [])
+
+    def test_a_writer_that_stops_ends_with_an_error(self):
+        with self.assertRaisesRegex(SystemExit, "could not write"):
+            quiet(remake.lay, self.film, self.parts, self.root / "film.unknown")
+
+    def test_a_missing_folder_is_made(self):
+        out = self.root / "fresh" / "deep" / "part.mp4"
+        quiet(remake.lay, self.film, self.parts, out, (0, 0.25))
+        self.assertTrue(out.exists())
+
+    def test_seconds_in_the_wrong_order_are_refused(self):
+        with self.assertRaisesRegex(SystemExit, "--only"):
+            quiet(remake.lay, self.film, self.parts, self.root / "wrong-order.mp4", (1, 0.5))
+
+    def test_the_page_never_takes_the_folder_of_the_film(self):
+        folder = self.root / "own"
+        folder.mkdir()
+        shutil.copy(self.film, folder / "film.mp4")
+        with self.assertRaisesRegex(SystemExit, "folder of its own"):
+            quiet(remake.mark, folder / "film.mp4", folder, [], [])
+        self.assertEqual((folder / "film.mp4").read_bytes(), self.film.read_bytes())
+
+    def test_a_second_page_has_no_pictures_of_the_first(self):
+        folder = self.root / "again"
+        quiet(remake.mark, self.film, folder, [], [])
+        (folder / "thumbs" / "0099.jpg").write_bytes(b"old")
+        quiet(remake.mark, self.film, folder, [], [])
+        self.assertFalse((folder / "thumbs" / "0099.jpg").exists())
+
+    def test_a_film_that_is_stored_lying_down_stays_upright(self):
+        tall, out = self.root / "tall.mp4", self.root / "tall-new.mp4"
+        ffmpeg("-display_rotation:v:0", 90, "-i", self.film, "-c", "copy", tall)
+        quiet(remake.lay, tall, self.parts, out)
+        self.assertEqual([remake.facts(out)[side] for side in ("width", "height")], [180, 320])
+        good, said = quiet(remake.check, tall, out, self.parts, self.root / "tall.jpg")
+        self.assertTrue(good, said)
+
+    def test_a_missing_film_is_named(self):
+        with self.assertRaisesRegex(SystemExit, "nothing.mp4.*No such file"):
+            remake.facts(self.root / "nothing.mp4")
 
 
 if __name__ == "__main__":

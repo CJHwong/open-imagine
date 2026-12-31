@@ -54,9 +54,9 @@ take of 帳單 comes back as 藏單, and it is right. In the film 20 of 109 line
 [`narrate.py`](../../studio-video/scripts/narrate.py) does this for the whole list and prints every line that starts late or ends late:
 
 ```bash
-RUN="uv run -q --no-project --python 3.12 --with numpy python <studio-video>/scripts/narrate.py"
-$RUN bed film.wav no_vocals.wav heard.json bed.wav --music-until 18.6   # the film without its old voice
-$RUN mix lines.json mix.wav --bed bed.wav --score score.json --pause 0.2
+narrate() { uv run -q --no-project --python 3.12 --with numpy python "<studio-video>/scripts/narrate.py" "$@"; }
+narrate bed film.wav no_vocals.wav heard.json bed.wav --music-until 18.6   # the film without its old voice
+narrate mix lines.json mix.wav --bed bed.wav --score score.json --pause 0.2
 ```
 
 1. Cut the silence at both ends. Shorten long pauses inside: to 0.4 seconds for a calm voice, to 0.2 for a hurried one.

@@ -23,6 +23,7 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+from safe_media import ready, run
 
 RATE = 48000
 STEP = RATE // 50  # 20 ms
@@ -37,6 +38,7 @@ PRESS = (
     "acompressor=threshold=-26dB:ratio=3:attack=15:release=400"  # loud single notes of a slow piece stand out otherwise
 )
 CEILING = 0.89  # -1 dB
+FADE = 3  # seconds of crossfade when a scene does not say
 FADE_OUT = 4  # seconds, where no piece follows
 OLD_VOICE, ROOM = 0.2, 0.9  # what stays of the separated sound under an old line, and the room sound over it
 SPAN = 1.2  # seconds of room sound that are repeated
@@ -45,9 +47,7 @@ HOLE = 8  # dB. A second of music that falls this much below the piece sounds li
 
 def read(path, *filters):
     command = ["ffmpeg", "-v", "error", "-i", str(path), *filters, "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"]
-    return (
-        np.frombuffer(subprocess.run(command, capture_output=True, check=True).stdout, np.float32).reshape(-1, 2).copy()
-    )
+    return np.frombuffer(run(command, path), np.float32).reshape(-1, 2).copy()
 
 
 def write(sound, path, *filters):
@@ -91,7 +91,7 @@ def tightened(line, pause):
     """The line without the silence at its ends and with no pause longer than this one."""
     spoken = voiced(line)
     if not spoken.any():
-        raise SystemExit("A take is silent")
+        raise SystemExit("A take is silent or shorter than 20 ms")
     first, last = np.flatnonzero(spoken)[[0, -1]]
     keep, quiet = [], 0
     for number in range(max(first - 2, 0), min(last + 6, len(spoken))):
@@ -99,9 +99,9 @@ def tightened(line, pause):
         if quiet <= pause * 50:
             keep.append(line[number * STEP : (number + 1) * STEP])
     out = np.concatenate(keep)
-    soft = RATE // 100
-    out[:soft] *= np.linspace(0, 1, soft, dtype=np.float32)[:, None]
-    out[-4 * soft :] *= np.linspace(1, 0, 4 * soft, dtype=np.float32)[:, None]
+    into, away = min(RATE // 100, len(out)), min(RATE // 25, len(out))
+    out[:into] *= np.linspace(0, 1, into, dtype=np.float32)[:, None]
+    out[-away:] *= np.linspace(1, 0, away, dtype=np.float32)[:, None]
     return out
 
 
@@ -138,7 +138,7 @@ def evened(sound):
 def lay_lines(lines, folder, pause, fastest):
     """Every line with its start. A line that does not fit goes faster first, and then moves the next one."""
     placed, free = [], 0.0
-    for line in lines:
+    for line in sorted(lines, key=lambda line: line["at"]):
         sound = tightened(read(folder / line["take"]), pause)
         begin = max(line["at"], free)
         room = max(line["latest"] - begin, 0.1)
@@ -159,6 +159,7 @@ def report(line, begin, seconds, speed):
 
 def scenes(score):
     """The start, the end and both fades of every piece. Where two scenes touch, half of the crossfade lies on each side."""
+    score = sorted(({"fade": FADE} | piece for piece in score), key=lambda piece: piece["from"])
     placed = []
     for number, piece in enumerate(score):
         before = score[number - 1] if number else None
@@ -202,9 +203,16 @@ def show_changes(music, placed):
 def mix(lines_path, out, bed, score_path, pause, fastest):
     lines = json.loads(lines_path.read_text())
     score = scenes(json.loads(score_path.read_text())) if score_path else []
+    if not lines:
+        raise SystemExit(f"{lines_path} has no lines")
+    ready(out, lines_path, bed, score_path)
     voices = lay_lines(lines, lines_path.parent, pause, fastest)
     ends = [begin + len(sound) / RATE for begin, sound in voices] + [piece["end"] for piece in score]
     whole = read(bed) if bed else np.zeros((round((max(ends) + 0.5) * RATE), 2), np.float32)
+    missing = round(max(ends) * RATE) - len(whole)
+    if missing > 0:  # a line or a piece must not vanish because the film is shorter
+        print(f"The sound is {missing / RATE:.1f} s longer than the bed. Look at the last lines")
+        whole = np.concatenate([whole, np.zeros((missing, 2), np.float32)])
     voice, music = np.zeros_like(whole), np.zeros_like(whole)
     for begin, sound in voices:
         add(voice, sound, begin)
@@ -250,6 +258,11 @@ def room_sound(film, share):
 def bed(film_path, separated_path, heard_path, out, music_until):
     film, separated = read(film_path), read(separated_path)
     count = min(len(film), len(separated))
+    if abs(len(film) - len(separated)) > RATE // 2:
+        raise SystemExit(
+            f"{film_path} has {len(film) / RATE:.1f} s and {separated_path} has {len(separated) / RATE:.1f} s"
+        )
+    ready(out, film_path, separated_path, heard_path)
     share = spoken_share(json.loads(heard_path.read_text()), count)
     piece = room_sound(film[:count], share)
     room = np.tile(piece, (count // len(piece) + 1, 1))[:count] * ROOM

@@ -20,16 +20,16 @@ This order would have saved most of the repairs. In the film the first test came
 | 8. Sound | Only now a new voice and a new score: `narrate.py` | A short test for each wish, then the whole |
 
 ```bash
-RUN="uv run -q --no-project --python 3.12 --with numpy --with pillow python <skill-dir>/scripts"
-$RUN/remake.py mark  old.mp4 mark/ --lines heard.json --ideas ideas.json      # open mark/index.html from the disk
-$RUN/screens.py find 06-shots/desk/v001/clip.mp4 work/desk.json --at 480,380 --at 950,380
-$RUN/screens.py put  06-shots/desk/v001/clip.mp4 work/desk.json work/desk-show.json 06-shots/desk/v001/pages.mp4 --size 1920x1080
-$RUN/remake.py lay   old.mp4 07-edit/parts.json work/part.mp4 --only 18 25   # one join, in seconds
-$RUN/remake.py lay   old.mp4 07-edit/parts.json 08-exports/new.mp4
-$RUN/remake.py check old.mp4 08-exports/new.mp4 07-edit/parts.json work/joins.jpg
+tool() { uv run -q --no-project --python 3.12 --with numpy --with pillow python "<skill-dir>/scripts/$1" "${@:2}"; }
+tool remake.py mark  old.mp4 mark/ --lines heard.json --ideas ideas.json      # open mark/index.html from the disk
+tool screens.py find 06-shots/desk/v001/clip.mp4 work/desk.json --at 480,380 --at 950,380
+tool screens.py put  06-shots/desk/v001/clip.mp4 work/desk.json work/desk-show.json 06-shots/desk/v001/pages.mp4 --size 1920x1080
+tool remake.py lay   old.mp4 07-edit/parts.json work/part.mp4 --only 18 25   # one join, in seconds
+tool remake.py lay   old.mp4 07-edit/parts.json 08-exports/new.mp4
+tool remake.py check old.mp4 08-exports/new.mp4 07-edit/parts.json work/joins.jpg
 ```
 
-`--help` of each tool shows its files. In zsh write `${=RUN}`.
+`--help` of each tool shows its files. A tool never writes over its input, and a result gets its name only when it is whole.
 
 ## Agree what stays
 
@@ -59,6 +59,9 @@ The original shows one place from many sides, and often not the same way twice. 
 
 - **The camera is locked and something happens at the wrong speed:** cut inside the take. The lights faded out over a second. A cut from a bright frame to
   a dark one gave the switch.
+- **Out of a screen is the way in, played backwards.** Put the pages on the move first, then turn the finished clip around with `ffmpeg -vf reverse`. One take gave both.
+- **A still shot can run backwards too**, so that its last frame is the first frame of the camera move that follows. Then no cut shows between them.
+  This holds only where nothing moves in one direction, such as a desk with people far away.
 - **An empty room can run slower.** Half speed was invisible where nothing moves.
 - Look at the two frames on both sides of every cut on one sheet: `remake.py check` draws it. It finds a wrong shot at once.
 
