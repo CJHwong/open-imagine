@@ -51,7 +51,8 @@ Read the reference before you answer a request of this kind, also when the answe
 |---|---|---|
 | Lip sync, exact or translated words, a line in the wrong mouth | Check the recording first, then let it drive the mouth on H3 Flash (`"role": "drive"`). A voice sample gives only the timbre. Watch the speaker and the silent listener | [source-recast.md](references/source-recast.md), [motion-control.md](references/motion-control.md) |
 | New actors in existing footage | Keep the original sound and camera. After a join, check everybody in the frame, not only the leads | [source-recast.md](references/source-recast.md) |
-| A finished drawn or 3D film again with real people, or real pages on filmed monitors | Mark the parts, draw each side of the room, film the screens plain white | [remake.md](references/remake.md) |
+| A finished drawn or 3D film again with real people, or real pages on filmed monitors | Mark the parts, keep the pages and the sound, film the screens plain white | [remake.md](references/remake.md) |
+| Many shots in one real-looking place, or a room, a desk or a light that changes between shots | Floor plan, a photo of each side, a table of shots, then the camera moves that hold | [one-room.md](references/one-room.md) |
 | A scene after a REAV or Foyege-style source | Settle a disputed cut frame by frame and write the evidence down. Call a prompt a reconstruction unless its author published it | [source-direction.md](references/source-direction.md) |
 | Acting in a close shot | Timed beats with visible changes in the face: start, peak, release | [source-direction.md](references/source-direction.md#direct-a-performance-beat-by-beat) |
 | A new hat or haircut, a face in another style, or a face that drifts after an extension | Keep identity, the wanted change and the pose apart. Go back to the last good part | [character-continuity.md](references/character-continuity.md) |

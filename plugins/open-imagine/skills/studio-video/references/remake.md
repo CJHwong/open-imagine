@@ -7,25 +7,15 @@ New actors in footage of real people are something else: [source recast](source-
 ## Agree what stays
 
 1. **Let the producer mark the parts.** Make a local page with the film, a button for start and end, and a note for each part. It gives back one
-   text to paste. This was faster than a list of time codes, and it found scenes that the plan had missed.
+   text to paste. The first test had followed the agent's own list, and the producer missed scenes in it.
 2. **Full-screen pages stay original.** A video model cannot write a page. Film only what stands around the screen.
 3. **The sound stays**, unless the producer says otherwise. Then film every take without sound.
 4. Name the license of the video model before the first render.
 
-## Draw the place before the first shot
+## Settle the room before the first shot
 
-Make a floor plan and one picture of **each side** of the room, and have the producer approve them. Write down:
-
-- which way the main desk faces, and where it stands in the room;
-- what a camera sees behind the face, behind the screen and beside the desk;
-- who sits where, and which side the light comes from.
-
-Then give each shot a row: camera position, the side it sees, and the reference picture for that side. Before each request, check the
-reference against that row. In the film three wide shots had to be made again, because the desk faced the wall in the wide shots and the
-windows in all the others. Faces also stood in front of the wrong side.
-
-- One real-looking picture of the empty room is the base for every wide shot: morning, dusk and night are edits of that one picture.
-- Say what the hands do in every shot where they are near a keyboard, a mouse or a note.
+The original shows one place from many sides, and often not the same way twice. Decide the layout once and check every shot against it:
+[one real room](one-room.md). A film that is remade has one more trap: the shots that stay, such as the view of the desk, already fix which way the desk faces.
 
 ## Real pages on filmed monitors
 
