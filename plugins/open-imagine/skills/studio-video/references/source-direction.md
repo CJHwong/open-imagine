@@ -67,19 +67,22 @@ This is the default for every readable face, not a special effect. Most people i
 
 A background person gets one small thing too: a blink, a glance at a paper. In the plan of a film, all this goes into `action`.
 
-**What H3 Flash did**, in three takes of five seconds with one woman, close, on one seed. It is a first look and no proof:
+**What H3 Flash did**, in three takes of five seconds and five of three seconds, with one woman, close, on one seed. It is a first look and no proof:
 
 | Asked for | Result | Write |
 |---|---|---|
 | Brows drawn together, eyes narrow | Clear and natural | As it stands |
 | Doubt: one brow up, the other low, the head tilts a little | Clear and natural | As it stands |
-| A smile that she holds back | A full, warm smile for more than two seconds. Natural, but not held back | Use it for a real smile. For a trace of one, ask for less and test: "only the corners of her eyes crease" |
+| A smile that she holds back, with two other changes | A full, warm smile for more than two seconds | Ask for the trace alone, in a take of its own: "only the outer corners of her eyes crease, very faintly, while her mouth stays closed". That gave a small, natural smile |
 | Lips pressed together and pulled to one side | Came, and looked a little like a smile | Pair it with drawn brows |
 | Worry after that smile | Nearly absent | Give it a shot of its own |
-| A hard swallow, the chin tightens | A large pout | Leave out the chin. Not solved yet |
-| Only the eyes glance down to the side, the head stays | The eyes went first, then the head turned with them | Good for a glance away. For the eyes alone, not solved yet |
+| A hard swallow, the chin tightens | A large pout | Leave out the chin and hold the head (below): the throat tightened a little, at the right second. A clear swallow never came |
+| Only the eyes glance down, the head stays | The head turned with them, 2 of 2 | Hold the head (below): the eyes went down, waited and came back, and the head only dipped a little |
 | Relief: eyes close, shoulders sink, breath out through the nose | A tired sigh, and the head turned away | Say what relaxes and where the eyes end |
 | A breath out through the nose, lips closed | The mouth opened, 2 of 2 | Leave the breath out when the lips must stay closed |
+
+**Hold the head** with the same photo as the first and the last keyframe, for a take of three seconds. Without the last one she turned to her monitor in 2 of 3 short takes, although the prompt said that her
+head stays still. The words "her eyes are on the screen" may have caused it, because her photo looked past the screen. Those words left the prompt in the same step, so the share of each is unknown.
 
 The model makes small feelings large. **Ask for less than you want**, and give each one its own time. A frown in the first picture stays in the take, so [start from the face before the change](one-room-example.md#the-cast-twice).
 
