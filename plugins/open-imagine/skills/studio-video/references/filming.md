@@ -17,10 +17,15 @@ including any retake. A request for one uninterrupted shot always has one camera
 3. **Make the look independently.** Use the studio-image skill for original stills. For live action,
    start from the cast portraits, real materials, light sources and a written description of the view.
    Keep the floor plan and 3D renders out of the still model's image inputs. Check against them afterward.
+   One exception: a room whose layout has to hold through many shots. There an edit gets a real-looking picture for the look and
+   the 3D frame for the places, as in [one real room](one-room.md#prepare-the-room-in-this-order).
    Make the opening before the action. For the ending, use the actor portrait and the new photographic
    setting as needed, changing the viewpoint and pose to show the intended final beat. Inspect both at
    full size for believable cloth, skin, wear, contact shadows, gaze and placement. Repair the still
    before spending a video take. For animation use the same process in the requested visual style.
+   **In a room that is held by a photo for each view, the photo wins over the rest of this list.** A still view needs its photo as
+   the first keyframe. A camera move needs the first and the last keyframe. A face needs the portrait and the photo of the wall behind.
+   Leave out the guide, the map and the ending frame there, and film each view alone, because several views in one take moved desks and windows.
 4. **Prepare motion separately.** [Simplify the rehearsal](blockout.md#prepare-the-camera-guide).
    Preserve timing and enlarge the grayscale copy back to the source size. Increase detail if hands,
    contact or small objects disappear. Map each figure by position and action. Keep the color originals.

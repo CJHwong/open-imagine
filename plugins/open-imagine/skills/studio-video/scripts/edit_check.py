@@ -104,7 +104,7 @@ def finding(check, result, evidence, shot=None, value=None):
     return record
 
 
-def check_clip(root, shot):
+def check_clip(root, shot, held=frozenset()):
     path = root / shot["clip"]
     start, seconds, name = shot.get("clip_in", 0), shot["duration"], shot["id"]
     length, _ = probe(path)
@@ -133,7 +133,7 @@ def check_clip(root, shot):
     findings.append(
         finding(
             "freeze",
-            "fail" if frozen else "pass",
+            "fail" if frozen and name not in held else "pass",
             f"picture still for over {FREEZE_SECONDS} s from {float(frozen[0]):.2f} s into the slot"
             if frozen
             else f"no still run over {FREEZE_SECONDS} s",
@@ -231,7 +231,7 @@ def film_length(edit):
     return max(ends + [title["end"] for title in edit.get("titles", [])])
 
 
-def check_export(path, total):
+def check_export(path, total, silent=False):
     length, streams = probe(path)
     findings = [
         finding(
@@ -241,7 +241,7 @@ def check_export(path, total):
         ),
         finding(
             "export_audio",
-            "pass" if "audio" in streams else "fail",
+            "pass" if ("audio" in streams) != silent else "fail",
             "has an audio stream" if "audio" in streams else "no audio stream",
         ),
     ]
@@ -281,16 +281,20 @@ def main():
         metavar="SHOT:TEXT",
         help="A reading a person checked and found to be no text, such as SH06:2m",
     )
+    parser.add_argument("--hold", nargs="*", default=[], metavar="SHOT", help="Shots that are meant to stand still")
+    parser.add_argument("--silent", action="store_true", help="The film is meant to have no sound track")
     args = parser.parse_args()
     root = edit_root(args.edit)
     edit = json.loads(args.edit.read_text())
     shots = [shot for shot in edit["shots"] if shot.get("clip")]
-    findings = [f for shot in shots for f in check_clip(root, shot)] + check_subtitles(edit.get("subtitles", []))
+    findings = [f for shot in shots for f in check_clip(root, shot, set(args.hold))] + check_subtitles(
+        edit.get("subtitles", [])
+    )
     if args.text:
         accepted = {tuple(item.split(":", 1)) for item in args.accept_text}
         findings += judge_text(read_text(root, text_shots(shots)), set(args.expect_text), accepted)
     if args.export:
-        findings += check_export(args.export, film_length(edit))
+        findings += check_export(args.export, film_length(edit), args.silent)
     problems = [f for f in findings if f["result"] == "fail"]
     print(
         json.dumps(

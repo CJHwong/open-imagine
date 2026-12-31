@@ -57,7 +57,8 @@ approved this way:
 **Let a tool build it.** [`narrate.py mix`](../../studio-video/scripts/narrate.py) takes one entry for each scene, makes the crossfades, lowers the music under a voice
 and prints the level of the music alone around each change. `narrate.py part piece.wav 45` finds the 45 seconds of a piece that have no rest at their edges.
 
-**Check each change with these numbers**, from 3 seconds before to 7 seconds after. A slow piano piece has rests, and a
+**Check each change after the mix, also in a plan.** Write the time of every change into the plan, with this check beside it: the level from 3 seconds before to
+7 seconds after. "Listen for a rest at the crossfade" is too little. A slow piano piece has rests, and a
 rest at the change sounds like a hole: one fell to -45 dB and came back with one loud note at -19. Look for another part of the same piece without a rest at
 its edges, and press loud notes down a little (`acompressor`, ratio 3).
 

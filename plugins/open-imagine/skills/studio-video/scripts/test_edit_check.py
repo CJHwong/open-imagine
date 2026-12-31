@@ -73,6 +73,15 @@ class EditCheckTest(unittest.TestCase):
         shot = self.shot("SH01", "color=c=gray", 2.5, 2.0)
         self.assertTrue(self.failed(edit_check.check_clip(self.root, shot), "freeze"))
 
+    def test_a_shot_that_is_meant_to_stand_still_passes(self):
+        shot = self.shot("SH01", "color=c=gray", 2.5, 2.0)
+        self.assertFalse(self.failed(edit_check.check_clip(self.root, shot, {"SH01"}), "freeze"))
+        self.assertTrue(self.failed(edit_check.check_clip(self.root, shot, {"SH02"}), "freeze"))
+
+    def test_a_film_that_is_meant_to_be_silent_has_no_sound_track(self):
+        make_clip(self.root / "film.mp4", "testsrc", 2.0)
+        self.assertFalse(self.failed(edit_check.check_export(self.root / "film.mp4", 2.0, True), "export_audio"))
+
     def test_end_hold_measures_the_last_half_second(self):
         still = edit_check.check_clip(self.root, self.shot("SH01", "color=c=gray", 2.5, 2.0))
         moving = edit_check.check_clip(self.root, self.shot("SH02", "testsrc2", 2.5, 2.0))

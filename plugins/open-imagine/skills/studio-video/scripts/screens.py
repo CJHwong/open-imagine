@@ -40,6 +40,9 @@ EDGE = 3  # pixels. A corner this near to the border of the picture may lie outs
 JUMP = 0.2  # share of the picture. A screen does not move this far in one frame, so another one was found
 SMOOTH = 13  # frames. The grain moves a corner by a pixel or two
 SPREAD = 1.02  # the page is this much larger than the white, so no white line stays around it
+RIM = (
+    0.97  # outside this share of the screen its light fades into the dark frame, which is not something in front of it
+)
 HOLD = 0.3  # share of the clip before the camera moves on into the screen
 
 
@@ -241,19 +244,43 @@ def screen_white(frame, quad):
     return np.median(inside[light >= np.percentile(light, 60)], 0).astype(np.float32)
 
 
+def as_large(page, quad):
+    """The page no larger than the screen shows it. A large page on a far screen breaks its small letters into dots."""
+    across = max(np.linalg.norm(quad[1] - quad[0]), np.linalg.norm(quad[2] - quad[3]))
+    down = max(np.linalg.norm(quad[3] - quad[0]), np.linalg.norm(quad[2] - quad[1]))
+    share = max(across / page.width, down / page.height)
+    if share >= 1:
+        return page
+    return page.resize((max(round(page.width * share), 1), max(round(page.height * share), 1)), Image.LANCZOS)
+
+
+def past_the_rim(seen, quad):
+    """Where the screen shows, with its rim judged by the screen just inside it. The dark frame would shine through as a grey line."""
+    height, width = seen.shape
+    centre, step = quad.mean(0), RIM / SPREAD
+    inner = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(inner).polygon([tuple(corner) for corner in centre + (quad - centre) * RIM], fill=1)
+    across, down = centre * (1 - step)
+    inside = Image.fromarray(seen).transform(
+        (width, height), Image.AFFINE, (step, 0, across, 0, step, down), Image.BILINEAR
+    )
+    return np.where(np.asarray(inner), seen, np.maximum(seen, np.asarray(inside)))
+
+
 def lay_page(frame, page, quad, pull=0.0):
     """One page on one screen. `pull` 1 means that the page is in full view, in its own colours and with nothing in front."""
     white = screen_white(frame, quad)
     if white.min() < DARK and not pull:
         return frame
     centre = quad.mean(0)
-    wide = centre + (quad - centre) * (1 + (SPREAD - 1) * (1 - pull))
+    wide = centre + (quad - centre) * (1 + (SPREAD - 1) * (1 - pull**6))
     left, top, right, bottom = around(wide, frame, 4)
     if right <= left or bottom <= top:
         return frame
     region = frame[top:bottom, left:right]
     height, width = region.shape[:2]
     wide = wide - (left, top)
+    page = as_large(page, wide)
     placed = page.transform((width, height), Image.PERSPECTIVE, warp(wide, box(page.size)), Image.BICUBIC)
     cover = Image.new("L", (width, height), 0)
     ImageDraw.Draw(cover).polygon([tuple(corner) for corner in wide], fill=255)
@@ -262,6 +289,7 @@ def lay_page(frame, page, quad, pull=0.0):
     seen = (
         np.asarray(Image.fromarray((seen * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1)), np.float32) / 255
     )
+    seen = past_the_rim(seen, quad - (left, top))
     share = (np.maximum(seen, pull) * np.asarray(cover, np.float32) / 255)[..., None]
     tint = white / 255 * (1 - pull) + pull
     frame[top:bottom, left:right] = region * (1 - share) + np.asarray(placed, np.float32) * tint * share

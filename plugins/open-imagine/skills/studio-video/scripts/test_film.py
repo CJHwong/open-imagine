@@ -642,7 +642,9 @@ class Jobs(FilmCase):
         self.assertEqual(take.call_count, 2)
 
     def shoot_all(self):
-        options = argparse.Namespace(shots=[], again=False, takes=1, draft=False, seed=5, server=None, close=False)
+        options = argparse.Namespace(
+            shots=[], again=False, takes=1, draft=False, seed=5, server=None, close=False, own=None
+        )
         with patch.object(film.live, "server_of", lambda *_: STUDIO), patch.object(film, "sheet_of", lambda *_: None):
             film.shoot(self.film, options)
 
@@ -865,6 +867,28 @@ class Jobs(FilmCase):
         self.assertEqual(self.film.photo("S01"), "05-board/S01/v001/frame.png")
         self.assertEqual(Image.open(self.root / self.film.photo("S01")).size, (64, 36))
         self.assertEqual(self.film.versions("S01")[0]["notes"], "From work/mend/S01.jpg")
+
+    def test_a_clip_finished_by_hand_becomes_a_take_beside_the_first(self):
+        self.add_take("S01", "v001")
+        (self.folder("work/pages") / "S01.mp4").write_bytes(b"with a page")
+        self.assertEqual(self.run_step(film.shoot, "S01", own="work/pages/S01.mp4"), [])
+        self.assertEqual(self.film.clips("S01"), ["06-shots/S01/v001/clip.mp4", "06-shots/S01/v002/clip.mp4"])
+        self.assertEqual((self.root / self.film.clips("S01")[1]).read_bytes(), b"with a page")
+        with self.assertRaisesRegex(SystemExit, "no work/none.mp4"):
+            self.run_step(film.shoot, "S01", own="work/none.mp4")
+
+    def test_a_photo_for_a_take_without_a_guide_is_not_measured_against_the_3d_frame(self):
+        for guide, times in ((True, 1), (False, 0)):
+            self.plan["shots"]["S01"]["guide"] = guide
+            opened = self.open()
+            with (
+                self.subTest(guide=guide),
+                patch.object(film.Film, "still", lambda *_: "still.png"),
+                patch.object(film.same_frame, "stepped_back", return_value=0.2),
+                redirect_stdout(io.StringIO()) as said,
+            ):
+                film.fits(opened, "S01", "photo.png")
+                self.assertEqual(said.getvalue().count("smaller than its 3D frame"), times)
 
     def test_a_change_names_one_shot_and_what_exists(self):
         for shots, change, said in (
@@ -1188,6 +1212,7 @@ class NewProject(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
             film.start(argparse.Namespace(folder=Path(folder) / "new", title="New", server=None))
             made = {path.name for path in (Path(folder) / "new").rglob("*") if path.is_file()}
+            self.assertTrue((Path(folder) / "new" / film.LIST).parent.is_dir())
         self.assertEqual(made, {"plan.json", "umbrella.py", "project.json"})
 
 

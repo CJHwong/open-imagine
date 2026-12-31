@@ -51,6 +51,19 @@ removal of "the potted plant in the orange area" also stripped a second potted p
   for a wider view.
 - Rare CJK characters in an edit come out malformed at any size. Check every character.
 
+## Never reuse a seed of the picture
+
+**An edit with a seed that the picture already used, at the same size, comes out over-sharpened:** rough skin, dirty walls, hard edges. It looks fake at once, and other
+words do not repair it. Tested on Qwen-Image-2.1-Turbo with one portrait and one room:
+
+| Seed of the edit | Size | Natural |
+|---|---|---|
+| Used for this picture, or for the picture it was made from | `match` | 0 of 7 |
+| New | `match` | 7 of 7 |
+| Used or new | larger (`1344`) | 5 of 5 |
+
+Give each edit in a chain a new seed. The larger size costs twice the time, about 23 seconds instead of 11 on a DGX Spark.
+
 ## Findings: edits
 
 Qwen-Image-2.1-Turbo Edit, 8 steps, CFG 1, seed 7, resolution "match". 16 edits, one seed each.

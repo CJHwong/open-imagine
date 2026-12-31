@@ -8,6 +8,7 @@
     film.py photo PROJECT SHOT --mend "The sign is lit."   one small change; --own PICTURE takes a picture you repaired
     film.py sound PROJECT [SOUND ...] [--again]      the voices, the music and the ambience of the plan
     film.py shoot PROJECT [SHOT ...] [--takes 1]     film each camera with H3: its photo, its guide, the cast
+    film.py shoot PROJECT SHOT --own CLIP            take a clip you finished yourself, such as one with a page on its monitor
     film.py sheet PROJECT [SHOT ...] [--close]       one contact sheet per shot, every take under its guide
     film.py cut   PROJECT [--size 1920x1080]         play 07-edit/cut.json into 07-edit/edit.json and a film in 08-exports
     film.py words PROJECT [SHOT ...]                 print the prompts and send nothing
@@ -357,6 +358,7 @@ def start(args):
     root = args.folder.expanduser().resolve()
     if root.exists():
         raise SystemExit(f"{root} exists")
+    (root / LIST).parent.mkdir(parents=True)
     for name, home in (("plan.json", PLAN), ("umbrella.py", f"{STAGE}/umbrella.py")):
         (root / home).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(EXAMPLE / name, root / home)
@@ -1126,7 +1128,7 @@ def beside(film, shot, out):
 
 def fits(film, shot, out):
     """Say it when a photo shows more of the place than its 3D frame. The take follows the frame, so the two pull apart."""
-    still = film.still(shot)
+    still = film.still(shot) if film.shot(shot).get("guide", True) else None
     if still and (less := same_frame.stepped_back(still, film.root / out)):
         print(
             f"{shot}: the photo shows everything {less:.0%} smaller than its 3D frame, and more of the place. Look for words "
@@ -1530,9 +1532,24 @@ def as_it_is_now(film):
         return film
 
 
+def own_take(film, shot, own):
+    """A clip that was finished outside this script becomes a take of its own. The take it came from stays."""
+    if not (film.root / own).is_file():
+        raise SystemExit(f"The production folder has no {own}")
+    out = f"06-shots/{shot}/{film.next_version(shot, f'06-shots/{shot}', f'05-board/{shot}')}/clip.mp4"
+    (film.root / out).parent.mkdir(parents=True)
+    shutil.copy(film.root / own, film.root / out)
+    facts = {"video": out, "render_status": "complete", "notes": f"From {own}"}
+    live.mark(film.project, live.take_of(film.project, out), facts)
+    return out
+
+
 def shoot(film, args):
     """One take of every shot first, then the second of each, so there is a whole film to look at early."""
     register(film)
+    if args.own:
+        print("take", own_take(film, the_one(args, "--own"), args.own), flush=True)
+        return
     server, wanted = live.server_of(film.project, args.server), film.shots(args.shots)
     pick_up(film, server, wanted)
     missing = {shot: args.takes if args.again else max(0, args.takes - len(film.clips(shot))) for shot in wanted}
@@ -1938,7 +1955,10 @@ def main():
         step.add_argument("--again", action="store_true", help="Make a new version of what exists")
         step.add_argument("--close", action="store_true", help="sheet: the newest take alone, in large pictures")
         step.add_argument("--mend", help="photo: one small change on the present photo of one shot, in a sentence")
-        step.add_argument("--own", help="photo: this picture of the production folder becomes the photo of one shot")
+        step.add_argument(
+            "--own",
+            help="photo, shoot: this picture or clip of the production folder becomes the photo or a take of one shot",
+        )
         step.add_argument("--pick", help="cast, photo: this version is the one from now on, such as v003")
         step.add_argument(
             "--takes", type=int, default=1, help="shoot: so many takes. cast: so many faces to choose from"

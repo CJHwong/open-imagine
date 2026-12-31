@@ -17,6 +17,8 @@ so the share of each one is not known.
 | Coloured panels outside the window | A real view, overexposed and in haze |
 | A few people, or a crowd of near-copies | Five background people, each with an age, a build, hair and clothes of their own |
 
+- **Say "window" only when the camera sees one.** For a face with the windows behind the camera, write where the light comes from and add "there is no window in the
+  picture". Otherwise the model builds one into the wall.
 - Ask for the **exposure for the people**: a burnt window with readable faces and desks. An earlier version was too dark near the floor.
 - Give one strong colour to one person only. "About ten office workers" came back alike, and some wore the lead's violet shirt.
 - Keep it plain: observational footage, muted colour, slight grain, no hero light and no smile into the lens.
@@ -50,6 +52,7 @@ A face shot and a view from the seat look in **opposite directions**, so they ne
 - **Say which seats are empty.** An extra woman appeared twice in seats that nobody had mentioned.
 - **A person who is not in the row of the table stays out of the prompt.** One waiting shot had two people behind the operator who could not be there.
 - **One edit, one change.** To take a person out, name the place and what is there instead: "show her empty chair, the desk and the windows".
+- **Keep the face free.** A person who leans to a monitor disappears behind it. Say "her whole face stays above the monitor", and do not ask for a lean.
 - **Say what each hand does and where it is.** "Note at the left, left hand on the keyboard at the right" had to be asked for by the producer.
 - Use one take for all returns to the same view when nothing in it has to change. It cannot drift. The price is that people in the background repeat.
 

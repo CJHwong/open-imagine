@@ -117,6 +117,29 @@ class Screens(unittest.TestCase):
         for value, wanted in zip(self.result()[1][80, 100], (225, 232, 236), strict=True):
             self.assertAlmostEqual(int(value), wanted, delta=4)
 
+    def test_small_letters_on_a_far_screen_become_grey_and_not_dots(self):
+        lines = np.zeros((800, 1280, 3), np.uint8)
+        lines[:, ::2] = 255  # one white and one black line in turn, far too fine for the screen
+        frame = np.full((180, 320, 3), 230, np.float32)
+        shown = screens.lay_page(frame, Image.fromarray(lines), np.array(LEFT, float))[70:95, 75:125]
+        self.assertLess(float(shown.max() - shown.min()), 40)
+
+    def test_the_page_covers_the_edge_of_the_screen_until_it_fills_the_picture(self):
+        page = Image.new("RGB", (64, 40), "black")
+        frame = np.full((600, 1000, 3), 255, np.float32)
+        near = np.array([[50, 50], [950, 50], [950, 550], [50, 550]], float)
+        shown = screens.lay_page(frame, page, near, 0.7)
+        self.assertLess(float(shown[300, 45].max()), 100)  # 5 pixels outside the measured corners
+
+    def test_the_dark_frame_of_a_monitor_does_not_shine_through_the_rim_of_the_page(self):
+        frame = np.zeros((600, 1000, 3), np.float32)
+        frame[100:500, 200:800] = 250
+        quad = np.array([[200, 100], [800, 100], [800, 500], [200, 500]], float)
+        page = Image.new("RGB", (640, 400), "white")
+        for pull in (0.0, 0.5):
+            shown = screens.lay_page(frame.copy(), page, quad, pull)
+            self.assertGreater(float(shown[300, 196:210].min()), 240)
+
     def test_a_dark_screen_stays_dark(self):
         frame = np.full((180, 320, 3), 20, np.float32)
         page = Image.new("RGB", (160, 100), "black")

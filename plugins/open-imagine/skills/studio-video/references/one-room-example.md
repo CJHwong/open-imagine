@@ -13,7 +13,8 @@ film, on Qwen-Image-2.1-Turbo and H3 Flash, on a DGX Spark. Change the subject a
 > retouching, slightly imperfect exposure, natural muted colour, fine sensor noise. Head and chest, facing the camera, relaxed neutral face, lips closed. Background: an
 > out-of-focus cluttered freight office.
 
-**2. The same photo again, sharper.** Mode `edit` with that picture. This is the portrait that the video model gets:
+**2. The same photo again, with more surface.** Mode `edit` with that picture, `resolution` `1344`, and **another seed**. With the seed of the first picture
+it comes back rough and fake ([test](../../studio-image/references/editing.md#never-reuse-a-seed-of-the-picture)). Compare both, and keep the first one when it is good already:
 
 > Keep the same person: the same face shape, eyes, nose, mouth, hairline, age and expression, the same pose, framing and background. Photograph it again with a sharper 85mm lens
 > in the same light, so that real surface detail shows. Skin: fine pores on the nose and cheeks, faint uneven redness, small moles, fine lines under the eyes, a slight natural
@@ -59,7 +60,10 @@ of \<image 2>, seen from further back: the same two monitors, phone, notes, keyb
 
 ## The shots
 
-Each prompt starts with the same sentence: "Live-action, unscripted observational documentary footage, natural muted colour." All were filmed without sound.
+Each prompt starts with the same sentence: "Live-action, unscripted observational documentary footage, natural muted colour." All were filmed without sound:
+`"include_audio": false` in the request.
+
+An edit does not return the size of the video. Ask for `1344` and cut it to the size of the take: `ffmpeg -i photo.png -vf "scale=1280:704:force_original_aspect_ratio=increase,crop=1280:704" first.png`.
 
 **A face at the desk.** Pictures: the portrait and the photo of the wall behind. No keyframe.
 

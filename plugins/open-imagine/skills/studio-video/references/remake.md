@@ -36,13 +36,14 @@ tool remake.py check old.mp4 08-exports/new.mp4 07-edit/parts.json work/joins.jp
 1. **Let the producer mark the parts.** `remake.py mark` makes a local page with the film, your own suggestions, and a note for each part. It gives back one
    text to paste. The first test had followed the agent's own list, and the producer missed scenes in it.
 2. **Full-screen pages stay original.** A video model cannot write a page. Film only what stands around the screen.
-3. **The sound stays**, unless the producer says otherwise. Then film every take without sound.
+3. **The sound stays**, unless the producer says otherwise. Then film every take without sound (`"include_audio": false`).
 4. Name the license of the video model before the first render.
 
 ## Settle the room before the first shot
 
 The original shows one place from many sides, and often not the same way twice. Decide the layout once and check every shot against it:
-[one real room](one-room.md). A film that is remade has one more trap: the shots that stay, such as the view of the desk, already fix which way the desk faces.
+[one real room](one-room.md). **"The layout follows the film" is not a decision.** Also a plan that is written before you see the film names one, marked as an assumption:
+"the lead's desk stands in the middle and faces the windows. A face shot shows the back wall, a view from the chair shows the windows". A film that is remade has one more trap: the shots that stay, such as the view of the desk, already fix which way the desk faces.
 
 ## Real pages on filmed monitors
 
@@ -53,7 +54,8 @@ The original shows one place from many sides, and often not the same way twice. 
 4. Match the white. The tool takes the colour of the filmed screen. Measure one patch of the screen on both sides of a cut: a fall of red from 202 to 181 showed as a jump.
 5. **Into the screen without a cut:** the first keyframe is the desk, the last keyframe is an enlarged and cleaned crop of that same picture
    with the screen large. `"into": 0` then lets the page of screen 0 grow until it fills the picture, and the next shot is that page.
-6. Captions that lie over a filmed part are gone with the old picture. Set them again.
+6. In a project of `film.py`, `film.py shoot project.json SHOT --own CLIP` takes the finished clip as a new take, so the cut can use it.
+7. Captions that lie over a filmed part are gone with the old picture. Set them again.
 
 ## Joins
 
