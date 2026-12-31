@@ -128,6 +128,9 @@ For a line that must carry a feeling (a game, a horror tape, a trailer, a drama)
 For a voice that stays serious on purpose, or that comes out of a radio, a telephone or a loudspeaker, read
 [deadpan and radio](references/deadpan-and-radio.md) instead.
 
+For a narrator over a finished film, or a film that gets a second language, read
+[narration](references/narration.md): the voice tests, the list of lines, the word check and the fit.
+
 ## Write the request
 
 Each model reads `text` differently:

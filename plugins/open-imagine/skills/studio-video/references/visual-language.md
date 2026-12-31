@@ -64,6 +64,7 @@ Before you design an overlay, write the information it adds beyond picture and s
 Choose one graphic grammar for the film: device insert, restrained floating text or familiar chat bubbles. Keep sender, reading order and reading time clear at delivery size, away from faces, hands and action. Captions for accessibility are separate and stay.
 
 For repeated device inserts, keep a good physical phone-and-hand plate and composite exact screen states. Keep the editable UI, mask, source plate and content provenance. A tiny avatar can use the canonical portrait directly; passing that portrait to a broad image edit can add the actor as a whole person. Check that pixels outside the screen stay unchanged. Still composites do not prove moving tracking, reflection or finger occlusion.
+For monitors on a desk, [film them plain white](remake.md#real-pages-on-filmed-monitors).
 
 ## Tall frames
 

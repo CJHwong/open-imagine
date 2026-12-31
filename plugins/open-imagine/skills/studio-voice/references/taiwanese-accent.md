@@ -51,6 +51,12 @@ The tongue is the base. These words make it a person from here. They change who 
 
 Offer the producer two amounts for a strong character, and let them pick.
 
+## Keep a voice that speaks another language
+
+A clone from an English recording straight into Mandarin measured curled (14% high hiss, one line). Clone the English voice into the spelled sample
+first, then clone the lines from that sample: 61%, and the producer called the accent right. Spell every sh, zh, ch and r in it. A sample with only
+four spelled sounds came back curled in 4 of 4 takes.
+
 ## Write the lines
 
 Write them in ordinary characters, with the direction in front. The clone brings the accent. Use phonemes in a

@@ -9,6 +9,7 @@ Image JSON, audio bytes and video bytes need different readers.
 
 Studio runs one job at a time in arrival order. Use the shared queue even when `busy` is true.
 An independent job has its inputs, approval and budget now. Keep jobs for the same model together when practical.
+On a DGX Spark, voice lines that alternated with music took about 150 seconds each instead of 5.
 If C needs A's last frame, queue A and independent B now. Hold C until A succeeds and its ending passes review.
 Studio resolves references on submission. A failed job does not stop later jobs.
 

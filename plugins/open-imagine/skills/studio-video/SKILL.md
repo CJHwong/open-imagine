@@ -51,6 +51,8 @@ Read the reference before you answer a request of this kind, also when the answe
 |---|---|---|
 | Lip sync, exact or translated words, a line in the wrong mouth | Check the recording first, then let it drive the mouth on H3 Flash (`"role": "drive"`). A voice sample gives only the timbre. Watch the speaker and the silent listener | [source-recast.md](references/source-recast.md), [motion-control.md](references/motion-control.md) |
 | New actors in existing footage | Keep the original sound and camera. After a join, check everybody in the frame, not only the leads | [source-recast.md](references/source-recast.md) |
+| A finished drawn or 3D film again with real people, or real pages on filmed monitors | Mark the parts, keep the pages and the sound, film the screens plain white | [remake.md](references/remake.md), with the order of work and three tools: `remake.py`, `screens.py`, `narrate.py` |
+| Many shots in one real-looking place, or a room, a desk or a light that changes between shots | Floor plan, a photo of each side, a table of shots, then the camera moves that hold | [one-room.md](references/one-room.md), and the [complete prompts](references/one-room-example.md) of an approved film |
 | A scene after a REAV or Foyege-style source | Settle a disputed cut frame by frame and write the evidence down. Call a prompt a reconstruction unless its author published it | [source-direction.md](references/source-direction.md) |
 | Acting in a close shot | Timed beats with visible changes in the face: start, peak, release | [source-direction.md](references/source-direction.md#direct-a-performance-beat-by-beat) |
 | A new hat or haircut, a face in another style, or a face that drifts after an extension | Keep identity, the wanted change and the pose apart. Go back to the last good part | [character-continuity.md](references/character-continuity.md) |
@@ -194,7 +196,8 @@ film again. Run `scripts/edit_check.py 07-edit/edit.json --export <film>` for bl
 | Stiff people, hanging arms | Give the hands something to do on the stage, or cut before the movement ends |
 | A face changes | Use the front or side portrait that fits the turn of the head, or cut to an insert |
 | Two people swap places, or a door opens the wrong way | Repair the stage. Words do not fix positions |
-| Everything is lit evenly, like a catalogue | One pool of light, one strong colour from the side, deep shadow: on the stage and in `light` |
+| Everything is lit evenly, like a catalogue | One pool of light, one strong colour from the side, deep shadow: on the stage and in `light`. An ordinary room by day needs [window light and readable faces](references/one-room.md#what-made-it-look-real) instead |
+| The producer says that it looks fake | Look at the light first, then at the clean room and the posing people: [one-room.md](references/one-room.md#what-made-it-look-real) |
 | A wide shot looks like a doll's house | Dress the set, then make the photo and the take again |
 | A real place looks new and clean, like a set | Give the place `wear` in the plan: cables, rust, stains. Then a new photo |
 | A close shot is stiff with its guide | `"guide": false` for that shot |

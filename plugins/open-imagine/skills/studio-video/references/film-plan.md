@@ -38,6 +38,7 @@ and leave the blue light of the street out.
   the same, also at half the height of the frame, and plain tiles became a real old shop. **It is the largest step from "3D set" to "film", so write it for every place that is not brand new.**
   Name 6 to 10 things that people leave behind: chipped corners, cables, a wall fan, a calendar with curled paper, stained cloths, bottles with labels. Name things, not new colours: "faded
   stripes" turned a red awning grey. The tool names a place without `wear`. For a new place write `"wear": ""`.
+  A result with rough skin and dirty walls has [a seed that was used before](../../studio-image/references/editing.md#never-reuse-a-seed-of-the-picture).
   A thing it adds stands in another place in each shot. What a viewer would miss, such as a large fan, belongs on the 3D stage.
 - **A camera that sees only a part of the place needs a `wear` of its own**, in the shot. Words about a floor or a pipe outside the frame make the picture step back until they are in it: that happened
   in 2 of 17 photos, and the same two kept their camera with words about their own frame. The tool measures the camera after each small step. It leaves a step out that moved it, and says so.
