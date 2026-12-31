@@ -44,6 +44,7 @@ This skill was first written on YuE2. On ACE these rules differ:
 | A button, a card, dice, a jingle or another small game sound | Code makes it, with no file and no model: [code sounds](references/code-sounds.md) |
 | A realistic sound effect | The video model makes it: [sound effects](../studio-video/references/sound-effects.md) |
 | Music for a trailer or a cut film | Generate with a `duration`, then [cut on its measured beat](references/underscore-and-loops.md#music-for-a-trailer) |
+| Music for a whole film or a documentary | One piece for each scene, joined at the scene changes: [score a film](references/underscore-and-loops.md#score-a-film-scene-by-scene) |
 | Sheet music only | Plan: a score, no audio |
 | A new performance of a recording | Cover: reference audio plus style and lyrics |
 | A score from a recording | Transcribe: reference audio, a score, no audio |
