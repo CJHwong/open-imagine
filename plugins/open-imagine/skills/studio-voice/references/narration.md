@@ -51,6 +51,14 @@ take of 帳單 comes back as 藏單, and it is right. In the film 20 of 109 line
 
 ## Fit the lines
 
+[`narrate.py`](../../studio-video/scripts/narrate.py) does this for the whole list and prints every line that starts late or ends late:
+
+```bash
+RUN="uv run -q --no-project --python 3.12 --with numpy python <studio-video>/scripts/narrate.py"
+$RUN bed film.wav no_vocals.wav heard.json bed.wav --music-until 18.6   # the film without its old voice
+$RUN mix lines.json mix.wav --bed bed.wav --score score.json --pause 0.2
+```
+
 1. Cut the silence at both ends. Shorten long pauses inside: to 0.4 seconds for a calm voice, to 0.2 for a hurried one.
 2. Speed a line up by 15% at most, and only when it does not fit.
 3. If it still does not fit, let the next line start a little later. Print each delay. In the film one line of 109 ended 0.4 seconds late.
@@ -61,6 +69,7 @@ take of 帳單 comes back as 藏單, and it is right. In the film 20 of 109 line
 FFmpeg cannot separate a voice from one mixed track. A separation tool can: Demucs (`--two-stems vocals`) took three minutes on the CPU for eight minutes.
 
 - **A faint voice stays behind.** Transcribe the background track: here the transcriber still read whole sentences.
-- Where the old narrator speaks, lower that track by about 14 dB and lay room sound from a pause of the same film over it. Keep the
-  original sounds between the lines.
+- Where the old narrator speaks, `narrate.py bed` lowers that track by 14 dB and lays room sound from a pause of the same film over it. The
+  original sounds between the lines stay.
 - **Old music stays in too.** Ask whether it goes, and measure where it ends. Here it ran ten seconds past the title card, under the new music.
+  `--music-until` takes it out up to that second.

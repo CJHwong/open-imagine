@@ -2,7 +2,7 @@
 
 Read this when many shots play in the same place and must look like real footage: an office, a shop, a kitchen. It comes from one
 office film with about 30 filmed shots from morning to night. The producer turned down the look three times and the layout twice before both held.
-The geometry itself, with maps and layouts for each keyframe, is in [production design](production-design.md#keyframe-layouts-from-the-staging-map).
+**The prompts that worked, complete: [one-room-example.md](one-room-example.md).** The geometry itself, with maps and layouts for each keyframe, is in [production design](production-design.md#keyframe-layouts-from-the-staging-map).
 
 ## What made it look real
 
@@ -28,7 +28,9 @@ so the share of each one is not known.
    the seat showed the windows from the middle of the room, but the first wide shots put the desk at a wall. Three shots were made again.
 2. **Floor plan.** Draw desks, windows, doors, the main light and one dot for each person with a name. The producer approves it. It costs seconds to change.
 3. **One picture of each side**, from the 3D scene: the window wall, the back wall, left and right. Write under each picture what may be seen there and what may not.
-4. **One real-looking photo of the empty room** for the wide view. Make it from photographs, not from the 3D picture, and check it against the plan.
+4. **One real-looking photo of the empty room** for the wide view. The 3D frame knows the layout and looks like plastic. A real-looking picture has the look and another
+   layout. Give the edit both, name which one leads in what, and repair the windows and the light in a [last edit](one-room-example.md#the-room-layout-then-look-then-light).
+   Check the result against the plan.
    Dawn, dusk and night are edits of this photo: "keep the camera, every desk, chair and wall exactly as they are, change only the light".
 5. **A shot table.** One row for each shot, and no request without its row:
 

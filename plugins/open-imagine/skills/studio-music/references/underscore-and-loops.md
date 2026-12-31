@@ -54,7 +54,10 @@ approved this way:
 4. **Change on the scene change.** The old piece fades out while the new one fades in, over 3 to 5 seconds, with even power (sine and cosine).
 5. **Leave some silence.** A few seconds without music before good news, and a hard stop when the lights go out, said more than another piece.
 
-**Check each change with numbers.** Print the level of the music alone for each second, from 3 seconds before to 7 seconds after. A slow piano piece has rests, and a
+**Let a tool build it.** [`narrate.py mix`](../../studio-video/scripts/narrate.py) takes one entry for each scene, makes the crossfades, lowers the music under a voice
+and prints the level of the music alone around each change. `narrate.py part piece.wav 45` finds the 45 seconds of a piece that have no rest at their edges.
+
+**Check each change with these numbers**, from 3 seconds before to 7 seconds after. A slow piano piece has rests, and a
 rest at the change sounds like a hole: one fell to -45 dB and came back with one loud note at -19. Look for another part of the same piece without a rest at
 its edges, and press loud notes down a little (`acompressor`, ratio 3).
 

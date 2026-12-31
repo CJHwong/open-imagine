@@ -117,7 +117,10 @@ separate from discovered engine settings.
 For a real-camera brief, direct a credible setting, material condition, motivated light and degree
 of processing. Inspect skin, hands, object joins, reflections and fine texture at full size.
 Photographic appearance and obeying the requested shot are separate checks; a convincing portrait
-can still miss its crop or lighting pattern.
+can still miss its crop or lighting pattern. When a person or a room still looks fake, or has to match
+other pictures of the same place, use the [tested prompts of one office
+film](../studio-video/references/one-room-example.md): an ordinary person photographed twice, and one room
+in layout, look and light.
 
 For photography beyond portraits, a named camera brand, or an in-camera processing look, read
 [photography genres and camera cues](references/photography-genres.md). Use the genre's actual
