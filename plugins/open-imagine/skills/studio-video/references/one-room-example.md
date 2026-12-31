@@ -14,12 +14,25 @@ film, on Qwen-Image-2.1-Turbo and H3 Flash, on a DGX Spark. Change the subject a
 > out-of-focus cluttered freight office.
 
 **2. The same photo again, with more surface.** Mode `edit` with that picture, `resolution` `1344`, and **another seed**. With the seed of the first picture
-it comes back rough and fake ([test](../../studio-image/references/editing.md#never-reuse-a-seed-of-the-picture)). Compare both, and keep the first one when it is good already:
+it comes back rough and fake ([test](../../studio-image/references/editing.md#never-reuse-a-seed-of-the-picture)). **Do not skip this step.** A film made from the first picture alone had a smooth face
+that the producer called fake. Name the marks of this person once more, such as a mole, a crooked nose or red cheeks, because the first picture often drops them:
 
 > Keep the same person: the same face shape, eyes, nose, mouth, hairline, age and expression, the same pose, framing and background. Photograph it again with a sharper 85mm lens
 > in the same light, so that real surface detail shows. Skin: fine pores on the nose and cheeks, faint uneven redness, small moles, fine lines under the eyes, a slight natural
 > shine on the forehead, tiny flyaway hairs. The person does not get older and the skin is not rough or leathery. Clothes: the slate-blue sweater is a real wool knit with visible
 > stitches, ribbed collar, light pilling and soft folds at the shoulders.
+
+**3. A close photo in the room, with an expression.** Mode `edit`, `1344`, a new seed. Inputs: the head cut out of picture 2, and the photo of this wall. Cut the head out first: with the whole
+portrait, its background came along and the room was wrong. This photo is the first keyframe of the take, and the head is its reference picture.
+
+> The room, wall, cork board, filing cabinet and black monitor of \<image 2>, photographed from the same side with a longer 85mm lens, so that the woman's head and shoulders fill the left half
+> of the picture. The woman is the woman of \<image 1>, exactly: [face shape, glasses, hair, mole, redness, lines]. Her head is upright and turned half to the right, to the monitor, and her eyes look
+> down at its screen, not at the camera. She reads bad news. The brows are drawn hard together with a deep crease between them, the eyes are narrowed, the lips are pressed together and pulled to
+> one side. The knuckles of one hand rest against her chin. Soft cool daylight comes from the left, from behind the camera, on her forehead, cheek and knuckles. The other side of her face
+> lies in soft shadow. Unposed documentary photograph of an ordinary person at work. Skin with pores, redness and small marks, not retouched. Muted colour, fine sensor noise, no added sharpness.
+
+In the take, give the face something to do at a time: "at two seconds she presses her lips together and pulls them to one side". The mole, the redness and the lines stayed through the five
+seconds. A face that is small and does nothing looks fake sooner, so film at least one close shot of each main person. This comes from one person and one take.
 
 ## The room: layout, then look, then light
 
