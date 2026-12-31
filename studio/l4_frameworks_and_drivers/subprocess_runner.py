@@ -126,6 +126,11 @@ def _stop_process(process: subprocess.Popen, group: bool = False) -> None:
             process.terminate()
     except ProcessLookupError:
         return
+    except PermissionError:
+        # macOS answers this, not "no such process", for a group whose members have all ended
+        # but are not collected yet. The wait below collects ours.
+        if not group:
+            raise
     try:
         process.wait(timeout=3)
     except subprocess.TimeoutExpired:
@@ -133,5 +138,6 @@ def _stop_process(process: subprocess.Popen, group: bool = False) -> None:
         process.wait()
     finally:
         if group:
-            with suppress(ProcessLookupError):
+            # PermissionError: see above. A child of ours that ended may still wait for its collection.
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)

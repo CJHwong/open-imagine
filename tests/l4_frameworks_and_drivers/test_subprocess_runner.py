@@ -1,6 +1,11 @@
+import signal
 import subprocess
 import sys
+import time
+from types import SimpleNamespace
 from typing import Any, cast
+
+import pytest
 
 from studio.l4_frameworks_and_drivers.subprocess_runner import _stop_process
 
@@ -161,14 +166,49 @@ def test_driver_cancellation_stops_the_owned_group():
 
 
 def test_stop_group_ignores_an_already_removed_group(monkeypatch):
-    from types import SimpleNamespace
-
     def gone(*_):
         raise ProcessLookupError
 
     monkeypatch.setattr("os.killpg", gone)
 
     _stop_process(cast(Any, SimpleNamespace(pid=123)), True)
+
+
+def test_stop_group_collects_a_leader_that_ended_but_was_not_collected():
+    """macOS refuses a signal to a group that holds only ended processes. Linux accepts it."""
+    process = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    state = ["ps", "-o", "stat=", "-p", str(process.pid)]
+    deadline = time.monotonic() + 10
+    while not subprocess.check_output(state, text=True).startswith("Z"):  # it ended, and nobody collected it
+        assert time.monotonic() < deadline
+
+    _stop_process(process, True)
+
+    assert process.returncode == 0
+
+
+def test_stop_group_accepts_a_refusal_after_the_leader_was_collected(monkeypatch):
+    sent = []
+
+    def refuse(_, number):
+        sent.append(number)
+        if number == signal.SIGKILL:
+            raise PermissionError
+
+    monkeypatch.setattr("os.killpg", refuse)
+
+    _stop_process(cast(Any, SimpleNamespace(pid=123, wait=lambda timeout: 0)), True)
+
+    assert sent == [signal.SIGTERM, signal.SIGKILL]
+
+
+def test_stop_process_reports_a_refusal_for_a_single_process():
+    def refuse():
+        raise PermissionError
+
+    child = SimpleNamespace(poll=lambda: None, terminate=refuse)
+    with pytest.raises(PermissionError):
+        _stop_process(cast(Any, child))
 
 
 def test_driver_keeps_cancellation_active_after_the_child_closes_its_streams():
