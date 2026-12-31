@@ -31,7 +31,7 @@ portrait, its background came along and the room was wrong. This photo is the fi
 > one side. The knuckles of one hand rest against her chin. Soft cool daylight comes from the left, from behind the camera, on her forehead, cheek and knuckles. The other side of her face
 > lies in soft shadow. Unposed documentary photograph of an ordinary person at work. Skin with pores, redness and small marks, not retouched. Muted colour, fine sensor noise, no added sharpness.
 
-In the take, give the face something to do at a time: "at two seconds she presses her lips together and pulls them to one side". The mole, the redness and the lines stayed through the five
+In the take, [give the face something to do at a time](source-direction.md#direct-a-face-that-says-nothing): "at two seconds she presses her lips together and pulls them to one side". The mole, the redness and the lines stayed through the five
 seconds. A face that is small and does nothing looks fake sooner, so film at least one close shot of each main person. This comes from one person and one take.
 
 ## The room: layout, then look, then light

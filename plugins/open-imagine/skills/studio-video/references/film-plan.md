@@ -65,7 +65,7 @@ planned intervals for the job. An entry per camera would submit separate generat
 - `photo`: the first frame, in words. Only what this camera sees at that moment. Say what each hand holds. Say how many strangers there are, each with a colour: "exactly five people: one in blue, one in red ...".
   Without a number a sixth one came, in black. `{LIN}` stands for who she is; in an insert it also brings
   her hair and her clothes above the waist, so they stay the same.
-- `action`: what happens after it, with `{LIN}` for names. One action, its weight, and how the face changes. Write what happens, never what must not happen: the video model
+- `action`: what happens after it, with `{LIN}` for names. One action, its weight, and how the face changes: [one or two small changes with a time](source-direction.md#direct-a-face-that-says-nothing), also for somebody who only reads or listens. Write what happens, never what must not happen: the video model
   has no negative prompt, and "does not look at the camera" still names a look at the camera. Times help for two beats in one shot: "From 0.0 to 1.2 seconds she listens. From 1.2 to 2.6
   seconds her mouth slowly opens into a smile."
 - `say`: `{"who": "LIN", "line": "...", "how": "...", "voice": "L1", "at": 0.5}`. The mouth then follows the recording. Chinese, Japanese, Korean and English are known by
