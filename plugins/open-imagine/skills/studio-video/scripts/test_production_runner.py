@@ -330,6 +330,26 @@ class ProductionRunnerTests(unittest.TestCase):
             runner.run_job(self.slot, self.project, self.job)
         self.slot.call.assert_not_called()
 
+    def test_a_take_refused_at_the_limit_runs_under_the_same_name_when_the_limit_grows(self):
+        self.project.write_text(json.dumps(review.delegate(self.data, "You take over from here.", 1, 1)))
+        earlier = self.root / "earlier.mp4.run"
+        earlier.mkdir()
+        runner.save(earlier / "submitted.json", {"kind": "video", "shot": "SH01"})
+        with self.assertRaisesRegex(RuntimeError, "budget exhausted"):
+            runner.run_job(self.slot, self.project, self.job)
+        self.assertFalse((self.root / "take.mp4.run").exists())
+        self.project.write_text(json.dumps(review.delegate(self.data, "Make one more.", 2, 2)))
+        self.slot.call.side_effect = TimeoutError("stop after capturing request")
+        with self.assertRaises(TimeoutError):
+            runner.run_job(self.slot, self.project, self.job)
+        self.slot.call.assert_called_once()
+
+    def test_a_take_without_approval_leaves_its_folder_free(self):
+        with self.assertRaises((RuntimeError, ValueError)):
+            runner.run_job(self.slot, self.project, self.job)
+        self.assertFalse((self.root / "take.mp4.run").exists())
+        self.slot.call.assert_not_called()
+
     def test_batch_cannot_bypass_per_job_gate_or_budget(self):
         self.job["request"]["items"] = [{"prompt": "one"}, {"prompt": "two"}]
         with self.assertRaisesRegex(ValueError, "exactly one"):

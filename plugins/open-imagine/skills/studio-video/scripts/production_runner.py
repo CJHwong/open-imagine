@@ -358,6 +358,9 @@ def run_job(slot, project, job):
     # Asked here too, before anything is written, so a refusal leaves the take folder free.
     owner = job.get("shot") or job.get("asset")
     live.require_caught_up(project, owner)
+    if video:
+        require_budget(project, job)
+    gate_job(project, job)
     record.mkdir(parents=True)
     save(record / "request.json", {"job": job, "signature": signature})
     body = dict(job["request"])
