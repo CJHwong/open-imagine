@@ -7,15 +7,16 @@ is cut out. The findings come from the pictures of one finished game, on Qwen-Im
 
 A prompt alone gives a plausible animal and not the right one. Start from a real photo.
 
-1. Find a photo with a free license (CC0) that shows the whole thing from the wanted side. Write down its
-   source. Turn it upright and crop it to the shape of the output.
+1. If the photo is missing, ask only for the photo and any details needed to identify the subject.
+   Choose a view that shows the whole subject. Turn it upright and crop it to the output shape.
 2. Use Edit, with the photo as the only reference.
 3. Write one fixed style paragraph for the whole set: the paper, the light, the pose, the detail, what is
    absent.
 4. End it with "Keep the exact body shape, proportions, wing length and markings of the animal in the photo.
    It is ". Then name the thing and its two or three marks: "exactly two parallel dark lengthwise stripes on
    the pale shield behind the head. The stripes end where the wings begin."
-5. Compare each result with the photo, mark by mark. Count the legs.
+5. Explain the check in the reply, even for a draft request. Compare each result with the photo,
+   mark by mark. Count the legs.
 
 **Make relatives from one finished plate**, not from new prompts: "Keep the paper, the light, the shadow, the
 pose, the outline and every fine detail exactly the same. Change only the colours of the insect." This keeps

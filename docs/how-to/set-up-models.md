@@ -15,7 +15,7 @@ Name `qwen3_4b_instruct`, `gemma_3_12b` or `gemma_4_e4b` in `visible_language_mo
 run `uv run studio --config studio.cuda.toml --prepare`. The prepare builds the child's pinned
 environment and downloads the bf16 weights: `Qwen/Qwen3-4B-Instruct-2507` (about 8 GB),
 `google/gemma-3-12b-it` (about 24 GB) or `google/gemma-4-E4B-it` (about 16 GB). The Gemma 3
-repository is gated: accept its terms and set a valid Hugging Face token first. The Gemma 4
+repository needs a Hugging Face token with access to the weights. The Gemma 4
 repositories are ungated. If the host stores an expired token, set
 `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` for the prepare, so the hub reads anonymously. A prompt
 request never downloads; it reads the local snapshot and answers 503 until the prepare has
@@ -48,7 +48,7 @@ downloads. LTX reads `missing`, with `Rewriter`, until that Gemma is in the hub 
 An engine checkout you already have still works. Set `[mlx_video].cli_path` to its CLI, and the
 studio runs its rendering child scripts under that environment's `python`.
 
-Accept the model terms at [dgrauet/ltx-2.5-mlx-q8](https://huggingface.co/dgrauet/ltx-2.5-mlx-q8), then authenticate:
+Get access to [dgrauet/ltx-2.5-mlx-q8](https://huggingface.co/dgrauet/ltx-2.5-mlx-q8), then authenticate:
 
 ```sh
 uv run hf auth login
@@ -79,9 +79,9 @@ Keep `transformer-dev.safetensors` in the pack. The audio track route uses CFG g
 with `Dev transformer not found` when only the distilled transformer is present. A text-only clip
 still runs without it.
 
-To use Video Edit effects, accept each adapter’s terms and either place its file in `[mlx_video].lora_dir`
+To use Video Edit effects, either place each adapter file in `[mlx_video].lora_dir`
 or enable `[mlx_video].fetch_loras`. The default leaves adapter downloads disabled and reports the missing path.
-For **Layout to Render**, accept the [adapter terms](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render), then download to the default adapter directory:
+For **Layout to Render**, get access to the [adapter](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render), then download to the default adapter directory:
 
 ```sh
 uv run --with huggingface-hub hf download Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render \
@@ -97,8 +97,7 @@ Studio checks both before this adapter runs; the pinned engine otherwise silentl
 H3 ships with Studio. The first clip on the page, or `uv run studio --prepare`, installs it: the
 pinned engine source, the weights and the worker's environment. H3 Flash downloads about 50 GB and
 needs about 72 GB free while it converts its weights. Base H3 downloads about 70 GB, and 34 GB of
-that is shared with Flash. The model terms exclude the EU, the UK, the Republic of Korea and the
-USA. The [H3 guide](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-engine)
+that is shared with Flash. The [H3 guide](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-engine)
 lists the sources, the revisions and the same steps by hand.
 Keep `uv` on the server's PATH, including for its child processes, as the Drama-3 section says.
 The worker's PEP 723 header pins the engine's packages, so `uv` builds and caches that environment.
@@ -216,7 +215,7 @@ mflux reads one diffusers-layout folder, and its name must contain `klein-base-9
          curl -L -C - --create-dirs "$SRC/$f" -o "$M/$f"
        done
 
-2. The encoder weights come from the uncensored encoder repo. It is gated: accept its conditions on the HuggingFace page, then pass your token.
+2. The uncensored encoder repository requires a Hugging Face token with access to the weights.
 
        E=~/Library/Caches/models/ponpoke-uncensored-qwen3-8b
        curl -L -C - --create-dirs -H "Authorization: Bearer $HF_TOKEN" \
@@ -230,7 +229,7 @@ mflux reads one diffusers-layout folder, and its name must contain `klein-base-9
 
 The child declares its own Python 3.12 environment in a PEP 723 header, so there is no runtime to install. Put `uv` on `PATH`; the studio runs the child with `uv run --script`.
 
-Accept the terms on [the model page](https://huggingface.co/black-forest-labs/flux-3-image-klein), authenticate with `uv run hf auth login`, then download the weights (about 20 GB):
+Get access to [the model](https://huggingface.co/black-forest-labs/flux-3-image-klein), authenticate with `uv run hf auth login`, then download the weights (about 20 GB):
 
 ```sh
 uv run hf download black-forest-labs/flux-3-image-klein \
@@ -276,7 +275,7 @@ Add one reference to start from it; the strength sets how close the result stays
 MiniMax H3-Image is optional. It runs on [h3-image-mlx](https://github.com/Anionex/h3-image-mlx),
 an Apache-2.0 MLX engine, from the PEP 723 script header of its child. uv builds and caches that
 environment, so the studio's own environment needs no engine. The engine's int8 kernel needs an
-M5 or M6 GPU. On another chip the engine uses its portable path, which this project did not measure. Read the [license terms](../reference/model-licenses.md) before you download.
+M5 or M6 GPU. On another chip the engine uses its portable path, which this project did not measure.
 
 Keep `uv` on the server's PATH, including for its child processes, as the Drama-3 and AuK
 sections say. The child's script header pins the engine, so the first run builds its environment.
@@ -324,7 +323,7 @@ rewrite_model_dir = "~/Library/Caches/models/minimax-h3-image-pe/mlx-q4"
 
 The enhancer runs as a script child and holds about 15 GB, so the studio releases it before an
 image run. Its prompt templates ship with the release and are read from the pack. Leave the key
-out and the page does not offer it. The pack keeps the model's [license terms](../reference/model-licenses.md).
+out and the page does not offer it.
 
 ## Run on an NVIDIA machine
 
@@ -356,7 +355,7 @@ Three CUDA models load a pinned snapshot, the one their memory figures were meas
 | Drama-3 | `fishaudio/drama-3` | `78e5ab79e49aa9a25abe8799eff2c4d73a1c3216` |
 
 LTX-2.5 CUDA Edit needs the adapter for the selected effect in the Studio user's Hugging Face cache.
-Accept the terms on the effect's Hugging Face page. For example, download Day to night with:
+Use a Hugging Face account with access to the adapter. For example, download Day to night with:
 
 ```sh
 uv run --with huggingface-hub hf download Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-Night \
@@ -439,7 +438,6 @@ Start with `uv run studio --all-backends` to show all model selectors, or config
 `visible_backends`, `visible_video_backends`, and `visible_voice_backends` in `studio.toml`.
 A list set to `[]` offers that workspace nothing, which is how a machine names the workspaces it can run.
 Selecting a model does not load its weights. The next operation loads it.
-See [model licenses](../reference/model-licenses.md) before choosing a model for your use.
 
 If a download stalls at a few KiB/s, set `HF_HUB_DISABLE_XET=1` for that run. Xet delivery
 stalled after about 17 GB on the DGX Spark on 2026-11-13, and plain HTTP delivered 58 MB/s

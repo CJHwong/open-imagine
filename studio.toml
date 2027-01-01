@@ -171,7 +171,7 @@ model_dir = "~/Library/Caches/models/mflux-klein-base-9b-uncensored"   # docs/ho
 # model setup guide.
 quantize = 8
 model_dir = "~/Library/Caches/models/flux3-image-klein"
-# ausboss's restore LoRA, 161 MB, FLUX Kommunity License. It redraws the reference with
+# ausboss's restore LoRA, 161 MB. It redraws the reference with
 # less blur, noise and compression damage; it does not enlarge it. Its trigger is the
 # sentence it was trained on. It was trained on Klein Base; on this distilled model at q8
 # it lifted a damaged portrait from 25.4 to 26.5 dB PSNR (one seed, 2026-11-09).
@@ -196,9 +196,7 @@ model_dir = "~/Library/Caches/models/krea-2-turbo-mflux-q8"
 # 49 GB. The engine, h3-image-mlx, runs from the PEP 723 script header of its child, so uv
 # builds and caches its environment. Its int8 kernel needs an M5 or M6 GPU; another chip
 # takes the engine's portable path, which was not measured.
-# Add minimax_h3_image to visible_backends after the setup in the model setup guide. The
-# MiniMax-H3-Image Community License limits where and how you may use the weights; see
-# docs/reference/model-licenses.md.
+# Add minimax_h3_image to visible_backends after the setup in the model setup guide.
 model_dir = "~/Library/Caches/models/minimax-h3-image"
 # Optional: the model's own prompt enhancer, a 27B fine-tune converted to MLX. Name the
 # pack to show the Rewrite toggle; leave it out and the page offers no toggle. The setup

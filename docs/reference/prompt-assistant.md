@@ -71,7 +71,7 @@ as they are.
 | The model stays resident after a request (`stays_resident=True`). | The load is the largest cost of a cold request. A second request is a warm start. | It holds 2 to 8 GiB until another model claims the slot. |
 | Keep a prefix KV cache (mlx-vlm `PromptCacheState`) and put the guide first in the system text. | The guide is 4,000 to 6,000 tokens and the same for every request of one mode. A warm request reads only its new tokens. | mlx-vlm reuses the cache only when the new suffix is text. A request with pictures reads the whole prompt. A model whose attention window wraps cannot trim back (see measurements). |
 | Each profile mode reads `SKILL.md` and the one reference that the skill's own workflow names for that mode. | It follows the skill: base modes read `base-en.txt`, Ref2VA reads `ref-en.txt`. Both references for every request would add about 6,000 tokens of rules for another mode. | A future skill revision that changes its workflow needs a new mode table. |
-| Fetch the official skill at a pinned revision and check each file's SHA-256. Do not copy it into this repository. | The skill is under the MiniMax H3 Community License. This repository is MIT and public. Pinning by digest makes the guide reproducible. | The first prepare on a new machine needs network access to `raw.githubusercontent.com`. |
+| Fetch the official skill at a pinned revision and check each file's SHA-256. Do not copy it into this repository. | Pinning by digest makes the guide reproducible. | The first prepare on a new machine needs network access to `raw.githubusercontent.com`. |
 | Fetch the guide and the weights only in prepare, in a child process. The request reads the verified cache. | A request must not block on a download, and a Cancel cannot kill a download on the studio's own thread. | A studio that was never prepared answers 503, and a first prepare needs network and free disk. |
 | Check that quoted and protected text survives, retry once, then warn and keep the answer. | Qwen3 4B translates a quoted line in many runs, and a Refine can drop a tagged line. One retry recovers some of them; a warning names the rest without hiding the prompt. | A retry can double a request's decode time when the first answer misses. |
 | Synchronous HTTP routes, no operation record. | A prompt takes seconds. The caller waits for the text. | Closing the connection cancels the request. There is no cancel route and no progress poll. The request still takes the queue's one slot and answers 409 while a queued or running operation owns it. |
@@ -609,7 +609,7 @@ and I2VA with the photograph of `docs/images/edit.jpg`.
 - The answer's structure against the guide is not validated. The dialogue check covers only
   quoted lines.
 - Prefix cache gaps: no reuse for a repeated request, and none on Gemma 3 (see above).
-- The CUDA Gemma 3 12B provider needs a valid Hugging Face token and accepted Gemma terms.
+- The CUDA Gemma 3 12B provider needs a Hugging Face token with access to the repository.
   Without them its prepare ends with `401` and its requests answer `503`.
 - No CUDA run has measured Gemma 3 12B. Its 28 GiB boundary budget is an allowance, and its
   22.7 GiB credit is only the weights the repository holds. A Spark measurement belongs in
@@ -647,7 +647,6 @@ model's checkpoint cache. This is a CUDA limit, not a load fault.
 | --- | --- |
 | Repository | `google/gemma-4-E4B-it` |
 | Revision | `4ecc2ba63bcac23ba4a767fc87025b1450f84c9c` |
-| License | Apache-2.0 |
 | Weights | 14.9 GiB, bf16 |
 | Prepare | `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv run studio --config studio.cuda.toml --prepare`, with `gemma_4_e4b` named in `visible_language_models` |
 | Live test | `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv run pytest -m live tests/l3_interface_adapters/gateways/language/cuda/test_live_gemma_4.py` on the Spark, with no other GPU job |

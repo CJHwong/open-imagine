@@ -1304,8 +1304,8 @@ or no field, means no LoRA.
 
 A video LoRA lists `modes`, the mode ids it runs in; an empty list means every mode. A pick in
 another mode gets `400`, "LoRA {id} runs only in {modes}.", and the page offers the LoRA only in
-its modes. A LoRA's `credit` is the line its author asks a result to carry. The page shows it
-beside the LoRA and beside each clip the LoRA made.
+its modes. The optional `credit` field contains display text. When present, the page shows it
+beside the LoRA and each clip it made.
 
 A LoRA can change what its modes take. `keyframes` is `[fewest, most]` keyframes it adds, in place
 of the mode's own; in a mode that keeps its source's length they are pinned on the source's

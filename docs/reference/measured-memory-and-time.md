@@ -79,7 +79,7 @@ Source identifies the frozen code used for each measurement. Sources 1 and 2 pre
 | 5 | `a922b0a3a95448944e7c742789726f73e3821457cb16a5f70b99a0e7e56ff82a` (SHA-256 of the 1,018-file source manifest) |
 | 6 | `18c45f92f60e8c312396cf5119ddc6fb5c78ffb5` (the tree the runner recorded; the case payloads changed in `b9e0f87` before this campaign ran, and no measured engine changed) |
 
-The [model setup guide](../how-to/set-up-models.md) lists weights and licenses. The [measurement scripts](../../scripts/measure/README.md) hold the harness, and the 17 November run used them.
+The [model setup guide](../how-to/set-up-models.md) lists weights. The [measurement scripts](../../scripts/measure/README.md) hold the harness, and the 17 November run used them.
 
 ## The 17 November comparison
 

@@ -273,10 +273,7 @@ It never fetches the base transformers. The sampler comes from the
 transformers; the encoder and the VAEs belong to base H3. Flash's storage lists the base release
 as well, so deleting base H3's storage now shows Flash as missing those files, not as ready.
 
-The weights are a Model Derivative of MiniMax-H3 under the MiniMax H3 Community License Agreement.
-It is not an open-source license. It does not cover use in the European Union, the United Kingdom,
-the Republic of Korea or the United States without MiniMax's authorization, and it includes an
-Acceptable Use Policy.
+See [model licenses](../../../../../../docs/reference/model-licenses.md) for H3 and H3 Flash.
 
 ### Measured
 
@@ -358,13 +355,14 @@ What a job gets:
   references, whatever its table says: its run refuses them, and its plan does too.
 
 Some community LoRAs damage Base at the scale their card names. The table lists the LoRAs that
-were run. It is an example, not a default. Read each license before you use a LoRA.
+were run. The scales below are examples. They do not set defaults.
+See [model licenses](../../../../../../docs/reference/model-licenses.md) for these adapters.
 
-| LoRA | Repository and revision | License | Size | Base | Flash |
-|---|---|---|---:|---|---|
-| studio1939-strong | `lovis93/studio-1939-old-animation-lora-minimax-h3` @ `19214d4c` | MiniMax H3 Community License | 262 MB | At 1.0 the subject melts. At 0.25 it holds, with a weak style | At 1.0 the style holds, and the subject distorts at one seed of two |
-| Realism-People | `fal/MiniMax-H3-Realism-People-LoRA` @ `039cc857` | MiniMax H3 Community License | 131 MB | At 0.7 the scene smears | Not run |
-| LineartAnime | `DiffSynth-Studio/MiniMax-H3-LoRA-LineartAnime` @ `6277f8b6` | Apache-2.0 | 1.26 GB | Clean | Refused, by its AdaLN parts |
+| LoRA | Repository and revision | Size | Base | Flash |
+|---|---|---:|---|---|
+| studio1939-strong | `lovis93/studio-1939-old-animation-lora-minimax-h3` @ `19214d4c` | 262 MB | At 1.0 the subject melts. At 0.25 it holds, with a weak style | At 1.0 the style holds, and the subject distorts at one seed of two |
+| Realism-People | `fal/MiniMax-H3-Realism-People-LoRA` @ `039cc857` | 131 MB | At 0.7 the scene smears | Not run |
+| LineartAnime | `DiffSynth-Studio/MiniMax-H3-LoRA-LineartAnime` @ `6277f8b6` | 1.26 GB | Clean | Refused, by its AdaLN parts |
 
 ### Viggle Remake
 

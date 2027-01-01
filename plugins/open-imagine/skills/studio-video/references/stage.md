@@ -132,8 +132,8 @@ MIMI = cat("MIMI", at=(1, 0), coat="#c9772b").sit(-1, -0.5).look(0, "LIN")      
 - What somebody wears or carries has to touch them. A bag beside a shoulder hangs in the air in the photo too.
 - Give extras their own hair and clothes. An extra with the hair of the lead becomes the lead.
 - A real pause reads as thought: look first, wait half a second, then move. Two people never start at the same moment.
-- For a dance, a leap or a fight use a recording (`recorded`, any BVH file). The CMU motion database is free for
-  research and commercial use. Find its strong steps, set the music to that tempo, and cut on them. One recording can be filmed in many worlds:
+- For a dance, a leap or a fight use a recording (`recorded`, any BVH file).
+  Find its strong steps, set the music to that tempo, and cut on them. One recording can be filmed in many worlds:
   play it at the same second in each scene file, and the body matches over every cut.
 
 ## An object that plays a part

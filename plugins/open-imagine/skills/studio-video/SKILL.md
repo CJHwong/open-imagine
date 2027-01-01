@@ -45,7 +45,7 @@ generation, explain the limit and recommend the longer route. Offer a shorter ve
 | One continuous shot whose camera travels a path, passes a person, or must show or hide a hand | A blockout first, before any prompt: [blockout.md](references/blockout.md) |
 | A phone story, a security camera, stop motion, a cartoon | [capture-styles.md](references/capture-styles.md), then a clip or a film |
 | A sound effect without a picture: a door, a step, a drip, a motor, rain | [sound-effects.md](references/sound-effects.md). No format question and no project |
-| A real page, app or running game in the film | [product-demo.md](references/product-demo.md). The license question comes before the first render |
+| A real page, app or running game in the film | [product-demo.md](references/product-demo.md) |
 | A teaser or a promo that must not give the content away | [teaser.md](references/teaser.md) first, then the path that makes the pictures |
 
 Read the reference before you answer a request of this kind, also when the answer is only a plan:
@@ -84,7 +84,7 @@ Show one screen and wait. Nothing renders before the answer. If the request itse
 write the same brief into the folder, record those words, and go on without the stop.
 
 1. The story in one sentence, its first picture and its last picture. Recommend one. If the request is open, offer two or three.
-2. Length, shape, and where people will see it. Name each model with its license when the film goes public.
+2. Length, shape, where people will see it, and which model makes each generated shot.
 3. Count camera shots, video generations and allowed takes separately. Estimate GPU time for the planned stills and each generation at its actual length and size.
 4. What must stay exact: a face, a line, a product.
 5. At most three questions, one decision each, with choices in everyday words. No model names, no frame counts.
@@ -231,5 +231,3 @@ the cut and leave notes: [live-film.md](references/live-film.md). Publishing is 
 | Every take: a photo, a 3D guide, portraits, sound, and lip sync to a recording | H3 Flash (`minimax_h3_flash`). 6 steps, 9 pictures, 3 clips, 3 sounds. How to write for it: [h3-prompt-guide.md](references/h3-prompt-guide.md) |
 | One hero shot that Flash cannot hold | MiniMax H3 (`minimax_h3`). Slow: 124 frames at 1024x576 took 700 s on an M5 Pro |
 | Only an LTX LoRA ([Layout to Render, pixel upscale](references/production-design.md)) | LTX-2.5 (`ltx_2_5`). Not for lip sync: its mouth did not follow the track in [9 clips](references/motion-control.md#lip-sync-comparison-2026-12-20) |
-
-The H3 license forbids use in the United States, the EU, the UK and South Korea. Say so before a film goes to a public page.

@@ -7,8 +7,8 @@ loads no audio file at all.
 | Sound | Make it with |
 |---|---|
 | A button, a card, dice, a stamp, a chime, a jingle of a few notes | Code, this page |
-| A real door, a slap, rain, a motor that must sound real | The video model: [sound effects](../../studio-video/references/sound-effects.md). Its license has limits, your own code has none |
-| Steps, breath, hands: the sounds of a body | A recording in the public domain: [look for it first](../../studio-video/references/sound-effects.md#a-body-look-for-a-recording-first). Made by code they sounded weird |
+| A real door, a slap, rain, a motor that must sound real | The video model for [sound effects](../../studio-video/references/sound-effects.md) |
+| Steps, breath, hands: the sounds of a body | [Look for a recording first](../../studio-video/references/sound-effects.md#a-body-look-for-a-recording-first). Made by code they sounded weird |
 | A theme with instruments, a song | A music model: [underscore and loops](underscore-and-loops.md) |
 
 ## Two tools make almost everything
@@ -63,7 +63,7 @@ export const play = name => effects[name](audio.currentTime + .01);
   effect.
 - **Dull is 300 to 600 Hz, paper is 2,500 to 4,000, metal is a high sine.** `triangle` is soft, `square` and `sawtooth` are toys and machines.
 - **Repeat with small differences.** Equal gaps and equal levels sound like a machine gun.
-- **A short tune** is a list of `[key, length]` with `440 * 2 ** ((key - 69) / 12)`. Take a melody in the public domain and check its first print.
+- **A short tune** is a list of `[key, length]` with `440 * 2 ** ((key - 69) / 12)`.
 
 ## Rules that a player taught us
 

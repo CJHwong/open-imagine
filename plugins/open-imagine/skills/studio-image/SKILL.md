@@ -40,13 +40,12 @@ image on an M5 Pro unless marked.
 |---|---|---|
 | Most work: posters with text, edits with up to 10 references | Qwen-Image-2.1-Turbo (`qwen_image_2_1_turbo`) | 8 steps, 23 s; 12 s on a Spark. Lettering came out exact in tests. At 10 references it lost an object. |
 | The finest detail and lettering, and edits marked on the picture | Qwen-Image-2.1 (`qwen_image_2_1`) | Mac only, 40 steps, 158 s. |
-| Close instruction following, large output up to 4.2 MP | MiniMax H3-Image (`minimax_h3_image`) | 6 steps, 17 s. Edits take up to 4 references and no mask. It invented sign lettering under neon. Its license forbids use in the United States, the EU, the UK and South Korea. |
+| Close instruction following, large output up to 4.2 MP | MiniMax H3-Image (`minimax_h3_image`) | 6 steps, 17 s. Edits take up to 4 references and no mask. It invented sign lettering under neon. |
 | Combine two pictures into one, or restore an old photo | FLUX3 Image Klein (`flux_3_klein`) | Mac only, 2 references, about 37 to 54 s. Its restore LoRA improved one damaged portrait. No prompt evaluation yet. |
-| The widest range of looks | FLUX.2 klein 9B (`flux_2_klein`) | Mac only, 25 steps, 244 s. Non-commercial license. |
+| The widest range of looks | FLUX.2 klein 9B (`flux_2_klein`) | Mac only, 25 steps, 244 s. |
 | Style exploration from a prompt or one picture | Krea 2 Turbo (`krea_2`) | Mac only, no edit. It calls itself fast, but measured 65 to 90 s. No prompt evaluation yet. |
 
-The Qwen models carry a research-use license. Name a model's license in the brief when the user's
-work is commercial. A model without a prompt evaluation is untested here: read its own guidance
+A model without a prompt evaluation is untested here. Read its own guidance
 and inspect its first images before you build on it.
 
 ## Agree the brief before a pipeline

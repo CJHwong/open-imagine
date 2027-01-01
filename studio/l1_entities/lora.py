@@ -29,8 +29,8 @@ class Lora:
     slider and a slider at 0 is a LoRA that is off.
 
     `modes` lists the modes the LoRA runs in; empty means every mode. A pick in another mode is
-    refused, and the page offers the LoRA only in its modes. `credit` is the line its author
-    asks a result to carry, which the page shows beside the LoRA and the clip it made.
+    refused, and the page offers the LoRA only in its modes. The optional `credit` field holds
+    text for display beside the LoRA and each clip it made.
 
     A LoRA can change what its modes take. `keyframes` is the (fewest, most) keyframes it adds
     to them, pinned on the clip's timeline; (0, 0) adds none. `pictures` False takes the mode's

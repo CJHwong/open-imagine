@@ -75,7 +75,7 @@ the person on white, or say what to leave out: "Picture 2 shows only the drawing
 
 - **Describe how it is built, not its name.** A local dish came back as a flower or a dumpling from its name. What helped was the
   shape, the count and the inside: "Each has a long oval body and one raised wavy pinched seam that runs along the whole top".
-- Look at a real photo before you write. If you have no photo that you may use, tell the producer to show the result to
+- Look at a real photo before you write. If you have no photo, tell the producer to show the result to
   somebody who knows the thing.
 - **Letters:** ask for blank boards, then check. Some places still came back with writing. Paint over it with the
   colour of the board, and add real text in the app.
@@ -126,8 +126,6 @@ exactly the same." Compare each result with its source, because an edit is not a
 Save `NAME.png` and `NAME.request.json` together: prompt, seed, size, model, the names of the references, and a note for each repair
 by hand. Keep the references too. In the finished game 184 orders were missing and had to be rebuilt from logs, and some inputs
 were lost. A test that fails for a picture without its order costs a few lines and stops this on the first day.
-
-Name the license of the image model to the producer before the first picture of a public game.
 
 ## Tried on another game
 

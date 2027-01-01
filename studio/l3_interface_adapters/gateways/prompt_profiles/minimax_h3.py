@@ -1,8 +1,7 @@
 """MiniMax's official h3-prompt-writing skill as the H3 Prompt Profile.
 
-The skill ships in MiniMax-AI/MiniMax-H3 under the MiniMax H3 Community License, so the
-studio does not copy it into this repository. It fetches the pinned revision once, checks
-every file against the digest below, and keeps it in the user's cache.
+Studio fetches the pinned skill from MiniMax-AI/MiniMax-H3 once, checks each file against
+its digest below and keeps it in the user's cache. See docs/reference/model-licenses.md.
 
 At revision 199b7d0e the skill holds SKILL.md, references/base-en.txt and
 references/ref-en.txt (and agents/openai.yaml, UI metadata for one agent host, which carries

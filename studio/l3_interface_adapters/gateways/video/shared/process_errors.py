@@ -10,8 +10,8 @@ TAIL_LINES = 12
 FETCH_FIXES = (
     (
         ("gatedrepoerror", "cannot access gated repo"),
-        "The weights sit in a gated repo. Accept its terms on the model page and run "
-        "`uv run hf auth login` once, then run this again.",
+        "The weights sit in a gated repo. Check that your Hugging Face account can access the weights. "
+        "Run `uv run hf auth login` and try again.",
     ),
     (
         ("repositorynotfounderror", "repository not found"),

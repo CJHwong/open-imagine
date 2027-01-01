@@ -232,8 +232,8 @@ def check_a_failed_download_names_its_reason(browser):
     page, server, errors = open_page(browser)
     press_generate(page)
     expect(page.locator("#model-download-progress")).to_be_visible(timeout=10000)
-    server.end("failed", "401 Client Error: accept the model terms on Hugging Face")
-    expect(page.locator("#toasts")).to_contain_text("accept the model terms", timeout=10000)
+    server.end("failed", "401 Client Error: check your Hugging Face login")
+    expect(page.locator("#toasts")).to_contain_text("check your Hugging Face login", timeout=10000)
     assert server.runs == [], server.runs
     expect(page.locator("#image-footer")).to_be_visible()
     assert not errors, errors
