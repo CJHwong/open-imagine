@@ -104,11 +104,16 @@ head stays still. The words "her eyes are on the screen" may have caused it, bec
 | Not | 9: the face stood still in 7, and 2 showed another feeling | Suspicion (she talked), fake smile (it came out warm) |
 
 - **Eyebrows, forehead, eyes: write them plainly**, without "slightly". In the first prompts the eyebrows stood still in 14 of 16 takes. With the notes they moved in all 11.
-- **Smiles and winces: ask for less than you want.** They grow by themselves. A cold, polite smile came out warm in 2 of 2 takes.
+- **Smiles and winces: ask for less than you want.** They grow by themselves. A cold, polite smile came out warm in 3 of 3 takes.
 - **Do not write for the back row.** "Clear enough to read from across a room", "she wants to shout" and "teeth clenched" gave a scowl like in a cartoon.
 - **Leave out the chin.** "Her chin trembles" and "the chin tightens" pulled the whole mouth out of shape.
 - **"Looks at the window" turns the whole head.** Write it only when the head may turn.
-- **Talking is not solved.** Lips moved as in speech in 4 of 15 takes with notes, also when the prompt said that they stay closed. Write a story in which nobody speaks or listens, and say that the place is silent: 2 of 11 takes still talked, against 2 of 4 without it. Look for it in every take.
+- **Unwanted talking.** Lips moved as in speech in 4 of 15 takes with notes, also when the prompt said that they stay closed. Write a story in which nobody speaks or listens, and say that the place is silent: 2 of 11 takes still talked, against 2 of 4 without it.
+  Then put the same photo with closed lips on the first and the last frame. The same words went from lips apart in 65% of the pictures to 0%, and the eyebrows still moved. The face must end as calm as it began. This failed for a woman who reads numbers at a meeting table: she talked in 4 of 4 takes.
+  To take "says" and "accuse" out of her story did not help. Look at the mouth in every take: lips apart in more than half of the pictures was talk in all of these takes.
+- **An exact look comes from a photo.** One eyebrow up and the other one down came only from a picture: edit the start photo to the peak of the expression with closed lips, and put it on a frame in the middle, between two calm ones. It gave about one second of exactly that look, without a jump.
+  It does not hold the rest of the take: she talked before and after, and a cold smile was warm until the photo. Use the good second in the cut.
+- **People answer what happens in the story.** A colleague who waves got a warm wave back from a woman who should only pretend to smile.
 
 Length, words and keyframes changed together between the two rounds, so the share of each is unknown.
 
