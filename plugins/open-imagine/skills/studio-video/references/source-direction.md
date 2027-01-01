@@ -58,12 +58,23 @@ For a close-up, name pore-level skin detail only in that shot. Use the six-part 
 
 ## Direct a face that says nothing
 
-This is the default for every readable face, not a special effect. Most people in a film read, wait, listen or think. Write four things for each shot:
+This is the default for every readable face, not a special effect. Most people in a film read, wait, listen or think. Write for each shot what an actor writes in the margin of a script:
 
-1. **The thought.** "She reads that the ferry closes." The movement follows from it.
-2. **One change, or two with a rest between them, in five seconds.** With three, the first one ran over its time and the second one was nearly gone.
-3. **The part that moves, the direction and the time.** "At 1.5 seconds one brow goes up and the other stays low." Not only "she doubts".
-4. **The end state.** Say what the face looks like in the last second.
+1. **The notes.** What has just happened, what the person wants, and what they hide. Two or three sentences with real things in them: "He has put two cups on the table again. She died in the spring."
+2. **Where it gets out.** One place, such as "between the eyebrows". The rest of the face keeps control.
+3. **The size.** "Play it for a camera one metre away: think it, do not show it."
+4. **The beats.** One feeling in five seconds, in three or four steps with times: at rest, it hits, they catch themselves, what stays. Each step names the part that moves and its direction. **Give the eyebrows a job in every shot.**
+5. **The end state.** Say what the face looks like in the last second.
+
+A glance or a trace of a smile needs only one change in three seconds. Two different feelings need two shots.
+
+These notes gave the best take of contained anger, on H3 Flash with 124 frames and only the first keyframe:
+
+> The actor's notes for this moment: She worked four months on this drawing, and now another name stands under it. She will not give anybody the satisfaction of seeing what it does to her. The anger is
+> real and she keeps it behind her face. It gets out in one place only, between the eyebrows. Play it for a camera one metre away: think it, do not show it.
+> The performance, beat by beat. 0.0 to 1.0 seconds: she looks at the drawing, and her face is open. 1.0 to 2.2 seconds: she finds the other name. Her eyes stop on it. Her eyebrows come down and together,
+> and one upright crease appears between them. 2.2 to 3.6 seconds: she catches herself. Her closed lips press together, and she takes one slow breath in through the nose. 3.6 to 5.0 seconds: her forehead
+> smooths almost completely, and her mouth is calm. Only her eyes stay hard, and she does not blink.
 
 A background person gets one small thing too: a blink, a glance at a paper. In the plan of a film, all this goes into `action`.
 
@@ -84,7 +95,24 @@ A background person gets one small thing too: a blink, a glance at a paper. In t
 **Hold the head** with the same photo as the first and the last keyframe, for a take of three seconds. Without the last one she turned to her monitor in 2 of 3 short takes, although the prompt said that her
 head stays still. The words "her eyes are on the screen" may have caused it, because her photo looked past the screen. Those words left the prompt in the same step, so the share of each is unknown.
 
-The model makes small feelings large. **Ask for less than you want**, and give each one its own time. A frown in the first picture stays in the take, so [start from the face before the change](one-room-example.md#the-cast-twice).
+**How strong to write it** depends on the part of the face. Four people in four scenes played 16 feelings, one take each on one seed. 11 takes that were not clear were filmed again with actor's notes:
+
+| | First prompts: "slightly", "a very little", 3 seconds | Actor's notes, played small, 5 seconds |
+|---|---|---|
+| Clear | 5 of 16: relief, shock, nostalgia, pride, contempt | 6 of the other 11: jealousy, excitement, embarrassment, held-back tears, tenderness, anger |
+| Partly | Embarrassment, fake smile | Heartbreak (late), fear (her mouth opened), loneliness (he seemed to mutter) |
+| Not | 9: the face stood still in 7, and 2 showed another feeling | Suspicion (she talked), fake smile (it came out warm) |
+
+- **Eyebrows, forehead, eyes: write them plainly**, without "slightly". In the first prompts the eyebrows stood still in 14 of 16 takes. With the notes they moved in all 11.
+- **Smiles and winces: ask for less than you want.** They grow by themselves. A cold, polite smile came out warm in 2 of 2 takes.
+- **Do not write for the back row.** "Clear enough to read from across a room", "she wants to shout" and "teeth clenched" gave a scowl like in a cartoon.
+- **Leave out the chin.** "Her chin trembles" and "the chin tightens" pulled the whole mouth out of shape.
+- **"Looks at the window" turns the whole head.** Write it only when the head may turn.
+- **Talking is not solved.** Lips moved as in speech in 4 of 15 takes with notes, also when the prompt said that they stay closed. Write a story in which nobody speaks or listens, and say that the place is silent: 2 of 11 takes still talked, against 2 of 4 without it. Look for it in every take.
+
+Length, words and keyframes changed together between the two rounds, so the share of each is unknown.
+
+A frown in the first picture stays in the take, so [start from the face before the change](one-room-example.md#the-cast-twice).
 
 **Check it** on a sheet of the face alone, four pictures a second: does each change come at its time, is it the size you want, and does the face go back to rest?
 `ffmpeg -i clip.mp4 -vf "crop=430:480:180:20,fps=4,scale=384:-2,tile=5x4" -frames:v 1 face.png`, with the crop on the face of your shot. Then watch it once at normal speed.

@@ -31,7 +31,7 @@ generation, explain the limit and recommend the longer route. Offer a shorter ve
   prompt. Compare references side by side before submission. [Review every take and export](references/filming.md#check-the-result).
   Carry only an accepted ending into the next generation.
 - **Every face that a viewer can read.** Plan its small movements in every shot, without being asked and also when nobody speaks:
-  what the person thinks, one or two changes with a time, and which part of the face moves. Follow [a face that says nothing](references/source-direction.md#direct-a-face-that-says-nothing).
+  write the notes of an actor (what happened, what the person wants and hides), then one feeling in timed steps, with a job for the eyebrows. Follow [a face that says nothing](references/source-direction.md#direct-a-face-that-says-nothing).
   A person whose face stays blank looks fake. Leave out faces that are too small, turned away or meant to be still, such as a robot.
 
 ## Choose the path
