@@ -85,8 +85,7 @@ committed audio and events in memory, and per-window tensor files live in the ch
 folder until the run ends. Compose builds an LM-only pipeline; Generate starts the language
 model, DiT and decoder. On CUDA the child uses PyTorch audio with vLLM or BF16 Transformers
 for the language model, with a configurable GPU share. Result metadata records the engine
-and precision. Its weight license carries attribution and service terms; see
-[model licenses](../docs/reference/model-licenses.md).
+and precision.
 
 Every generation model has one concrete gateway in its own media/model package:
 
@@ -318,7 +317,7 @@ H3-Image on CUDA and YuE2 on CUDA build a quantized pack on the first start and 
 5. Add the package to `backends-independent` and mirrored tests under `tests/`. Follow
    AGENTS.md's backend flow for measurements, negative import proofs, full coverage,
    real Studio runs, independent review, documentation and cleanup.
-6. Update `studio.toml`, the models table, weight setup and licenses. Optional models
+6. Update `studio.toml`, the models table and the weight setup. Optional models
    remain opt-in through the visible list or `--all-backends`. Examples demonstrate
    the external SDK on CPU; supported integrations belong in Studio.
 

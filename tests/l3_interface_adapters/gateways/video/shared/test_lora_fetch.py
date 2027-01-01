@@ -33,7 +33,7 @@ def test_a_missing_file_is_fetched_from_the_named_collection(tmp_path, monkeypat
     assert calls == [("Lightricks/LTX-2.5-22b-IC-LoRA-Water-Simulation", "water.safetensors", str(tmp_path))]
 
 
-def test_a_refused_fetch_names_the_terms_and_the_login(tmp_path, monkeypatch):
+def test_a_refused_fetch_explains_access_and_login(tmp_path, monkeypatch):
     def refuse(repo_id, filename, local_dir):
         raise RuntimeError("401 Client Error")
 
@@ -43,7 +43,7 @@ def test_a_refused_fetch_names_the_terms_and_the_login(tmp_path, monkeypatch):
         fetch_lora("restore", "restore.safetensors", tmp_path)
 
     message = str(failure.value)
-    assert "Accept that collection's terms" in message
+    assert "Check that your Hugging Face account can access the collection" in message
     assert "hf auth login" in message
     assert "401 Client Error" in message
 

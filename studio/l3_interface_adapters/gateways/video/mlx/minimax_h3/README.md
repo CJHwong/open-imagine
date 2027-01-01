@@ -106,8 +106,7 @@ prepare goes on where it was, and an install by hand stays as it is.
 | Base H3 | 35.3 GB | 35.3 GB |
 | H3 Flash | 15.9 GB | about 20 GB, and 16 GB more until the conversion ends |
 
-Read the [model terms](#license) first: their territory excludes the EU, the UK, the Republic of
-Korea and the USA.
+See [model licenses](../../../../../../docs/reference/model-licenses.md) for H3 and H3 Flash.
 
 To install base H3 by hand instead, run this from the Open Imagine repository:
 
@@ -149,8 +148,7 @@ It downloads
 at revision `01ae4a8369511dfe0c26f631ee9d6b67b83e2945` into `h3-ref-dit-q8`: five shards, 21 GB,
 with its index, configs, `LICENSE`, `NOTICE` and model card. blackestk pruned the AdaLN
 projections onto a 64-wide timestep curve and quantized the core to eight bits; the files are
-modified, as the `NOTICE` says. The terms are the MiniMax H3 Community License, as for the other
-weights; its territory excludes the EU, the UK, the Republic of Korea and the USA.
+modified, as the `NOTICE` says.
 
 A reference clip reads at 288 on its short edge; an edit reads its source at the output's short
 edge, and Remake on the output's canvas. The vision tower reads a reference with the released
@@ -235,8 +233,7 @@ This pack is optional. Only a clip with pictures needs it. Base H3 reads picture
 weights of every other clip, but HyperFlow distilled `ref2va` on its own, so Flash has a second
 transformer for pictures. It has one block fewer than base H3, where the first pack has three.
 
-Download it at the same revision. It is about 16 GB, and the converted pack is about 20 GB. The
-terms are the MiniMax H3 Community License, in the `LICENSE` that the Flash pack recipe downloads.
+Download it at the same revision. It is about 16 GB, and the converted pack is about 20 GB.
 
 ```sh
 hf download VideoRebirthAI/hyperflow-h3-flash \
@@ -590,11 +587,6 @@ the M4A index move, private diagnostic suppression and cancellation.
 
 This integration's code is MIT. The engine port is Apache-2.0. The DiT pack is
 [pipenetwork/MiniMax-H3-MLX-8bit](https://huggingface.co/pipenetwork/MiniMax-H3-MLX-8bit/tree/e55f97c8ebf340066de8d6b4554a2a6767fe54e9),
-a pre-quantized derivative of H3. The weights use the
-[MiniMax H3 Community License](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/42ed227ee7df40d41602854ae760620d6eb651fe/LICENSE),
-which includes territory restrictions. The Qwen text encoder retains its source terms.
-Read the pack's LICENSE and README, and the encoder's NOTICE and modification notices,
-before use or redistribution.
-The H3 Flash weights are a derivative of H3 and carry the same model license. Their inference code
-is Apache-2.0.
+a pre-quantized derivative of H3. The H3 Flash inference code is Apache-2.0.
+See [model licenses](../../../../../../docs/reference/model-licenses.md) for the weights and text encoder.
 No model weights are included in this package.

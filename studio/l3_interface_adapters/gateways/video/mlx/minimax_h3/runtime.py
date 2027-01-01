@@ -19,8 +19,8 @@ FLASH_PACKS = (FLASH_PACK, FLASH_PICTURE_PACK)
 # download, so a folder without it keeps every other kind of clip.
 REFERENCE_PACK = "h3-ref-dit-q8"
 # The pinned release that FLASH_PICTURE_PACK converts from: its `ref2va_int8_convrot` folder,
-# about 16 GB, under the MiniMax H3 Community License. A prepare converts FLASH_PACK from the
-# `fl2va_int8_convrot` folder. It leaves the picture pack out, so a refusal names its recipe.
+# about 16 GB. A prepare converts FLASH_PACK from the `fl2va_int8_convrot` folder.
+# It leaves the picture pack out, so a refusal names its recipe.
 FLASH_SOURCE = ("VideoRebirthAI/hyperflow-h3-flash", "61f1311bb1c8fac290d1c5121f4ebbb44525f446")
 PACK_SETUP = {
     REFERENCE_PACK: (

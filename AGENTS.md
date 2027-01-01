@@ -114,7 +114,7 @@ Run this flow when you add a backend. Also run it when you change one: its capab
    - In the browser, one generate, one edit, and one cancel during a run.
 10. **Get a review.** Get an independent code review of the change. Fix each finding the way step 7 says, then run steps 8 and 9 again.
 11. **Update the docs.**
-    - In the README: the models table, the weight setup, and the license. The weight setup is a recipe that downloads to the default `model_dir`.
+    - In the README, update the models table and the weight setup. The setup downloads to the default `model_dir`.
     - The backend's section in `studio.toml`.
     - ARCHITECTURE.md, if a rule changed.
 12. **Clean up.** Delete the scratch scripts and images. Stop your server and your background jobs. Commit only when the user says so. Commit messages follow Conventional Commits, with body lines of 100 characters at most.
@@ -156,7 +156,7 @@ One gateway interface serves every engine. Two transports sit behind it.
    framework, such as ComfyUI, diffusers or SVDQuant, does not load.
 2. Check the pack against the loader before you adopt it: the tensor keys, the bit width, the group
    size and the AdaLN setting. A matching `quant_config.json` and key set is the evidence.
-3. Record the repository, the revision, the license and the size in the setup guide.
+3. Record the repository, revision and size in the setup guide.
 4. Download a conversion source only when no native pack exists. Build the pack with the engine's
    own converter, and state whether the source can be deleted. A release packed as nvfp4 for
    sglang converts in two steps: dequantize each linear to bf16, then let `mlx_vlm.convert`

@@ -397,6 +397,7 @@ def test_a_gated_pack_names_the_login_step():
 
     message = str(failure.value)
     assert "gated repo" in message
+    assert "Check that your Hugging Face account can access the weights" in message
     assert "hf auth login" in message
     # The tail stays, because the status and the class name are what a report needs.
     assert "GatedRepoError" in message

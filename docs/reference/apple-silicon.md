@@ -179,7 +179,7 @@ These hold for MLX on this Mac. The figures are in
    branch coverage of `studio/`.
 9. Run the real checks: `verify_capabilities`, `verify_backends`, and the page or batch check the
    change touches. A green unit test is a gate, not proof.
-10. Record the model, revision, license and size in the setup guide, and the measured memory and
+10. Record the model, revision and size in the setup guide, and the measured memory and
     time in the reference page.
 
 ## Backend status, 2026-12-05

@@ -8,7 +8,7 @@ Both platforms share the page and API. The available modes depend on the backend
   LTX-2.5 stays one pick away: clips from text, keyframes, and audio, editing effects, or a layout animation and look image turned into a rendered shot.
 - **Voice:** design, clone and edit speech with AuK Flash (default) or optional AuK Base. Drama-3 generates and clones speech, and is Built with [Fish Audio](https://fish.audio).
 - **Music:** create songs and instrumentals, compose and edit scores, transcribe audio and cover reference recordings with YuE2 on Apple Silicon or CUDA. [ACE Music](https://acemusic.ai) v1 Flash is also offered on MLX and CUDA and adds Generate, Compose, live streaming preview, retake, FLAC export, score transpose and mashup, 200 example prompts, plan JSON and loop depth with a plan and an optional ABC score. [Set up Music](docs/how-to/music.md).
-  Repeated covers reuse a transcription. See the [measured comparison](docs/how-to/music.md#why-it-looks-like-this). ACE Music weights use the [ACE Music v1 Flash Community License](docs/reference/model-licenses.md#ace-music-v1-flash).
+  Repeated covers reuse a transcription. See the [measured comparison](docs/how-to/music.md#why-it-looks-like-this).
 - **Prompt (opt-in proof of concept):** Enhance or Refine a prompt with a local language model on MLX or CUDA. Run `uv run studio --prepare` once on a new machine, then use `/api/v1/prompts`. Qwen3 4B is the fast default; Gemma 3 12B reads pictures and keeps quoted dialogue. On CUDA, Gemma 4 E4B reads pictures and writes only the sections that change. On CUDA each model runs in its own pinned child. [Prompt Assistant](docs/reference/prompt-assistant.md).
 
 Run ordered batches through the API. The page at `/` shows that another job runs, and the old page at `/old` shows its progress and results.
@@ -26,7 +26,7 @@ uv run studio
 ```
 
 Open **http://127.0.0.1:8765**. Describe what you want and press **Make**. A model whose files are not on disk downloads first, with its progress and a Stop on its card, and the run starts when it is ready. `uv run studio --prepare` downloads every configured model ahead of time instead, plus the configured language model and the pinned prompt guide. The default Image model downloads about 32.5 GB;
-Video needs [ffmpeg and the model terms](docs/how-to/set-up-models.md#video-ltx-25). On a Mac, H3 Flash, the default Video model, [downloads about 50 GB](docs/how-to/set-up-models.md#default-video-minimax-h3-flash-and-h3) and converts it on its first run. Use `uv run studio --stub` to explore without models. On an NVIDIA machine, see [Run on an NVIDIA machine](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
+Video needs [ffmpeg](docs/how-to/set-up-models.md#video-ltx-25). On a Mac, H3 Flash, the default Video model, [downloads about 50 GB](docs/how-to/set-up-models.md#default-video-minimax-h3-flash-and-h3) and converts it on its first run. Use `uv run studio --stub` to explore without models. On an NVIDIA machine, see [Run on an NVIDIA machine](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
 
 LTX-2.5 on CUDA supports Generate with text, keyframes, an audio track, and optional generated sound.
 A track drives the mouth. With sound enabled, the clip encodes the track as AAC.
@@ -67,4 +67,4 @@ The rendered API reference with request examples is at **http://127.0.0.1:8765/a
 
 ## License
 
-The code is under the [MIT License](LICENSE). Each model's weights have their own license: see [model licenses](docs/reference/model-licenses.md).
+The code uses the [MIT License](LICENSE). See the [model list](docs/reference/model-licenses.md) for the weights.

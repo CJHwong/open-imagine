@@ -49,8 +49,8 @@ def fetch_lora(adapter_id: str, file_name: str, target_dir: Path) -> Path:
         fetched = hf_hub_download(repo_id=repo, filename=file_name, local_dir=target_dir)
     except Exception as error:
         raise StudioError(
-            f"Could not fetch {file_name} from {repo}. Accept that collection's terms on "
-            f"Hugging Face, run `uv run hf auth login` once, then try again. "
+            f"Could not fetch {file_name} from {repo}. Check that your Hugging Face account can access the collection. "
+            "Run `uv run hf auth login` and try again. "
             f"The library said: {error}"
         ) from error
     return Path(fetched)

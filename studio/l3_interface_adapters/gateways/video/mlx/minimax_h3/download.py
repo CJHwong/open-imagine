@@ -57,7 +57,7 @@ SHARED_SOURCES = (
 SOURCES = (BASE_SOURCE, *SHARED_SOURCES)
 
 # The Ref2VA pack, 21 GB, fetched only with `--reference`: a clip or a sound as a reference and an
-# edit need it, and nothing else does. MiniMax H3 Community License, as the rest of the weights.
+# edit need it, and nothing else does.
 REFERENCE_SOURCE = (
     "blackestk/MiniMax-H3-Ref2VA-MLX-pruned-Q8",
     "01ae4a8369511dfe0c26f631ee9d6b67b83e2945",

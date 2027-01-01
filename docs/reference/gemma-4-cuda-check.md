@@ -22,7 +22,6 @@ busy, so no model was loaded.
 | --- | --- |
 | Repository | `google/gemma-4-E4B-it` |
 | Revision | `4ecc2ba63bcac23ba4a767fc87025b1450f84c9c` |
-| License | Apache-2.0 |
 | Precision | bf16 |
 | Weight total | 15,992,595,884 bytes, 14.89 GiB (one safetensors file, no index) |
 | Credit | `RESIDENT_CREDIT_GIB = 14.9`, the weight total only |

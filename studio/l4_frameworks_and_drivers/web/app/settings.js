@@ -1,6 +1,6 @@
 // Settings: how the page looks and speaks, what this browser keeps, the shared Studio, the phone app, and help.
 import {about, add, waits} from './setup.js';
-import {LICENSES, MORE, terms} from './licenses.js';
+import {CREDITS, MODEL_LICENSES} from './licenses.js';
 import {USUAL} from './models.js';
 import {wake} from './alive.js';
 import {installer} from './desk.js';
@@ -65,13 +65,10 @@ function browser() {
 }
 
 // ---- Licenses ------------------------------------------------------------------------------------------------------
-const link = (text, href) => el('a', {href, target: '_blank', rel: 'noopener noreferrer', textContent: text, translate: false});
 function licenses() {
-  const has = new Set(state.models.map(model => model.id)), here = LICENSES.filter(one => one.ids.some(id => has.has(id))), other = LICENSES.filter(one => !here.includes(one));
-  const row = one => el('li', {}, el('b', {textContent: one.name, translate: false}), el('p', {textContent: one.rule}), el('small', {}, link(one.terms, one.url), one.credit ? link(one.credit, one.site || one.url) : null));
-  const part = (title, rows) => rows.length ? [el('h3', {textContent: title}), el('ul', {className: 'licenses'}, ...rows.map(row))] : [];
-  return [el('p', {textContent: 'Every model has its own license. It says what you may do with the model and with what it makes. This is a short summary, so read the license before you publish or sell something.'}),
-    ...part('Models on this server', here), ...part('Other models', other), el('p', {}, link('GitHub: model-licenses.md', MORE))];
+  const link = (textContent, href) => el('a', {href, target: '_blank', rel: 'noopener noreferrer', textContent});
+  return [el('p', {}, link('Model licenses on GitHub', MODEL_LICENSES)),
+    el('ul', {className: 'licenses', translate: false}, ...CREDITS.map(({credit, site}) => el('li', {}, link(credit, site))))];
 }
 
 // ---- The shared Studio ----------------------------------------------------------------------------------------------
@@ -124,7 +121,7 @@ async function storage(box) {
       el('p', {textContent: 'This cannot be undone. A removed model has to be downloaded again before it can run.'}), el('div', {className: 'buttons'}, go, button('Keep everything', plain)));
   }
   const absent = offered.filter(model => KINDS[model.workspace] && model.state !== 'ready').sort((a, b) => USUAL.includes(b.id) - USUAL.includes(a.id));
-  const fetchable = absent.length ? [el('h3', {textContent: 'Not downloaded yet'}), ...absent.map(model => el('div', {className: 'stored absent', data: {kind: KIND_OF[model.workspace]}}, icon(KIND_ICON[KIND_OF[model.workspace]]), el('span', {}, el('b', {textContent: model.name, translate: false}), el('small', {}, el('span', {textContent: KINDS[model.workspace]}), about(model.id) && !byHand(model) ? el('span', {textContent: about(model.id)}) : null, USUAL.includes(model.id) ? el('em', {textContent: 'Default'}) : null), terms(model.id) ? el('small', {textContent: terms(model.id)}) : null),
+  const fetchable = absent.length ? [el('h3', {textContent: 'Not downloaded yet'}), ...absent.map(model => el('div', {className: 'stored absent', data: {kind: KIND_OF[model.workspace]}}, icon(KIND_ICON[KIND_OF[model.workspace]]), el('span', {}, el('b', {textContent: model.name, translate: false}), el('small', {}, el('span', {textContent: KINDS[model.workspace]}), about(model.id) && !byHand(model) ? el('span', {textContent: about(model.id)}) : null, USUAL.includes(model.id) ? el('em', {textContent: 'Default'}) : null)),
     button(model.state === 'preparing' ? 'Downloading' : waits(model.id) ? 'In line' : byHand(model) ? 'By hand' : 'Download', () => { add([model.id]); dialog.close(); }, {disabled: waits(model.id) || model.state === 'preparing' || byHand(model), title: byHand(model) ? model.setup : ''})))] : [];
   installed.sort((a, b) => USUAL.includes(b.id) - USUAL.includes(a.id));
   box.replaceChildren(el('h3', {textContent: 'Models on this server'}), el('p', {textContent: SHARED}), ...!stored.available ? [el('p', {textContent: 'This is a test server. It does not look at real model files.'})] : !installed.length ? [el('p', {textContent: 'No downloaded models.'})] : [

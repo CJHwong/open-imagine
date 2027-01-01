@@ -37,7 +37,6 @@ tool remake.py check old.mp4 08-exports/new.mp4 07-edit/parts.json work/joins.jp
    text to paste. The first test had followed the agent's own list, and the producer missed scenes in it.
 2. **Full-screen pages stay original.** A video model cannot write a page. Film only what stands around the screen.
 3. **The sound stays**, unless the producer says otherwise. Then film every take without sound (`"include_audio": false`).
-4. Name the license of the video model before the first render.
 
 ## Settle the room before the first shot
 

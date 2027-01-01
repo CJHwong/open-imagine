@@ -4,7 +4,6 @@ import {$, BY_HAND, KIND_ICON, attempt, byHand, onlySetup, el, icon, state, toas
 import {prepare, studioJson as json} from './status.js';
 import {EXAMPLES} from './examples/list.js';
 import {USUAL} from './models.js';
-import {terms} from './licenses.js';
 
 // About how many GB each model downloads, as measured on both machines. The server knows no total before a download.
 const SIZES = {
@@ -95,12 +94,10 @@ export async function ask() {
   const offered = USUAL.map(id => listed.find(model => model.id === id)).filter(Boolean), chosen = new Set();
   const first = offered.find(model => model.state !== 'ready' && !byHand(model));
   if (first) chosen.add(first.id);
-  const law = el('p', {id: 'setup-terms', role: 'status'}), sum = el('div', {id: 'setup-sum', role: 'status'}, el('b'), el('span')), start = el('button', {type: 'button', id: 'setup-go', textContent: 'Start the download', onclick() { dialog.close(); add([...chosen]); }});
+  const sum = el('div', {id: 'setup-sum', role: 'status'}, el('b'), el('span')), start = el('button', {type: 'button', id: 'setup-go', textContent: 'Start the download', onclick() { dialog.close(); add([...chosen]); }});
   const count = () => {
     const need = offered.filter(model => chosen.has(model.id)), files = need.filter(model => !onlySetup(model)), known = files.reduce((all, model) => all + sizeOf(model.id), 0);
     start.disabled = !need.length;
-    put(law, need.map(model => terms(model.id)).find(Boolean) || '');
-    law.hidden = !law.textContent;
     const [much, note] = !need.length ? ['Choose at least one', first ? 'You can add more later.' : 'Everything is ready.'] : !files.length ? ['Nothing to download', 'Only a setup is left.'] : files.some(model => !sizeOf(model.id)) ? ['A large download', 'Its size is not known.'] : [`About ${gigabytes(known)}`, 'You download it only once.'];
     put(sum.firstChild, much); put(sum.lastChild, note);
   };
@@ -109,7 +106,7 @@ export async function ask() {
     return el('label', {data: {kind}, title: byHand(model) ? BY_HAND : ''}, box, face(kind), el('b', {}, icon(KIND_ICON[kind]), el('span', {textContent: NAME[kind]}), el('small', {textContent: ready ? 'Ready' : byHand(model) ? 'By hand' : onlySetup(model) ? 'Setup only' : about(model.id)})), el('span', {className: 'model', textContent: model.name, translate: false}), el('span', {className: 'pickmark', 'aria-hidden': 'true'}, icon('check')));
   };
   dialog.replaceChildren(el('h2', {id: 'setup-title', tabIndex: -1, autofocus: true, textContent: 'What do you want to make?'}), el('p', {textContent: 'Each one needs its own model. Start with one and add the rest whenever you like.'}),
-    el('div', {className: 'kinds'}, ...offered.map(card)), law, el('footer', {}, sum, el('button', {type: 'button', className: 'ghost', textContent: 'Look around first', onclick: () => dialog.close()}), start));
+    el('div', {className: 'kinds'}, ...offered.map(card)), el('footer', {}, sum, el('button', {type: 'button', className: 'ghost', textContent: 'Look around first', onclick: () => dialog.close()}), start));
   count();
   dialog.showModal();
 }

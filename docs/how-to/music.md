@@ -121,8 +121,7 @@ Reference audio needs a SheetSage2 folder, set by `sheetsage2_dir` and defaultin
 `MERT-v2-FullSong/` and `.venv/` with Python 3.11 and SheetSage2's `requirements.txt`;
 FFmpeg must be on `PATH`. The reference modes appear only when that folder is ready.
 Reference audio is transcribed to ABC, kept in worker memory per recording and task, and
-then Compose returns the score and Generate follows it as a cover. SheetSage2 and MERT-v2
-weights use CC BY-NC 4.0; see [model licenses](../reference/model-licenses.md#ace-music-v1-flash).
+then Compose returns the score and Generate follows it as a cover.
 The upstream [COVER guide](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/COVER.md)
 has the full setup steps.
 
@@ -138,8 +137,14 @@ passage. Write each repeated chorus out; the model does not repeat one automatic
 backing vocals in parentheses. Leave Lyrics blank for an instrumental. The
 [ACE prompting guide](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/PROMPTING.md)
 has the full patterns. The page's section buttons insert the same tags. The
-page shows the required "ACE Music" link to `https://acemusic.ai` beside the box. The weights use the [ACE Music v1 Flash Community License](../reference/model-licenses.md#ace-music-v1-flash).
-The engine code is Apache-2.0. Style and Lyrics together are limited to 4,096 characters in
+page shows the [ACE Music](https://acemusic.ai) link beside the box.
+
+The engine, example library and score tools for transposition and vocal octave shifts use Apache-2.0.
+Studio takes [the examples](../../studio/l1_entities/ace_examples.json) and those tools from
+`acemusic` 0.3.2 at commit `9ceb015365da1b90dbeaab9e64f8e75ca6db1e83`.
+Studio adds the mashup tool.
+
+Style and Lyrics together are limited to 4,096 characters in
 the page and the API. Time estimates use the M5 Pro measurements for MLX 4-bit and the
 DGX Spark measurements for CUDA INT8 vLLM; the MLX 8-bit, CUDA INT4 and CUDA BF16 builds
 show no estimate. The memory check covers the measured MLX 4-bit and CUDA INT8 vLLM builds.
@@ -295,9 +300,7 @@ child's own load, and a cache miss after it took 1.55 seconds.
 No generation-time estimate is shown: duration itself is generated, and a short
 sample does not establish a cost fit for a full song.
 
-The code is Apache-2.0 upstream. Model weights use CC BY-NC 4.0 plus an individual-creator
-permission; company commercial use requires a separate license. Read the
-[actual model terms](https://github.com/multimodal-art-projection/YuE/blob/main/MODEL_LICENSE).
+See the [model list](../reference/model-licenses.md) for YuE2 and its transcription models.
 
 ## Local validation
 

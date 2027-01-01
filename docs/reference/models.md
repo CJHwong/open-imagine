@@ -145,8 +145,7 @@ steps. MLX uses 4-bit or 8-bit language weights; CUDA uses vLLM with INT8 weight
 INT4 and BF16 Transformers selectable. Both platforms add live PCM streaming, time and
 score-prefix Retake from warm sessions, FLAC export, ABC transpose and vocal octave tools,
 score-level mashup, the 200-prompt ACE example library, plan JSON save and load, and loop
-depth 1, 2 or 3 with default 2. Weights use the ACE Music v1 Flash Community
-License; see [model licenses](model-licenses.md).
+depth 1, 2 or 3 with default 2.
 
 ## Prompt
 
@@ -174,5 +173,4 @@ into Chinese; the request check catches it, retries once, and warns.
 [Prompt Assistant](prompt-assistant.md) has the measured table, the API and the remaining
 limits.
 
-The weights take their own licenses: Qwen3 4B and Gemma 4 are Apache-2.0, and Gemma 3 is under
-the Gemma Terms of Use. See [model licenses](model-licenses.md).
+See the [model list](model-licenses.md) for the language models.

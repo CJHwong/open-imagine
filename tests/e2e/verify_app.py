@@ -231,9 +231,11 @@ def check_first_run(browser, problems):
     by_hand = False
     context.route("**/api/v1/models", empty)
     page = opened(context, "/", problems)
-    expect(page.locator("#setup-terms")).to_be_hidden()
+    page.locator("#setup label[data-kind=picture]").click()
+    expect(page.locator("#setup-go")).to_be_disabled()
     page.locator("#setup label[data-kind=clip]").click()
-    expect(page.locator("#setup-terms")).to_contain_text("not licensed for use in the EU")
+    expect(page.locator("#setup label[data-kind=clip] input")).to_be_checked()
+    expect(page.locator("#setup-go")).to_be_enabled()
     context.close()
     print("PASS an empty server asks what to make, and offers only what it can fetch")
 
@@ -714,7 +716,7 @@ def check_kinds(page):
 
 
 def check_licenses(page):
-    """ACE Music asks for its link where songs are made. Every model the server offers is listed in one place."""
+    """The song controls credit ACE Music. Settings links to the model licenses and credits."""
     page.click('#actions button:has-text("Song")')
     expect(page.locator("#credit")).to_have_text("ACE Music")
     assert page.locator("#credit").get_attribute("href") == "https://acemusic.ai"
@@ -722,9 +724,14 @@ def check_licenses(page):
     expect(page.locator("#credit")).to_be_hidden()
     page.click("#prefs-open")
     page.click("#prefs-licenses")
-    expect(page.locator("#prefs-part")).to_contain_text("MiniMax H3 Community License")
+    panel = page.locator("#prefs-part")
+    expect(panel.get_by_role("link", name="Model licenses on GitHub")).to_have_attribute(
+        "href", "https://github.com/CJHwong/open-imagine/blob/main/docs/reference/model-licenses.md"
+    )
+    for credit in ("Powered by MiniMax H3", "Powered by MiniMax-H3-Image", "Built with Fish Audio", "ACE Music"):
+        expect(panel.get_by_role("link", name=credit, exact=True)).to_be_visible()
     page.keyboard.press("Escape")
-    print("PASS every model shows its license, and a song model its credit")
+    print("PASS Settings links to model licenses and credits, and the song controls credit ACE Music")
 
 
 def check_way_back(page):

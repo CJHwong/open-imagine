@@ -4,9 +4,9 @@ A short film that mixes the real page of a product with pictures, clips, a voice
 
 ## Before the first shot
 
-1. **Ask where the film goes.** Private, one country, or a public page. A public page has no border.
-2. **Read the license of every model you plan to use.** Look for three things: commercial use, countries, and rules for the results. MiniMax H3 and H3 Flash forbid the display of their results in the EU, the UK, South Korea and the USA. So a public film cannot use them for clips, sound or cover pictures. Tell the producer before the first render, not after the cut.
-3. **Write a brief on one screen.** Length, shape, language, one main character, and what must be real. One character that returns in every scene ties the page and the made shots together.
+1. **Identify the audience.** Ask where the film goes if the producer has not said.
+2. **Write a brief on one screen.** Include length, shape, language and one main character.
+   Identify the shots that use real recordings. Name the model for generated shots and describe the cut between them.
 
 ## Work in this order
 
@@ -26,13 +26,12 @@ Use `scripts/record_page.py`. It takes a list of steps, saves the frames and the
 
 - Record a test server that fakes the engines (`uv run studio --stub`). It uses no GPU and touches nobody's work. Put the finished results in the place of its fake ones.
 - Record a second time in a phone-size window if the film shows a phone.
-- Check every picture that is visible on the page, such as examples and gallery cards. The license rules cover them too.
+- Check every picture that is visible on the page, such as examples and gallery cards.
 - Say "Waiting time shortened" on screen when you cut a wait. Tell the producer when the typed words are shorter than the real prompt.
 
 ## Film a real game or 3D app
 
 A screen recording of a game drops frames, and no two recordings are equal. Film it frame by frame instead: stop its own loop, give it the time, and save each picture.
-It needs no video model, so no model license limits these pictures. The game's own models, fonts, pictures and sounds still have theirs.
 
 1. **Work on a local copy, with a fresh browser profile.** Never touch the saved game of the producer. Keep the film code out of the game.
 2. **Stop the game's own loop** and its timers (in three.js `renderer.setAnimationLoop(null)`). Give the page one function, `drawAt(second)`, that sets

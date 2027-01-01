@@ -110,7 +110,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "items": string,
                     "description": "The mode ids the LoRA runs in. Empty means every mode; a pick in another mode is refused.",
                 },
-                "credit": {"type": "string", "description": "The line its author asks a result to carry, or empty."},
+                "credit": {
+                    "type": "string",
+                    "description": "Optional text shown beside the LoRA and each clip it made.",
+                },
                 "keyframes": {
                     "type": "array",
                     "items": {"type": "integer"},
