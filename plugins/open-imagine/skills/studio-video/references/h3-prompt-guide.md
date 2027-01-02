@@ -302,6 +302,9 @@ Generated speech may omit or change words. A local recast test lost a count and 
 [Local] For exact words, supply a drive track or a reference recording and listen to the result.
 Do not promise exact dialogue from text alone.
 
+H3 Flash can fill a silent part with speech, and it can read an actor's note aloud. [Local] See
+[keep extra words out](live-performer.md#keep-extra-words-out).
+
 When a drive track already carries the line, direct the delivery and the visible mouth. Do not
 repeat the words in `<d>` as well. Local caption tests found repeated words drawn into the
 picture when a voice track was attached. [Local] A negative instruction such as "no subtitles"
