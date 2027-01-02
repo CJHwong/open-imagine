@@ -75,5 +75,8 @@ python3 ../studio-video/scripts/sound_edit.py tongue test-101.wav test-102.wav t
   line has too few s sounds to tell.
 - All three must say `flat`. If not, try the next seed for the sample before you record a line. One person's
   first sample gave one curled clone of two, and the second sample gave none.
+- **Relaxed, not fully flat.** A very high share is a fault too. A producer approved a voice at 61%, and turned down voices at
+  67 to 88% because 智 sounded like 自. If the share is above about 65%, leave some sh, zh and ch sounds of the sample
+  unspelled, and let the producer compare. This is one producer and two films, not a fixed limit.
 - This measures the tongue and nothing else: not the melody of the sentence, and not the ends of words. Only the
   producer hears whether it sounds like home, so let them listen before you record the script.
